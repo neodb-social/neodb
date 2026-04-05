@@ -10,6 +10,7 @@ from dateutil import parser
 from pyld import jsonld
 
 from core.exceptions import ActivityPubFormatError
+from core.neodb_context import POST_TERMS
 
 logger = logging.getLogger(__name__)
 
@@ -729,11 +730,22 @@ TRUSTED_INBOUND_CONTEXT = [
     schemas["*/schemas/litepub-0.1.jsonld"]["document"]["@context"][2],
     {
         **DEFAULT_EXTENSION_TERMS,
+        **POST_TERMS,
         # sent both as a tag: URI string and as an IRI
         "conversation": "ostatus:conversation",
         "@vocab": None,
     },
 ]
+
+
+def _has_neodb_pieces(value) -> bool:
+    # A post can be the response itself, an activity's object, or one of
+    # several embedded posts in an outbox or featured collection.
+    if isinstance(value, dict):
+        return "relatedWith" in value or any(map(_has_neodb_pieces, value.values()))
+    if isinstance(value, list):
+        return any(map(_has_neodb_pieces, value))
+    return False
 
 
 def canonicalise(
@@ -763,6 +775,8 @@ def canonicalise(
     if not context:
         context.append("https://www.w3.org/ns/activitystreams")
         context.append(dict(DEFAULT_EXTENSION_TERMS))
+        if outbound and _has_neodb_pieces(json_data):
+            context.append(POST_TERMS)
 
     if include_security:
         context.append("https://w3id.org/security/v1")

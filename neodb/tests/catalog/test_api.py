@@ -3,6 +3,7 @@ from unittest.mock import ANY, patch
 
 import pytest
 import requests
+from pyld import jsonld
 from django.conf import settings
 from django.core.cache import cache
 from django.db import connection, connections
@@ -31,6 +32,7 @@ from catalog.models import (
     Work,
 )
 from catalog.models.recommendation import ItemSimilarity
+from common.activitypub import CATALOG_CONTEXT
 from common.models import SiteConfig
 from journal.models import Rating
 from takahe.utils import Takahe
@@ -395,7 +397,11 @@ def test_catalog_item_content_negotiation(client, accept, expected_type):
     if expected_type == _HTML:
         assert b'property="og:title"' in response.content
     else:
-        assert response.json() == movie.ap_object
+        assert response.json() == {
+            "@context": CATALOG_CONTEXT,
+            "type": movie.ap_object_type,
+            **movie.ap_object,
+        }
 
 
 @pytest.mark.django_db(databases="__all__", transaction=True)
@@ -586,6 +592,12 @@ def test_item_api_localizes_credit_names(live_server):
     ap = response.json()
     assert {c["role"]: c["name"] for c in ap["credits"]}["director"] == zh_name
     assert ap["director"] == [zh_name]
+    graph = jsonld.expand(ap)[0]
+    ns = "https://neodb.social/ns#"
+    assert graph["@id"] == movie.absolute_url
+    assert graph["@type"] == [ns + "Movie"]
+    assert graph[ns + "actor"] == [{"@value": "Name Only Actor"}]
+    assert "@context" not in movie.ap_object
 
     # The credit listing endpoint localizes too: its name used to disagree with
     # the person.display_name embedded in the same object.

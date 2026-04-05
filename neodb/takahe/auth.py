@@ -116,6 +116,25 @@ def verify_http_signature(request: HttpRequest):
     return Takahe.get_or_create_remote_apidentity(signer)
 
 
+def resolve_signed_viewer(request: HttpRequest):
+    """Return ``(viewer | None, error_response | None)``.
+
+    Signatures are verified when present and resolve to the signing
+    ``APIdentity``; absent signatures resolve to ``None`` (anonymous);
+    invalid signatures yield a 401 response.
+    """
+    if not request.headers.get("Signature"):
+        return None, None
+    try:
+        return verify_http_signature(request), None
+    except _SigError as e:
+        # reason to the log only, so the body cannot be used to probe internals
+        logger.info(f"HTTP signature rejected: {e}")
+        return None, HttpResponse(
+            "Bad signature", status=401, content_type="text/plain"
+        )
+
+
 def _system_actor_signing_keys() -> tuple[str, str]:
     """Return ``(public_key_id, private_key_pem)`` for Takahe's SystemActor.
 

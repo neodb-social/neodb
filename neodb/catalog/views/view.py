@@ -32,6 +32,7 @@ from django.views.decorators.clickjacking import xframe_options_exempt
 from django.views.decorators.http import require_http_methods
 from django.views.decorators.vary import vary_on_headers
 
+from common.activitypub import CATALOG_CONTEXT
 from common.models import SiteConfig
 from common.validators import get_safe_redirect_url
 from common.utils import (
@@ -190,7 +191,14 @@ def retrieve(request, item_path, item_uuid):
     if not skipcheck and item.is_deleted:
         raise Http404(_("Item no longer exists"))
     if media_type := _catalog_json_media_type(request):
-        return JsonResponse(item.ap_object, content_type=media_type)
+        return JsonResponse(
+            {
+                "@context": CATALOG_CONTEXT,
+                "type": item.ap_object_type,
+                **item.ap_object,
+            },
+            content_type=media_type,
+        )
     if request.method == "HEAD":
         return HttpResponse()
     # Prefetch parent item, external resources, and credits to avoid N+1 in templates.
