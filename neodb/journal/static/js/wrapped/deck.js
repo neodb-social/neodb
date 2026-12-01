@@ -84,7 +84,7 @@
   const dItems = S.rated.filter(i => i.dist && i.dist.some(x => x > 0) && (i.raters || 0) >= 20);
   social.crowd = dItems.filter(i => i.rating >= 9).map(i => ({ it: i, share: i.dist[4] })).sort((a, b) => b.share - a.share)[0] || null;
   social.grain = dItems.filter(i => i.rating >= 8).map(i => { const star = Math.round(i.rating / 2); const below = i.dist.slice(0, star - 1).reduce((s, x) => s + x, 0); return { it: i, below, star }; }).sort((a, b) => b.below - a.below)[0] || null;
-  social.early = S.items.filter(i => i.first_rank && i.first_rank <= 10 && (i.marks || 0) >= 50).sort((a, b) => b.marks - a.marks)[0] || null;
+  social.early = S.items.filter(i => i.first_rank && i.first_rank <= 10 && (i.marks || 0) >= 25).sort((a, b) => b.marks - a.marks)[0] || null;
   social.instanceTop = D.instance_top || null; social.percentile = D.percentile ?? null; social.median = D.median ?? null;
 
   // ---------- activity: what counts toward the streak ----------
