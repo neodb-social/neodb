@@ -265,15 +265,19 @@ _USER_POST_LIST_PAGE_SIZE = 20
 _USER_POST_LIST_DAYS = 90
 
 
-def _exclude_authors_hidden_from_anonymous(qs: QuerySet[Post]) -> QuerySet[Post]:
-    """Drop local posts whose author turned off anonymous viewing."""
+def _filter_anonymous_viewable(qs: QuerySet[Post]) -> QuerySet[Post]:
+    """
+    Keep local posts whose author allows anonymous viewing; post_view sends
+    anonymous viewers of a remote post to its origin instead of rendering it.
+    """
+    qs = qs.filter(local=True)
     author_ids = list(qs.order_by().values_list("author_id", flat=True).distinct())
     hidden = list(
         APIdentity.objects.filter(
             pk__in=author_ids, anonymous_viewable=False
         ).values_list("pk", flat=True)
     )
-    return qs.exclude(local=True, author_id__in=hidden) if hidden else qs
+    return qs.exclude(author_id__in=hidden) if hidden else qs
 
 
 @require_http_methods(["GET", "HEAD"])
@@ -319,11 +323,13 @@ def user_post_list(request: AuthedHttpRequest, user_name, tab: str = "posts"):
             case "boosts":
                 qs = Takahe.get_boosted_posts(target.pk, viewer_pk, days, last_pk)
             case _ if target.is_group:
-                qs = Takahe.get_boosted_posts(target.pk, viewer_pk, days, last_pk)
+                qs = Takahe.get_boosted_posts(
+                    target.pk, viewer_pk, days, last_pk
+                ).filter(visibility__in=[0, 1, 4])
             case _:
                 qs = Takahe.get_recent_posts(target.pk, viewer_pk, days, last_pk)
         if viewer is None and tab == "boosts":
-            qs = _exclude_authors_hidden_from_anonymous(qs)
+            qs = _filter_anonymous_viewable(qs)
         posts = list(qs[:_USER_POST_LIST_PAGE_SIZE])
         prefetch_pieces_for_posts(posts, viewer)
         if viewer_pk:

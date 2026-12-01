@@ -9,6 +9,7 @@ from lxml import html
 
 from catalog.models import Edition
 from journal.models import Article, Collection, Mark, Note, ShelfType
+from takahe.models import Domain
 from takahe.models import Identity as TakaheIdentity
 from takahe.models import Post, PostInteraction
 from users.models import APIdentity
@@ -465,17 +466,38 @@ def test_group_has_no_tabs(alice_with_posts):
 
 
 @pytest.mark.django_db(databases="__all__")
-def test_boosts_tab_hides_author_closed_to_anonymous():
+def test_boosts_tab_shows_anonymous_only_what_post_page_renders():
     alice = User.register(email="alice_anonb@example.com", username="aliceanonb")
     carol = User.register(email="carol_anonb@example.com", username="carolanonb")
     APIdentity.objects.filter(pk=carol.identity.pk).update(anonymous_viewable=False)
-    post = Takahe.post(carol.identity.pk, "members only", Takahe.Visibilities.public)
-    assert post is not None
-    Takahe.boost_post(post.pk, alice.identity.pk)
+    closed = Takahe.post(carol.identity.pk, "members only", Takahe.Visibilities.public)
+    assert closed is not None
+    domain, _ = Domain.objects.get_or_create(
+        domain="remote-boosts.example", defaults={"local": False}
+    )
+    reader = TakaheIdentity.objects.create(
+        actor_uri="https://remote-boosts.example/users/reader/",
+        local=False,
+        username="reader",
+        domain=domain,
+    )
+    Takahe.get_or_create_remote_apidentity(reader)
+    remote = Post.objects.create(
+        author_id=reader.pk,
+        local=False,
+        object_uri="https://remote-boosts.example/posts/1",
+        url="https://remote-boosts.example/@reader/1",
+        content="<p>from afar</p>",
+        type="Note",
+        visibility=Post.Visibilities.public,
+        state="fanned_out",
+    )
+    Takahe.boost_post(closed.pk, alice.identity.pk)
+    Takahe.boost_post(remote.pk, alice.identity.pk)
     url = _user_post_list_url(alice.identity.handle, "boosts")
     assert _post_pks(_client().get(url)) == []
     bob = User.register(email="bob_anonb@example.com", username="bobanonb")
-    assert _post_pks(_client(bob).get(url)) == [post.pk]
+    assert _post_pks(_client(bob).get(url)) == [remote.pk, closed.pk]
 
 
 @pytest.mark.django_db(databases="__all__", transaction=True)
