@@ -12129,3 +12129,15 @@ msgstr ""
 #: journal/views/mark.py:289
 msgid "This date is already in your mark history."
 msgstr ""
+
+#: journal/templates/user_post_list.html:29 journal/views/profile.py:319
+msgid "Boosts"
+msgstr ""
+
+#: journal/templates/user_post_list.html:33 journal/views/profile.py:320
+msgid "Likes"
+msgstr ""
+
+#: journal/templates/user_post_list.html:36 journal/views/profile.py:321
+msgid "Bookmarks"
+msgstr ""

@@ -243,6 +243,11 @@ urlpatterns = [
         name="user_post_list",
     ),
     re_path(
+        r"^users/(?P<user_name>[~A-Za-z0-9_\-.@]+)/posts/(?P<tab>boosts|likes|bookmarks)/$",
+        user_post_list,
+        name="user_post_list",
+    ),
+    re_path(
         r"^users/(?P<user_name>[~A-Za-z0-9_\-.@]+)/tags/$",
         user_tag_list,
         name="user_tag_list",

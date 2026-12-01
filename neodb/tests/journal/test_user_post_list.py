@@ -1,3 +1,4 @@
+import importlib
 from datetime import timedelta
 
 import pytest
@@ -8,8 +9,10 @@ from lxml import html
 
 from catalog.models import Edition
 from journal.models import Article, Collection, Mark, Note, ShelfType
+from takahe.models import Domain
 from takahe.models import Identity as TakaheIdentity
-from takahe.models import Post
+from takahe.models import Post, PostInteraction
+from users.models import APIdentity
 from takahe.utils import Takahe
 from users.models import User
 
@@ -28,8 +31,46 @@ def _set_group(identity):
         del identity.__dict__["takahe_identity"]
 
 
-def _user_post_list_url(handle):
-    return reverse("journal:user_post_list", kwargs={"user_name": handle})
+# journal.views exports a function named profile, which hides this module
+profile_views = importlib.import_module("journal.views.profile")
+
+
+def _user_post_list_url(handle, tab=None):
+    kwargs = {"user_name": handle}
+    if tab:
+        kwargs["tab"] = tab
+    return reverse("journal:user_post_list", kwargs=kwargs)
+
+
+def _client(user=None) -> Client:
+    client = Client()
+    if user:
+        client.force_login(user, backend="mastodon.auth.OAuth2Backend")
+    return client
+
+
+def _post_pks(response) -> list[int]:
+    return [p.pk for p in response.context["posts"]]
+
+
+@pytest.fixture
+def alice_with_boosts(db):
+    """Alice boosted one post 200 days ago and one today. Someone else liked
+    the old one today, so a day limit on any interaction would let it pass."""
+    alice = User.register(email="alice_boosts@example.com", username="aliceboosts")
+    carol = User.register(email="carol_boosts@example.com", username="carolboosts")
+    dave = User.register(email="dave_boosts@example.com", username="daveboosts")
+    old = Takahe.post(carol.identity.pk, "boosted long ago", Takahe.Visibilities.public)
+    new = Takahe.post(carol.identity.pk, "boosted today", Takahe.Visibilities.public)
+    assert old is not None and new is not None
+    old_boost = Takahe.boost_post(old.pk, alice.identity.pk)
+    Takahe.boost_post(new.pk, alice.identity.pk)
+    assert old_boost is not None
+    PostInteraction.objects.filter(pk=old_boost.pk).update(
+        published=timezone.now() - timedelta(days=200)
+    )
+    Takahe.like_post(old.pk, dave.identity.pk)
+    return alice, old.pk, new.pk
 
 
 @pytest.fixture
@@ -295,3 +336,226 @@ def test_own_note_menu_offers_edit_and_delete(menu_users):
 
     author_client.post(delete)
     assert not Note.objects.filter(pk=note.pk).exists()
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_boosts_tab_window_limited_for_visitors(alice_with_boosts):
+    alice, old_pk, new_pk = alice_with_boosts
+    bob = User.register(email="bob_boosts@example.com", username="bobboosts")
+    url = _user_post_list_url(alice.identity.handle, "boosts")
+    for client in (_client(), _client(bob)):
+        response = client.get(url)
+        assert response.status_code == 200
+        assert _post_pks(response) == [new_pk]
+
+
+@pytest.mark.django_db(databases="__all__", transaction=True)
+def test_boosts_tab_unlimited_for_owner_and_follower(alice_with_boosts):
+    alice, old_pk, new_pk = alice_with_boosts
+    bob = User.register(email="bob_boostf@example.com", username="bobboostf")
+    bob.identity.follow(alice.identity, force_accept=True)
+    Takahe._force_state_cycle()
+    url = _user_post_list_url(alice.identity.handle, "boosts")
+    for user in (alice, bob):
+        response = _client(user).get(url)
+        assert response.status_code == 200
+        assert _post_pks(response) == [new_pk, old_pk]
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_boosts_tab_empty_when_locked(alice_with_boosts):
+    alice, _, _ = alice_with_boosts
+    _set_locked(alice.identity, True)
+    bob = User.register(email="bob_boostl@example.com", username="bobboostl")
+    response = _client(bob).get(_user_post_list_url(alice.identity.handle, "boosts"))
+    assert response.status_code == 200
+    assert response.context["show_empty"] is True
+    assert response.context["posts"] == []
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_boosts_tab_pages_by_boost_time(monkeypatch):
+    monkeypatch.setattr(profile_views, "_USER_POST_LIST_PAGE_SIZE", 2)
+    alice = User.register(email="alice_bpage@example.com", username="alicebpage")
+    carol = User.register(email="carol_bpage@example.com", username="carolbpage")
+    p1, p2, p3 = (
+        Takahe.post(carol.identity.pk, f"page {i}", Takahe.Visibilities.public)
+        for i in range(3)
+    )
+    assert p1 is not None and p2 is not None and p3 is not None
+    # a federated boost can arrive after a newer one, so the order follows the
+    # boost time, not the receipt order (pk): expected p1, p3, p2
+    now = timezone.now()
+    for post, age in ((p3, 2), (p1, 1), (p2, 3)):
+        boost = Takahe.boost_post(post.pk, alice.identity.pk)
+        assert boost is not None
+        PostInteraction.objects.filter(pk=boost.pk).update(
+            published=now - timedelta(days=age)
+        )
+    client = _client()
+    response = client.get(_user_post_list_url(alice.identity.handle, "boosts"))
+    assert _post_pks(response) == [p1.pk, p3.pk]
+    more = html.fromstring(response.content).xpath(
+        '//div[contains(@class, "post-list-more")]/@hx-get'
+    )
+    assert len(more) == 1
+    assert more[0].startswith(_user_post_list_url(alice.identity.handle, "boosts"))
+    response = client.get(more[0], HTTP_HX_REQUEST="true")
+    assert _post_pks(response) == [p2.pk]
+
+
+@pytest.fixture
+def alice_likes_and_bookmarks(db):
+    alice = User.register(email="alice_likes@example.com", username="alicelikes")
+    carol = User.register(email="carol_likes@example.com", username="carollikes")
+    liked = Takahe.post(carol.identity.pk, "liked", Takahe.Visibilities.public)
+    saved = Takahe.post(carol.identity.pk, "bookmarked", Takahe.Visibilities.public)
+    assert liked is not None and saved is not None
+    Takahe.like_post(liked.pk, alice.identity.pk)
+    Takahe.bookmark(saved.pk, alice.identity.pk)
+    return alice, liked.pk, saved.pk
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_owner_sees_likes_and_bookmarks(alice_likes_and_bookmarks):
+    alice, liked_pk, saved_pk = alice_likes_and_bookmarks
+    client = _client(alice)
+    response = client.get(_user_post_list_url(alice.identity.handle, "likes"))
+    assert response.status_code == 200
+    assert _post_pks(response) == [liked_pk]
+    response = client.get(_user_post_list_url(alice.identity.handle, "bookmarks"))
+    assert response.status_code == 200
+    assert _post_pks(response) == [saved_pk]
+    tabs = html.fromstring(response.content).xpath(
+        '//nav[@class="post-list-nav"]/a/@href'
+    )
+    assert _user_post_list_url(alice.identity.handle, "likes") in tabs
+
+
+@pytest.mark.django_db(databases="__all__", transaction=True)
+def test_likes_and_bookmarks_refused_to_others(alice_likes_and_bookmarks):
+    alice, _, _ = alice_likes_and_bookmarks
+    bob = User.register(email="bob_likes@example.com", username="boblikes")
+    bob.identity.follow(alice.identity, force_accept=True)
+    alice.identity.follow(bob.identity, force_accept=True)
+    Takahe._force_state_cycle()
+    for tab in ("likes", "bookmarks"):
+        url = _user_post_list_url(alice.identity.handle, tab)
+        for client in (_client(), _client(bob)):
+            assert client.get(url).status_code == 403
+            assert client.head(url).status_code == 403
+    response = _client(bob).get(_user_post_list_url(alice.identity.handle))
+    tabs = html.fromstring(response.content).xpath(
+        '//nav[@class="post-list-nav"]/a/@href'
+    )
+    assert _user_post_list_url(alice.identity.handle, "boosts") in tabs
+    assert _user_post_list_url(alice.identity.handle, "likes") not in tabs
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_group_has_no_tabs(alice_with_posts):
+    alice, _ = alice_with_posts
+    _set_group(alice.identity)
+    bob = User.register(email="bob_gtabs@example.com", username="bobgtabs")
+    client = _client(bob)
+    response = client.get(_user_post_list_url(alice.identity.handle))
+    assert response.status_code == 200
+    assert b"post-list-nav" not in response.content
+    response = client.get(_user_post_list_url(alice.identity.handle, "boosts"))
+    assert response.status_code == 404
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_boosts_tab_shows_anonymous_only_what_post_page_renders():
+    alice = User.register(email="alice_anonb@example.com", username="aliceanonb")
+    carol = User.register(email="carol_anonb@example.com", username="carolanonb")
+    APIdentity.objects.filter(pk=carol.identity.pk).update(anonymous_viewable=False)
+    closed = Takahe.post(carol.identity.pk, "members only", Takahe.Visibilities.public)
+    assert closed is not None
+    domain, _ = Domain.objects.get_or_create(
+        domain="remote-boosts.example", defaults={"local": False}
+    )
+    reader = TakaheIdentity.objects.create(
+        actor_uri="https://remote-boosts.example/users/reader/",
+        local=False,
+        username="reader",
+        domain=domain,
+    )
+    Takahe.get_or_create_remote_apidentity(reader)
+    remote = Post.objects.create(
+        author_id=reader.pk,
+        local=False,
+        object_uri="https://remote-boosts.example/posts/1",
+        url="https://remote-boosts.example/@reader/1",
+        content="<p>from afar</p>",
+        type="Note",
+        visibility=Post.Visibilities.public,
+        state="fanned_out",
+    )
+    Takahe.boost_post(closed.pk, alice.identity.pk)
+    Takahe.boost_post(remote.pk, alice.identity.pk)
+    url = _user_post_list_url(alice.identity.handle, "boosts")
+    assert _post_pks(_client().get(url)) == []
+    bob = User.register(email="bob_anonb@example.com", username="bobanonb")
+    assert _post_pks(_client(bob).get(url)) == [remote.pk, closed.pk]
+
+
+@pytest.mark.django_db(databases="__all__", transaction=True)
+def test_boosts_tab_shows_self_boosted_private_post_to_followers():
+    alice = User.register(email="alice_selfb@example.com", username="aliceselfb")
+    bob = User.register(email="bob_selfb@example.com", username="bobselfb")
+    dave = User.register(email="dave_selfb@example.com", username="daveselfb")
+    bob.identity.follow(alice.identity, force_accept=True)
+    Takahe._force_state_cycle()
+    post = Takahe.post(
+        alice.identity.pk, "for followers", Takahe.Visibilities.followers
+    )
+    assert post is not None
+    Takahe.boost_post(post.pk, alice.identity.pk)
+    url = _user_post_list_url(alice.identity.handle, "boosts")
+    assert _post_pks(_client(alice).get(url)) == [post.pk]
+    assert _post_pks(_client(bob).get(url)) == [post.pk]
+    assert _post_pks(_client(dave).get(url)) == []
+    assert _post_pks(_client().get(url)) == []
+
+
+@pytest.mark.django_db(databases="__all__", transaction=True)
+def test_likes_and_bookmarks_drop_posts_owner_cannot_open():
+    alice = User.register(email="alice_lost@example.com", username="alicelost")
+    carol = User.register(email="carol_lost@example.com", username="carollost")
+    alice.identity.follow(carol.identity, force_accept=True)
+    Takahe._force_state_cycle()
+    private = Takahe.post(
+        carol.identity.pk, "for followers", Takahe.Visibilities.followers
+    )
+    public = Takahe.post(carol.identity.pk, "for all", Takahe.Visibilities.public)
+    assert private is not None and public is not None
+    for post in (private, public):
+        Takahe.like_post(post.pk, alice.identity.pk)
+        Takahe.bookmark(post.pk, alice.identity.pk)
+    client = _client(alice)
+    tabs = [
+        _user_post_list_url(alice.identity.handle, t) for t in ("likes", "bookmarks")
+    ]
+    for url in tabs:
+        assert _post_pks(client.get(url)) == [public.pk, private.pk]
+    alice.identity.unfollow(carol.identity)
+    Takahe._force_state_cycle()
+    for url in tabs:
+        assert _post_pks(client.get(url)) == [public.pk]
+    carol.identity.block(alice.identity)
+    for url in tabs:
+        assert _post_pks(client.get(url)) == []
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_boosts_tab_hides_post_of_deleted_author():
+    alice = User.register(email="alice_delb@example.com", username="alicedelb")
+    carol = User.register(email="carol_delb@example.com", username="caroldelb")
+    post = Takahe.post(carol.identity.pk, "gone soon", Takahe.Visibilities.public)
+    assert post is not None
+    Takahe.boost_post(post.pk, alice.identity.pk)
+    TakaheIdentity.objects.filter(pk=carol.identity.pk).update(deleted=timezone.now())
+    bob = User.register(email="bob_delb@example.com", username="bobdelb")
+    url = _user_post_list_url(alice.identity.handle, "boosts")
+    assert _post_pks(_client(bob).get(url)) == []

@@ -7,7 +7,7 @@
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{{ site_name }} - {{ identity.display_name }} - {% trans "Posts" %}</title>
+    <title>{{ site_name }} - {{ identity.display_name }} - {{ title }}</title>
     {% include "common_libs.html" %}
   </head>
   <body>
@@ -18,8 +18,25 @@
           {% if me %}
             <span class="action">{% include "_compose_menu.html" %}</span>
           {% endif %}
-          <a href="{{ identity.url }}">{{ identity.display_name }}</a> - {% trans "Posts" %}
+          <a href="{{ identity.url }}">{{ identity.display_name }}</a> - {{ title }}
         </h5>
+        {% if not identity.is_group %}
+          <nav class="post-list-nav">
+            <a href="{% url 'journal:user_post_list' user_name %}"
+               {% if tab == 'posts' %}aria-current="page"{% endif %}>{% trans "Posts" %}</a>
+            &nbsp;·&nbsp;
+            <a href="{% url 'journal:user_post_list' user_name 'boosts' %}"
+               {% if tab == 'boosts' %}aria-current="page"{% endif %}>{% trans "Boosts" %}</a>
+            {% if me %}
+              &nbsp;·&nbsp;
+              <a href="{% url 'journal:user_post_list' user_name 'likes' %}"
+                 {% if tab == 'likes' %}aria-current="page"{% endif %}>{% trans "Likes" %}</a>
+              &nbsp;·&nbsp;
+              <a href="{% url 'journal:user_post_list' user_name 'bookmarks' %}"
+                 {% if tab == 'bookmarks' %}aria-current="page"{% endif %}>{% trans "Bookmarks" %}</a>
+            {% endif %}
+          </nav>
+        {% endif %}
         <div class="feed">{% include "user_post_list_items.html" %}</div>
       </div>
       {% include "_sidebar.html" with show_profile=1 %}
