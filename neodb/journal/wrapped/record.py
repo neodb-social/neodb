@@ -335,6 +335,35 @@ def owner_years(owner: APIdentity) -> list[int]:
     return sorted(years, reverse=True)
 
 
+def open_year() -> int | None:
+    """The year whose deck can be made now, if any: the home page links to it while the window is open."""
+    year = default_year()
+    return year if can_make(year) else None
+
+
+def visitor_level(
+    deck: WrappedDeck, owner: APIdentity, viewer: APIdentity | None
+) -> int | None:
+    """The audience whose cards a visitor gets: a follower gets the followers' cards, or everyone's when the
+    member shows followers none; anybody else gets everyone's. None when that audience is off."""
+    levels = [1, 0] if viewer and viewer.is_following(owner) else [0]
+    return next((lv for lv in levels if not deck.is_off(lv)), None)
+
+
+def visitor_deck_year(owner: APIdentity, viewer: APIdentity | None) -> int | None:
+    """The year of the deck the owner's home page offers this visitor: the one that can be made now, once it
+    is made and the visitor's audience sees cards, so the link never leads to a page that is not shared."""
+    year = open_year()
+    if year is None:
+        return None
+    deck = (
+        WrappedDeck.objects.filter(owner=owner, year=year, refreshed_time__isnull=False)
+        .only("hidden", "shown")
+        .first()
+    )
+    return year if deck and visitor_level(deck, owner, viewer) is not None else None
+
+
 def friends_allowed(deck: WrappedDeck | None, level: int, is_owner: bool) -> bool:
     """A visitor gets followed members' data only when a social card can be shown to their audience."""
     if is_owner:

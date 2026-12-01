@@ -2782,6 +2782,49 @@ class TestViews:
         assert self.page(fan).status_code == 404
         assert self.page(Client()).status_code == 404
 
+    def home_links(self, client, day: datetime.date) -> list[str]:
+        """The annual summary links on the owner's home page, as this client sees it on that day."""
+        with on(day):
+            r = client.get(reverse("journal:user_profile", args=["owner"]))
+        assert r.status_code == 200
+        return [
+            m.decode() for m in re.findall(rb'href="([^"]*/wrapped/[^"]*)"', r.content)
+        ]
+
+    def test_the_home_page_links_visitors_to_a_shared_deck(self):
+        dec, jan = datetime.date(YEAR, 12, 5), datetime.date(YEAR + 1, 1, 31)
+        fan, stranger = Client(), Client()
+        fan.force_login(self.fan)
+        stranger.force_login(self.stranger)
+        deck, year_page = deck_url("owner"), reverse("journal:wrapped", args=[YEAR])
+        # the owner is offered the year page before the deck is made; a visitor only a made deck
+        assert self.home_links(self.owner_client, dec) == [year_page]
+        assert self.home_links(stranger, dec) == []
+        deck_for(self.me, YEAR, create=True)
+        assert self.home_links(stranger, dec) == []
+        make_deck(self.me)
+        for day in (dec, jan):
+            assert self.home_links(stranger, day) == [deck]
+            assert self.home_links(fan, day) == [deck]
+            assert self.home_links(self.owner_client, day) == [year_page]
+        for day in (datetime.date(YEAR, 11, 30), datetime.date(YEAR + 1, 2, 1)):
+            assert self.home_links(stranger, day) == []
+            assert self.home_links(self.owner_client, day) == []
+        # each visitor gets the link only when the deck page opens for them
+        WrappedDeck.objects.filter(owner=self.me).update(hidden={"0": {"*": True}})
+        assert self.home_links(stranger, dec) == []
+        assert self.home_links(fan, dec) == [deck]
+        WrappedDeck.objects.filter(owner=self.me).update(hidden={"1": {"*": True}})
+        assert self.home_links(fan, dec) == [deck]
+        WrappedDeck.objects.filter(owner=self.me).update(
+            hidden={"0": {"*": True}, "1": {"*": True}}
+        )
+        assert self.home_links(fan, dec) == [] and self.home_links(stranger, dec) == []
+        # the link sits in the Calendar section, which a signed-out visitor does not get
+        WrappedDeck.objects.filter(owner=self.me).update(hidden={})
+        assert self.page(Client()).status_code == 200
+        assert self.home_links(Client(), dec) == []
+
     def test_owner_views_one_audience_at_a_time(self):
         complete(
             self.me, Edition.objects.create(title="Private Note Book"), at(2, 3), vis=2

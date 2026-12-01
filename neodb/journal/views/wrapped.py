@@ -71,6 +71,7 @@ from journal.wrapped.record import (
     make_window,
     owner_years,
     stored_payload,
+    visitor_level,
 )
 from journal.wrapped.words import (
     WORDS_KINDS,
@@ -455,10 +456,7 @@ def wrapped_page(request: AuthedHttpRequest, user_name: str, year: int):
         level = _owner_level(request, deck)
         ctx = _context(target, deck, year, level, True, request.user)
     else:
-        viewer = request.identity
-        # a follower sees the followers' cards, or everyone's when the member shows followers none; anybody else sees everyone's
-        levels = [1, 0] if viewer and viewer.is_following(target) else [0]
-        level = next((lv for lv in levels if deck and not deck.is_off(lv)), None)
+        level = visitor_level(deck, target, request.identity) if deck else None
         if deck is None or level is None:
             raise Http404(_("This summary is not shared."))
         ctx = _context(target, deck, year, level, False, request.user)
