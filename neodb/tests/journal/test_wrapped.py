@@ -1327,6 +1327,49 @@ class TestNewCards:
             "Book": None,
         }
 
+    def test_items_carry_pages_minutes_and_a_podcasts_episodes_of_the_year(self):
+        show = TVShow.objects.create(title="Show")
+        podcast = Podcast.objects.create(title="Cast")
+        for k, when in enumerate([at(1, 5), at(6, 5), at(6, 5, year=YEAR - 1)]):
+            PodcastEpisode.objects.create(
+                title=f"Episode {k}", program=podcast, pub_date=when
+            )
+        PodcastEpisode.objects.create(
+            title="Removed", program=podcast, pub_date=at(7, 5), is_deleted=True
+        )
+        titles = [
+            Edition.objects.create(title="Book", pages=320),
+            Edition.objects.create(title="No pages"),
+            Edition.objects.create(title="Wrong pages", pages=0),
+            Movie.objects.create(title="Film", length=125 * 60),
+            Movie.objects.create(title="No length"),
+            TVSeason.objects.create(
+                title="Season",
+                show=show,
+                episode_count=8,
+                single_episode_length=45 * 60,
+            ),
+            TVSeason.objects.create(title="Season 2", show=show, episode_count=8),
+            podcast,
+        ]
+        for k, item in enumerate(titles):
+            complete(self.me, item, at(4, 1 + k))
+        got = [
+            (i["pages"], i["minutes"], i["episodes"]) for i in self.payload()["items"]
+        ]
+        assert got == [
+            (320, None, None),
+            (None, None, None),
+            (None, None, None),
+            (None, 125, None),
+            (None, None, None),
+            # a season is its episodes times the length of one
+            (None, 360, None),
+            (None, None, None),
+            # the live episodes the podcast published in the year
+            (None, None, 2),
+        ]
+
     def test_saved_counts_this_years_wishlist_at_the_level(self):
         for k in range(10):
             self.wish(Edition.objects.create(title=f"W{k}"), at(5, 1 + k))

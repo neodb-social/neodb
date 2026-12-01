@@ -297,6 +297,25 @@ def _screen_language(item: Item) -> str | None:
     return code
 
 
+def _size(item: Item) -> tuple[int | None, int | None]:
+    """A title's pages (a book) and its running time in minutes (a film, or a season as its episodes times
+    the length of one), where the catalog has them and they are plausible; the Shelves card sums them."""
+    pages = minutes = None
+    if isinstance(item, Edition):
+        v = getattr(item, "pages", None)
+        if isinstance(v, int) and 0 < v < 20000:
+            pages = v
+    elif isinstance(item, Movie):
+        v = getattr(item, "length", None)
+        if isinstance(v, int) and 0 < v <= 24 * 3600:
+            minutes = round(v / 60)
+    elif isinstance(item, TVSeason):
+        n, v = item.episode_count, getattr(item, "single_episode_length", None)
+        if n and isinstance(v, int) and 0 < v <= 6 * 3600 and n <= 1000:
+            minutes = round(n * v / 60)
+    return pages, minutes
+
+
 def _mark_vis(owner: APIdentity, item_ids: set[int]) -> dict[int, int]:
     """Visibility of the member's current mark of each title; the shelf log has none of its own."""
     return dict(
@@ -1406,12 +1425,26 @@ def build_payload(
     ranks = _first_ranks(owner, ids)
     again = _done_before(owner, ids, when, tz)
     started = _started(owner, ids, when, tz)
+    # the episodes each podcast of the year published in the year, for the Shelves card
+    aired = dict(
+        PodcastEpisode.objects.filter(
+            program_id__in=[i for i in ids if isinstance(items[i], Podcast)],
+            pub_date__gte=start,
+            pub_date__lt=end,
+            is_deleted=False,
+            merged_to_item__isnull=True,
+        )
+        .values("program_id")
+        .annotate(n=Count("pk"))
+        .values_list("program_id", "n")
+    )
     out_items = []
     paths: dict[int, str] = {}
     for n, i in enumerate(ids):
         it = items[i]
         ts = when[i].astimezone(tz)
         w = wished.get(i)
+        pages, minutes = _size(it)
         paths[i] = it.url
         out_items.append(
             {
@@ -1441,6 +1474,10 @@ def build_payload(
                 "started": started.get(i),
                 # the first language of a film or a series, for Languages on screen
                 "lang": _screen_language(it),
+                # what the Shelves card sums: pages, minutes, and a podcast's episodes of the year
+                "pages": pages,
+                "minutes": minutes,
+                "episodes": aired.get(i, 0) if isinstance(it, Podcast) else None,
             }
         )
     earlier = _earlier(owner, level, year, tz)
