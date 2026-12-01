@@ -715,7 +715,11 @@ class Mark:
             and last_shelf_type == shelf_type
         )
         if again and created_time and self.shelfmember:
-            current = self.status_time(shelf_type) or self.shelfmember.created_time
+            # the finish to compare with is the one the mark shows; only a
+            # mark dated by a progress update has to look it up in the log
+            current = self.shelfmember.created_time
+            if not self.date_is_of_status:
+                current = self.status_time(shelf_type) or current
             if created_time <= current:
                 ShelfLogEntry.objects.get_or_create(
                     owner=self.owner,

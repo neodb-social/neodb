@@ -456,6 +456,39 @@ def test_mark_again_compares_with_the_finish_not_a_progress_update():
 
 
 @pytest.mark.django_db(databases="__all__")
+def test_mark_again_compares_with_the_current_finish_after_a_date_change():
+    user = User.register(email="again-moved@example.com", username="againmoved")
+    book = Edition.objects.create(title="Again Moved Book")
+    now = timezone.now()
+
+    def ago(days):
+        return now - timedelta(days=days)
+
+    Mark(user.identity, book).update(
+        ShelfType.COMPLETE, visibility=0, created_time=ago(20)
+    )
+    Mark(user.identity, book).update(
+        ShelfType.COMPLETE, visibility=0, created_time=ago(10), again=True
+    )
+    # the current finish moves to a day before the older one
+    Mark(user.identity, book).update(
+        ShelfType.COMPLETE, visibility=0, created_time=ago(30)
+    )
+    mark = Mark(user.identity, book)
+    assert mark.created_time == ago(30)
+    assert mark.status_time(ShelfType.COMPLETE) == ago(20)
+    post = mark.latest_post_id
+
+    # later than the current finish, though earlier than the other one
+    mark.update(ShelfType.COMPLETE, visibility=0, created_time=ago(25), again=True)
+
+    mark = Mark(user.identity, book)
+    assert mark.created_time == ago(25)
+    assert mark.latest_post_id != post
+    assert mark.finish_count == 3
+
+
+@pytest.mark.django_db(databases="__all__")
 def test_mark_again_leaves_the_remote_posts_of_the_earlier_finish():
     user = User.register(email="again-xpost@example.com", username="againxpost")
     book = Edition.objects.create(title="Again Crosspost Book")
