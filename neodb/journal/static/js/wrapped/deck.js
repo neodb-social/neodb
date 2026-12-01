@@ -27,7 +27,7 @@
   const n = S.items.length, Y = D.year, base = D.member.url.split("/users/")[0];
   // the bars each card must clear, set from 2025 production data (data-findings-2026-11-03.md and the round-nine pass rates);
   // those of the cards added in 2026 (from FIRSTLAST on) from 2026 production data
-  const RULE = { SMALL: 25, STREAK: 7, ACTIVE: 10, BUSY_MIN: 5, FAN: 10, GAP: 3, GAP_MARKS: 20, NEW: 0.6, OLD: 0.2, WISH: 3, WAIT: 365, TAGGED: 10, REACTED: 3, FIRSTLAST: 10, COMPANY: 60, COMPANY_MAX: 730, SAVED: 5, BROUGHT: 3, FRIEND_YEARS: 3, LANG_TITLES: 10, LANGS: 3, OWN_MARKS: 3, IMPROVED: 3, LIST: 3, SIZED: 0.5 };
+  const RULE = { SMALL: 13, STREAK: 7, ACTIVE: 10, BUSY_MIN: 5, FAN: 10, GAP: 3, GAP_MARKS: 20, NEW: 0.6, OLD: 0.2, WISH: 3, WAIT: 365, TAGGED: 10, REACTED: 3, FIRSTLAST: 10, COMPANY: 60, COMPANY_MAX: 730, SAVED: 5, BROUGHT: 3, FRIEND_YEARS: 3, LANG_TITLES: 10, LANGS: 3, OWN_MARKS: 3, IMPROVED: 3, LIST: 3, SIZED: 0.5 };
   // a deck stored before a card existed has no data for it; its next update adds it, if the deck still has updates
   const NODATA = _("this deck's card data was stored before this card existed");
   // a small year keeps to these cards; the others start hidden and can be shown one by one
