@@ -40,7 +40,7 @@
             {% endif %}
             <p>
               {% if year_page.admin %}
-                {% trans "As an admin, you can make and update these cards at any time, for testing." %}
+                {% trans "As an admin, you can make and refresh these cards at any time, for testing." %}
               {% elif year_page.auto %}
                 {% blocktranslate with date=year_page.last|date:"DATE_FORMAT" %}Make your {{ year }} cards by {{ date }}. Card data refreshes every day in December.{% endblocktranslate %}
               {% else %}
