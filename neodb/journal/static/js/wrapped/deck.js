@@ -121,15 +121,15 @@
       setTimeout(tick, 1000);
     });
   }
-  // Update now: queue the job (unless the page opened while one ran), wait for it, then reload with the new data;
+  // Refresh now: queue the job (unless the page opened while one ran), wait for it, then reload with the new data;
   // ``before`` saves the owner's choices first, so the page that comes back has them; a job that ended without a new
   // update time stored nothing (it failed, or the worker lost it)
   function updateNow(btn, before, queued) {
     const html = btn.innerHTML;
-    btn.disabled = true; btn.setAttribute("aria-busy", "true"); btn.textContent = _("Updating the card data");
+    btn.disabled = true; btn.setAttribute("aria-busy", "true"); btn.textContent = _("Refreshing the card data");
     (queued ? Promise.resolve() : before().then(() => fetch(URLS.refresh, { method: "POST", headers: { "X-CSRFToken": CSRF } })).then(r => r.json()).then(j => { if (!j.ok) throw j.status; }))
       .then(waitUpdate).then(j => { if (j.time === D.update_time) throw "failed"; return before(); }).then(() => location.reload())
-      .catch(st => { btn.disabled = false; btn.removeAttribute("aria-busy"); btn.innerHTML = html; toast(st === "busy" ? _("The cards were updated a moment ago; try again in a minute") : _("Could not update the cards; try again")); });
+      .catch(st => { btn.disabled = false; btn.removeAttribute("aria-busy"); btn.innerHTML = html; toast(st === "busy" ? _("The cards were refreshed a moment ago; try again in a minute") : _("Could not refresh the cards; try again")); });
   }
   // the owner's year page: the year at a glance, under the step that makes the cards or the link to them
   if (D.year_page) {
@@ -150,14 +150,14 @@
   // cards from here while updates are open, go to the year page, or delete the deck (the Edit sheet needs cards)
   if (WR.empty) {
     const msg = $("empty");
-    msg.textContent = OWNER ? _("The cards have no titles from the last update.") : past ? _("Nothing was finished in {year}.", { year: D.year }) : _("Nothing finished this year yet.");
+    msg.textContent = OWNER ? _("The cards have no titles from the last refresh.") : past ? _("Nothing was finished in {year}.", { year: D.year }) : _("Nothing finished this year yet.");
     msg.hidden = false;
     document.querySelectorAll("#wr-dots, #wr-deck, .wr-ctl, #wr-edit, #wr-publish").forEach(e => { e.hidden = true; });
     if (OWNER) {
       const p = document.createElement("p"), pill = (text, cls) => { const b = document.createElement("button"); b.type = "button"; b.className = "wr-pill" + (cls ? " " + cls : ""); b.textContent = text; p.append(b, " "); return b; };
       p.className = "wr-empty-aud";
       if (D.update_open && URLS.refresh) {
-        const btn = pill(_("Update now"), "primary"), none = () => Promise.resolve();
+        const btn = pill(_("Refresh now"), "primary"), none = () => Promise.resolve();
         btn.onclick = () => updateNow(btn, none);
         if (D.updating) updateNow(btn, none, true);
       }

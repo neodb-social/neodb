@@ -11971,17 +11971,17 @@ msgstr "卡片資料"
 
 #: journal/templates/wrapped.html:188
 #, python-format
-msgid "Updated %(time)s. The cards show your marks and the site's numbers as they were then."
-msgstr "更新於 %(time)s。卡片顯示的是那時你的標記和站內數據。"
+msgid "Refreshed %(time)s. The cards show your marks and the site's numbers as they were then."
+msgstr "刷新於 %(time)s。卡片顯示的是那時你的標記和站內數據。"
 
 #: journal/templates/wrapped.html:195
-msgid "Update now"
-msgstr "立即更新"
+msgid "Refresh now"
+msgstr "立即刷新"
 
 #: journal/templates/wrapped.html:199
 #, python-format
-msgid "Last updated %(time)s. Updates ended on %(date)s."
-msgstr "最後更新於 %(time)s。更新已於 %(date)s 結束。"
+msgid "Last refreshed %(time)s."
+msgstr "最後刷新於 %(time)s。"
 
 #: journal/views/wrapped.py:132
 #, python-format
@@ -11990,25 +11990,25 @@ msgid_plural "%(name)s finished %(n)d titles in %(year)d."
 msgstr[0] "%(name)s 在 %(year)d 年完成了 %(n)d 部作品。"
 
 #: journal/wrapped_text.py:290
-msgid "The cards were updated a moment ago; try again in a minute"
-msgstr "卡片剛剛更新過，請一分鐘後再試"
+msgid "The cards were refreshed a moment ago; try again in a minute"
+msgstr "卡片剛剛刷新過，請一分鐘後再試"
 
 #: journal/wrapped_text.py:291
-msgid "Could not update the cards; try again"
-msgstr "無法更新卡片，請重試"
+msgid "Could not refresh the cards; try again"
+msgstr "無法刷新卡片，請重試"
 
 #: journal/templates/wrapped.html:157
 msgid "Choose an audience to edit the cards they see when they open your annual summary"
 msgstr "選擇可見性，編輯這類使用者開啟你的年度總結時能看到的卡片組"
 
 #: journal/wrapped_text.py:292
-msgid "The cards have no titles from the last update."
-msgstr "上次更新的卡片中沒有作品。"
+msgid "The cards have no titles from the last refresh."
+msgstr "上次刷新的卡片中沒有作品。"
 
 #: journal/templates/wrapped.html:82
 #, python-format
 msgid "Make your %(year)s cards by %(date)s. Card data refreshes every day in December."
-msgstr "請在 %(date)s 前生成你的 %(year)s 年度卡片。卡片資料在 12 月每天更新。"
+msgstr "請在 %(date)s 前生成你的 %(year)s 年度卡片。卡片資料在 12 月每天刷新。"
 
 #: journal/templates/wrapped.html:84
 #, python-format
@@ -12017,13 +12017,13 @@ msgstr "請在 %(date)s 前生成你的 %(year)s 年度卡片。"
 
 #: journal/templates/wrapped.html:198
 #, python-format
-msgid "Card data refreshes every day in December. You can also update it now, until %(date)s."
-msgstr "卡片資料在 12 月每天更新；在 %(date)s 之前你也可以立即更新。"
+msgid "Card data refreshes every day in December. You can also refresh it now, until %(date)s."
+msgstr "卡片資料在 12 月每天刷新；在 %(date)s 之前你也可以立即刷新。"
 
 #: journal/templates/wrapped.html:200
 #, python-format
-msgid "You can update them now, until %(date)s; after that they stay as they are."
-msgstr "在 %(date)s 之前你可以立即更新，之後卡片將保持不變。"
+msgid "You can refresh them now, until %(date)s; after that they stay as they are."
+msgstr "在 %(date)s 之前你可以立即刷新，之後卡片將保持不變。"
 
 #: journal/wrapped/text.py:343
 msgid "Most reacted"

@@ -161,23 +161,23 @@
             <p class="wr-vislabel">{% trans "Card data" %}</p>
             {% if update.open or update.admin %}
               <p class="dc-fine">
-                {% blocktranslate with time=update.time|date:"DATETIME_FORMAT" %}Updated {{ time }}. The cards show your marks and the site's numbers as they were then.{% endblocktranslate %}
+                {% blocktranslate with time=update.time|date:"DATETIME_FORMAT" %}Refreshed {{ time }}. The cards show your marks and the site's numbers as they were then.{% endblocktranslate %}
               </p>
               <p class="dc-fine">
                 {% if update.admin %}
-                  {% trans "As an admin, you can make and update these cards at any time, for testing." %}
+                  {% trans "As an admin, you can make and refresh these cards at any time, for testing." %}
                 {% elif update.auto %}
-                  {% blocktranslate with date=update.last|date:"DATE_FORMAT" %}Card data refreshes every day in December. You can also update it now, until {{ date }}.{% endblocktranslate %}
+                  {% blocktranslate with date=update.last|date:"DATE_FORMAT" %}Card data refreshes every day in December. You can also refresh it now, until {{ date }}.{% endblocktranslate %}
                 {% else %}
-                  {% blocktranslate with date=update.last|date:"DATE_FORMAT" %}You can update them now, until {{ date }}; after that they stay as they are.{% endblocktranslate %}
+                  {% blocktranslate with date=update.last|date:"DATE_FORMAT" %}You can refresh them now, until {{ date }}; after that they stay as they are.{% endblocktranslate %}
                 {% endif %}
               </p>
               <button class="dc-btn outline" type="button" id="wr-update-now">
-                <i class="fa-solid fa-rotate"></i> <span>{% trans "Update now" %}</span>
+                <i class="fa-solid fa-rotate"></i> <span>{% trans "Refresh now" %}</span>
               </button>
             {% else %}
               <p class="dc-fine">
-                {% blocktranslate with time=update.time|date:"DATETIME_FORMAT" date=update.last|date:"DATE_FORMAT" %}Last updated {{ time }}. Updates ended on {{ date }}.{% endblocktranslate %}
+                {% blocktranslate with time=update.time|date:"DATETIME_FORMAT" %}Last refreshed {{ time }}.{% endblocktranslate %}
               </p>
             {% endif %}
           </div>

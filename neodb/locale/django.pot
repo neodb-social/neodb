@@ -11864,16 +11864,16 @@ msgstr ""
 
 #: journal/templates/wrapped.html:188
 #, python-format
-msgid "Updated %(time)s. The cards show your marks and the site's numbers as they were then."
+msgid "Refreshed %(time)s. The cards show your marks and the site's numbers as they were then."
 msgstr ""
 
 #: journal/templates/wrapped.html:195
-msgid "Update now"
+msgid "Refresh now"
 msgstr ""
 
 #: journal/templates/wrapped.html:199
 #, python-format
-msgid "Last updated %(time)s. Updates ended on %(date)s."
+msgid "Last refreshed %(time)s."
 msgstr ""
 
 #: journal/views/wrapped.py:132
@@ -11884,11 +11884,11 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: journal/wrapped_text.py:290
-msgid "The cards were updated a moment ago; try again in a minute"
+msgid "The cards were refreshed a moment ago; try again in a minute"
 msgstr ""
 
 #: journal/wrapped_text.py:291
-msgid "Could not update the cards; try again"
+msgid "Could not refresh the cards; try again"
 msgstr ""
 
 #: journal/templates/wrapped.html:157
@@ -11896,7 +11896,7 @@ msgid "Choose an audience to edit the cards they see when they open your annual 
 msgstr ""
 
 #: journal/wrapped_text.py:292
-msgid "The cards have no titles from the last update."
+msgid "The cards have no titles from the last refresh."
 msgstr ""
 
 #: journal/templates/wrapped.html:82
@@ -11911,12 +11911,12 @@ msgstr ""
 
 #: journal/templates/wrapped.html:198
 #, python-format
-msgid "Card data refreshes every day in December. You can also update it now, until %(date)s."
+msgid "Card data refreshes every day in December. You can also refresh it now, until %(date)s."
 msgstr ""
 
 #: journal/templates/wrapped.html:200
 #, python-format
-msgid "You can update them now, until %(date)s; after that they stay as they are."
+msgid "You can refresh them now, until %(date)s; after that they stay as they are."
 msgstr ""
 
 #: journal/templates/wrapped.html:79
@@ -11947,7 +11947,7 @@ msgid "This deletes the cards and every change you made to them. Posts you publi
 msgstr ""
 
 #: journal/templates/wrapped.html:86 journal/templates/wrapped.html:206
-msgid "As an admin, you can make and update these cards at any time, for testing."
+msgid "As an admin, you can make and refresh these cards at any time, for testing."
 msgstr ""
 
 #: journal/templates/wrapped.html:251
@@ -12004,7 +12004,7 @@ msgid "Your cards could not be made. Try again."
 msgstr ""
 
 #: journal/wrapped/text.py:318
-msgid "Updating the card data"
+msgid "Refreshing the card data"
 msgstr ""
 
 #: journal/templates/mark.html:67

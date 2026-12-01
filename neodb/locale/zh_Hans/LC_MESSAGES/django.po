@@ -11940,17 +11940,17 @@ msgstr "卡片数据"
 
 #: journal/templates/wrapped.html:188
 #, python-format
-msgid "Updated %(time)s. The cards show your marks and the site's numbers as they were then."
-msgstr "更新于 %(time)s。卡片显示的是那时你的标记和站内数据。"
+msgid "Refreshed %(time)s. The cards show your marks and the site's numbers as they were then."
+msgstr "刷新于 %(time)s。卡片显示的是那时你的标记和站内数据。"
 
 #: journal/templates/wrapped.html:195
-msgid "Update now"
-msgstr "立即更新"
+msgid "Refresh now"
+msgstr "立即刷新"
 
 #: journal/templates/wrapped.html:199
 #, python-format
-msgid "Last updated %(time)s. Updates ended on %(date)s."
-msgstr "最后更新于 %(time)s。更新已于 %(date)s 结束。"
+msgid "Last refreshed %(time)s."
+msgstr "最后刷新于 %(time)s。"
 
 #: journal/views/wrapped.py:132
 #, python-format
@@ -11959,25 +11959,25 @@ msgid_plural "%(name)s finished %(n)d titles in %(year)d."
 msgstr[0] "%(name)s 在 %(year)d 年完成了 %(n)d 部作品。"
 
 #: journal/wrapped_text.py:290
-msgid "The cards were updated a moment ago; try again in a minute"
-msgstr "卡片刚刚更新过，请一分钟后再试"
+msgid "The cards were refreshed a moment ago; try again in a minute"
+msgstr "卡片刚刚刷新过，请一分钟后再试"
 
 #: journal/wrapped_text.py:291
-msgid "Could not update the cards; try again"
-msgstr "无法更新卡片，请重试"
+msgid "Could not refresh the cards; try again"
+msgstr "无法刷新卡片，请重试"
 
 #: journal/templates/wrapped.html:157
 msgid "Choose an audience to edit the cards they see when they open your annual summary"
 msgstr "选择可见性，编辑这类用户访问你的年度总结时能看到的卡片组"
 
 #: journal/wrapped_text.py:292
-msgid "The cards have no titles from the last update."
-msgstr "上次更新的卡片中没有作品。"
+msgid "The cards have no titles from the last refresh."
+msgstr "上次刷新的卡片中没有作品。"
 
 #: journal/templates/wrapped.html:82
 #, python-format
 msgid "Make your %(year)s cards by %(date)s. Card data refreshes every day in December."
-msgstr "请在 %(date)s 前生成你的 %(year)s 年度卡片。卡片数据在 12 月每天更新。"
+msgstr "请在 %(date)s 前生成你的 %(year)s 年度卡片。卡片数据在 12 月每天刷新。"
 
 #: journal/templates/wrapped.html:84
 #, python-format
@@ -11986,13 +11986,13 @@ msgstr "请在 %(date)s 前生成你的 %(year)s 年度卡片。"
 
 #: journal/templates/wrapped.html:198
 #, python-format
-msgid "Card data refreshes every day in December. You can also update it now, until %(date)s."
-msgstr "卡片数据在 12 月每天更新；在 %(date)s 之前你也可以立即更新。"
+msgid "Card data refreshes every day in December. You can also refresh it now, until %(date)s."
+msgstr "卡片数据在 12 月每天刷新；在 %(date)s 之前你也可以立即刷新。"
 
 #: journal/templates/wrapped.html:200
 #, python-format
-msgid "You can update them now, until %(date)s; after that they stay as they are."
-msgstr "在 %(date)s 之前你可以立即更新，之后卡片将保持不变。"
+msgid "You can refresh them now, until %(date)s; after that they stay as they are."
+msgstr "在 %(date)s 之前你可以立即刷新，之后卡片将保持不变。"
 
 #: journal/templates/wrapped.html:79
 #, python-format
@@ -12022,8 +12022,8 @@ msgid "This deletes the cards and every change you made to them. Posts you publi
 msgstr "这会删除卡片和你对它们的所有修改，已发布的帖文会保留。%(year)s 年度卡片将无法再次生成。"
 
 #: journal/templates/wrapped.html:86 journal/templates/wrapped.html:206
-msgid "As an admin, you can make and update these cards at any time, for testing."
-msgstr "作为管理员，你可以随时生成和更新这些卡片，以便测试。"
+msgid "As an admin, you can make and refresh these cards at any time, for testing."
+msgstr "作为管理员，你可以随时生成和刷新这些卡片，以便测试。"
 
 #: journal/templates/wrapped.html:251
 msgid "This deletes the cards and every change you made to them. Posts you published stay."
@@ -12072,8 +12072,8 @@ msgid "Your cards could not be made. Try again."
 msgstr "卡片生成失败，请重试。"
 
 #: journal/wrapped/text.py:318
-msgid "Updating the card data"
-msgstr "正在更新卡片数据"
+msgid "Refreshing the card data"
+msgstr "正在刷新卡片数据"
 
 #: journal/templates/mark.html:67
 #, python-format

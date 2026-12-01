@@ -2550,7 +2550,8 @@ class TestViews:
             assert r.status_code == 400 and r.json()["status"] == "closed"
             r = self.page(self.owner_client)
             assert (
-                b'id="wr-update-now"' not in r.content and b"Updates ended" in r.content
+                b'id="wr-update-now"' not in r.content
+                and b"Last refreshed" in r.content
             )
 
     def status(self, client=None):
@@ -2644,7 +2645,7 @@ class TestViews:
                     "ok": True,
                     "status": "queued",
                 }
-                # while the job is queued, Update now again asks for no second one
+                # while the job is queued, Refresh now again asks for no second one
                 assert self.owner_client.post(url).json()["status"] == "queued"
                 read.assert_not_called()
             assert len(deck_jobs.held) == 1 and self.status().json()["updating"]
@@ -2874,7 +2875,7 @@ class TestViews:
         url = reverse("journal:wrapped_refresh", args=[YEAR])
         with on(datetime.date(YEAR, 12, 10)):
             assert self.owner_client.post(url).status_code == 404
-            # deleted while the job of Update now reads the year: the job ends without an error
+            # deleted while the job of Refresh now reads the year: the job ends without an error
             deck = make_deck(self.me)
             with patch(
                 "journal.wrapped.record.snapshot", side_effect=delete_while_reading
@@ -2905,7 +2906,7 @@ class TestViews:
         make = reverse("journal:wrapped_generate", args=[YEAR])
         refresh = reverse("journal:wrapped_refresh", args=[YEAR])
         year_url = reverse("journal:wrapped", args=[YEAR])
-        note = b"As an admin, you can make and update these cards at any time"
+        note = b"As an admin, you can make and refresh these cards at any time"
         # outside the window a member can neither make nor update
         with on(datetime.date(YEAR + 1, 2, 1)):
             r = self.owner_client.get(year_url)
