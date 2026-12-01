@@ -261,6 +261,7 @@ TEXT = [
     gettext_noop("What you brought here"),
     gettext_noop("only {a} added and {b} improved this year, each under {min}"),
     gettext_noop("and {n} improved"),
+    gettext_noop("and {n} added"),
     gettext_noop("on {site} this year"),
     gettext_noop(
         "NeoDB is open source. Contributions like yours keep it free, open and good to use. Thank you."

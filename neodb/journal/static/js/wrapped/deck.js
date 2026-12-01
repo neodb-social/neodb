@@ -584,8 +584,9 @@
     // members can open, so the card starts hidden for the public (and the server sends them no data)
     const B = D.brought, bAdd = B ? B.n : 0, bImp = B ? B.improved || 0 : 0;
     cards.push({ id: "brought", name: _("What you brought here"), kind: "social", interest: !B ? { ok: false, reason: NODATA } : bAdd < RULE.BROUGHT && bImp < RULE.IMPROVED ? { ok: false, reason: _("only {a} added and {b} improved this year, each under {min}", { a: bAdd, b: bImp, min: RULE.BROUGHT }) } : LEVEL === 0 ? { ok: false, reason: _("starts hidden for the public; show it if you like") } : { ok: true }, bg: () => TINT.green, body: () => {
-      const added = bAdd > 0, its = added ? B.items : B.improved_items || [], marks = added && B.others > 0;
-      const t = cardTop(added ? _n("{n} title added", "{n} titles added", bAdd) : _n("{n} title improved", "{n} titles improved", bImp), added && bImp > 0 ? _("and {n} improved", { n: bImp }) : _("on {site} this year", { site: S.site }), { eyebrow: _("What you brought here"), count: added ? bAdd : bImp });
+      // the side that earns the card leads: the titles added when there are enough of them or more of them, else the titles improved
+      const added = bAdd >= RULE.BROUGHT || bAdd >= bImp, its = added ? B.items : B.improved_items || [], marks = added && B.others > 0;
+      const t = cardTop(added ? _n("{n} title added", "{n} titles added", bAdd) : _n("{n} title improved", "{n} titles improved", bImp), added ? (bImp > 0 ? _("and {n} improved", { n: bImp }) : _("on {site} this year", { site: S.site })) : bAdd > 0 ? _("and {n} added", { n: bAdd }) : _("on {site} this year", { site: S.site }), { eyebrow: _("What you brought here"), count: added ? bAdd : bImp });
       const thanks = wrapW(_("NeoDB is open source. Contributions like yours keep it free, open and good to use. Thank you."), 34, 400, 920, 3);
       const y0 = t.y + 70, g = its.length ? coverGrid(its, y0, 900 + DY - y0 - (marks ? 64 : 0) - (thanks.length * 44 + 36), 300) : { svg: "", bottom: y0 - 40 }, my = g.bottom + 58, ty = (marks ? my : g.bottom) + 64;
       return t.svg + g.svg + (marks ? T(80, my, _n("{n} mark from other people since", "{n} marks from other people since", B.others), 36, { weight: 700, cls: "fade", d: 1000 }) : "")

@@ -31,6 +31,7 @@ from catalog.models import (
     Movie,
     Podcast,
     PodcastEpisode,
+    TVEpisode,
     TVSeason,
     TVShow,
     VerifiedCreator,
@@ -1535,6 +1536,32 @@ class TestNewCards:
         complete(self.me, live, at(3, 2))
         (work,) = self.payload()["own_work"]["items"]
         assert (work["marks"], work["episodes"]) == (1, 1)
+
+    def test_own_work_keeps_the_marks_of_others_when_the_maker_marked_a_removed_episode(
+        self,
+    ):
+        show = Podcast.objects.create(title="My Show")
+        self.claim(show)
+        removed = PodcastEpisode.objects.create(
+            title="Removed", program=show, pub_date=at(2, 5), is_deleted=True
+        )
+        complete(self.other, show, at(3, 1))
+        # the count leaves a removed episode out, so the maker's mark of it is not in the count
+        complete(self.me, removed, at(3, 2))
+        (work,) = self.payload()["own_work"]["items"]
+        assert work["marks"] == 1
+
+    def test_own_work_of_a_season_leaves_out_the_makers_episode_mark(self):
+        season = TVSeason.objects.create(
+            title="Season 1", show=TVShow.objects.create(title="My Series")
+        )
+        self.claim(season)
+        first = TVEpisode.objects.create(title="One", season=season)
+        second = TVEpisode.objects.create(title="Two", season=season)
+        complete(self.other, first, at(3, 1))
+        complete(self.me, second, at(3, 2))
+        (work,) = self.payload()["own_work"]["items"]
+        assert work["marks"] == 1
 
     def test_own_work_is_empty_without_a_verified_title(self):
         assert self.payload()["own_work"] == {"n": 0, "marks": 0, "items": []}

@@ -1069,17 +1069,26 @@ def _own_work(
         return out
     ids = [it.pk for it in works]
     counts = Mark.get_mark_count_for_items(works)
-    # the count holds the member's own mark of their work, when they made one: of the title, or of an
-    # episode of their podcast, which the podcast's count takes in
+    # the count holds the member's own mark of their work, when they made one
     own = set(
         _members()
         .filter(owner=owner, item_id__in=ids)
         .values_list("item_id", flat=True)
-    ) | set(
+    )
+    # the count of a podcast or a season takes in the people who marked an episode, by the same rules
+    marked = _members().filter(owner=owner).values("item_id")
+    own |= set(
         PodcastEpisode.objects.filter(
             program_id__in=ids,
-            pk__in=_members().filter(owner=owner).values("item_id"),
+            pk__in=marked,
+            is_deleted=False,
+            merged_to_item__isnull=True,
         ).values_list("program_id", flat=True)
+    )
+    own |= set(
+        TVEpisode.objects.filter(season_id__in=ids, pk__in=marked).values_list(
+            "season_id", flat=True
+        )
     )
     people = {i: max(0, counts.get(i, 0) - (1 if i in own else 0)) for i in ids}
     episodes = dict(

@@ -12029,34 +12029,34 @@ msgstr "作为管理员，你可以随时生成和更新这些卡片，以便测
 msgid "This deletes the cards and every change you made to them. Posts you published stay."
 msgstr "这会删除卡片和你对它们的所有修改，已发布的帖文会保留。"
 
-#: journal/wrapped/text.py:317
+#: journal/wrapped/text.py:343
 msgid "Most reacted"
 msgstr "最多互动"
 
-#: journal/wrapped/text.py:319
+#: journal/wrapped/text.py:345
 msgid "no likes or boosts on your comments, notes or reviews this year"
 msgstr "今年你的短评、笔记和评论没有收到喜欢或转播"
 
-#: journal/wrapped/text.py:320
+#: journal/wrapped/text.py:346
 msgid "it is the same text as The essay"
 msgstr "与“评论”是同一篇文字"
 
-#: journal/wrapped/text.py:538
+#: journal/wrapped/text.py:589
 msgid "{n} like"
 msgid_plural "{n} likes"
 msgstr[0] "{n} 个喜欢"
 
-#: journal/wrapped/text.py:539
+#: journal/wrapped/text.py:590
 msgid "{n} boost"
 msgid_plural "{n} boosts"
 msgstr[0] "{n} 次转播"
 
-#: journal/wrapped/text.py:540
+#: journal/wrapped/text.py:591
 msgid "{n} reply"
 msgid_plural "{n} replies"
 msgstr[0] "{n} 条回应"
 
-#: journal/wrapped/text.py:542
+#: journal/wrapped/text.py:607
 #, python-brace-format
 msgid "your most reacted text has {n} like or boost, under {min}"
 msgid_plural "your most reacted text has {n} likes and boosts, under {min}"
@@ -12071,7 +12071,7 @@ msgstr "正在生成你的 %(year)s 年度卡片。这可能需要一分钟；�
 msgid "Your cards could not be made. Try again."
 msgstr "卡片生成失败，请重试。"
 
-#: journal/wrapped/text.py:292
+#: journal/wrapped/text.py:318
 msgid "Updating the card data"
 msgstr "正在更新卡片数据"
 
@@ -12187,269 +12187,274 @@ msgstr[0] "只有你和另外 {n} 位用户标记了这部作品"
 msgid "What you brought here"
 msgstr "你带来的作品"
 
-#: journal/wrapped/text.py:260
+#: journal/wrapped/text.py:262
 #, python-brace-format
 msgid "only {a} added and {b} improved this year, each under {min}"
 msgstr "今年只添加了 {a} 部、完善了 {b} 部，都少于 {min} 部"
 
-#: journal/wrapped/text.py:263
+#: journal/wrapped/text.py:269
 msgid "starts hidden for the public; show it if you like"
 msgstr "对公开默认隐藏；如果愿意，可以显示"
 
-#: journal/wrapped/text.py:288
+#: journal/wrapped/text.py:300
 msgid "Still on the list"
 msgstr "仍然想看"
 
-#: journal/wrapped/text.py:289
+#: journal/wrapped/text.py:301
 msgid "For next year takes its place; show both if you like"
 msgstr "由“留给明年”代替；如果愿意，可以都显示"
 
-#: journal/wrapped/text.py:290
+#: journal/wrapped/text.py:302
 #, python-brace-format
 msgid "on your wishlist since {date}"
 msgstr "自 {date}起就在你的想看里"
 
-#: journal/wrapped/text.py:291
+#: journal/wrapped/text.py:305
 msgid "Long company"
 msgstr "长久相伴"
 
-#: journal/wrapped/text.py:293
+#: journal/wrapped/text.py:307
 #, python-brace-format
 msgid "no title took between {n} days and two years from its first progress to its finish"
 msgstr "没有作品从第一次记录进度到完成用了 {n} 天到两年"
 
-#: journal/wrapped/text.py:295
+#: journal/wrapped/text.py:309
 msgid "from the first progress to the finish"
 msgstr "从第一次记录进度到完成"
 
-#: journal/wrapped/text.py:296
+#: journal/wrapped/text.py:310
 #, python-brace-format
 msgid "started {date}"
 msgstr "{date}开始"
 
-#: journal/wrapped/text.py:333
+#: journal/wrapped/text.py:350
 msgid "For next year"
 msgstr "留给明年"
 
-#: journal/wrapped/text.py:334
+#: journal/wrapped/text.py:351
 #, python-brace-format
 msgid "only {n} saved to the wishlist this year, under {min}"
 msgstr "今年只有 {n} 部加入想看，少于 {min} 部"
 
-#: journal/wrapped/text.py:335
+#: journal/wrapped/text.py:352
 msgid "saved to your wishlist this year"
 msgstr "今年加入想看"
 
-#: journal/wrapped/text.py:336
+#: journal/wrapped/text.py:353
 #, python-brace-format
 msgid "For {year}"
 msgstr "留给 {year} 年"
 
-#: journal/wrapped/text.py:337
+#: journal/wrapped/text.py:354
 msgid "First and last"
 msgstr "开篇与收尾"
 
-#: journal/wrapped/text.py:338
+#: journal/wrapped/text.py:355
 #, python-brace-format
 msgid "fewer than {n} titles this year"
 msgstr "今年不足 {n} 部作品"
 
-#: journal/wrapped/text.py:339
+#: journal/wrapped/text.py:356
 msgid "the first or the last day has more than one title"
 msgstr "第一天或最后一天不止一部作品"
 
-#: journal/wrapped/text.py:340
+#: journal/wrapped/text.py:357
 msgid "The title that opened your year, and the one that closed it"
 msgstr "你这一年标记的第一部和最后一部作品"
 
-#: journal/wrapped/text.py:341
+#: journal/wrapped/text.py:358
 msgid "The title that opened your year, and the most recent one"
 msgstr "你这一年标记的第一部和最近一部作品"
 
-#: journal/wrapped/text.py:342
+#: journal/wrapped/text.py:359
 msgid "Opened with"
 msgstr "开篇"
 
-#: journal/wrapped/text.py:343
+#: journal/wrapped/text.py:360
 msgid "Closed with"
 msgstr "收尾"
 
-#: journal/wrapped/text.py:344
+#: journal/wrapped/text.py:361
 msgid "Most recent"
 msgstr "最近"
 
-#: journal/wrapped/text.py:345
+#: journal/wrapped/text.py:362
 msgid "Old friends"
 msgstr "老朋友"
 
-#: journal/wrapped/text.py:346
+#: journal/wrapped/text.py:363
 #, python-brace-format
 msgid "no creator of this year's titles has titles in {n} different years"
 msgstr "今年作品的创作者中，没有人的作品出现在 {n} 个不同的年份"
 
-#: journal/wrapped/text.py:347
+#: journal/wrapped/text.py:364
 #, python-brace-format
 msgid "a title of theirs in {n} different years, since {year}"
 msgstr "从 {year} 年开始，你有 {n} 个年份标记了 ta 的作品"
 
-#: journal/wrapped/text.py:348
+#: journal/wrapped/text.py:365
 #, python-brace-format
 msgid "First, in {year}"
 msgstr "最初，{year} 年"
 
-#: journal/wrapped/text.py:349
+#: journal/wrapped/text.py:366
 msgid "This year"
 msgstr "今年"
 
-#: journal/wrapped/text.py:350
+#: journal/wrapped/text.py:367
 msgid "Languages on screen"
 msgstr "屏幕上的语言"
 
-#: journal/wrapped/text.py:351
+#: journal/wrapped/text.py:368
 #, python-brace-format
 msgid "fewer than {n} films and series with a known language"
 msgstr "已知语言的电影和剧集不足 {n} 部"
 
-#: journal/wrapped/text.py:352
+#: journal/wrapped/text.py:369
 #, python-brace-format
 msgid "fewer than {n} languages on screen this year"
 msgstr "今年屏幕上的语言不足 {n} 种"
 
-#: journal/wrapped/text.py:353
+#: journal/wrapped/text.py:370
 msgid "in the films and series of your year"
 msgstr "出现在你今年看的电影和剧集里"
 
-#: journal/wrapped/text.py:354
+#: journal/wrapped/text.py:371
 msgid "this deck's card data was stored before this card existed"
 msgstr "这份卡片数据保存时还没有这张卡片"
 
-#: journal/wrapped/text.py:583
+#: journal/wrapped/text.py:592
 #, python-brace-format
 msgid "{n} title added"
 msgid_plural "{n} titles added"
 msgstr[0] "添加了 {n} 部作品"
 
-#: journal/wrapped/text.py:584
+#: journal/wrapped/text.py:593
 #, python-brace-format
 msgid "{n} title improved"
 msgid_plural "{n} titles improved"
 msgstr[0] "完善了 {n} 部作品"
 
-#: journal/wrapped/text.py:577
+#: journal/wrapped/text.py:595
 #, python-brace-format
 msgid "{n} mark from other people since"
 msgid_plural "{n} marks from other people since"
 msgstr[0] "此后其他人标记了 {n} 次"
 
-#: journal/wrapped/text.py:579
+#: journal/wrapped/text.py:599
 #, python-brace-format
 msgid "{n} language"
 msgid_plural "{n} languages"
 msgstr[0] "{n} 种语言"
 
-#: journal/wrapped/text.py:580
+#: journal/wrapped/text.py:600
 #, python-brace-format
 msgid "and {n} other language"
 msgid_plural "and {n} other languages"
 msgstr[0] "还有 {n} 种"
 
-#: journal/wrapped/text.py:578
+#: journal/wrapped/text.py:597
 #, python-brace-format
 msgid "{n} time"
 msgid_plural "{n} times"
 msgstr[0] "{n} 次"
 
-#: journal/wrapped/text.py:263
+#: journal/wrapped/text.py:278
 #, no-python-format, python-brace-format
 msgid "Top {pct}%"
 msgstr "前 {pct}%"
 
-#: journal/wrapped/text.py:262
+#: journal/wrapped/text.py:270
 msgid "Your own work"
 msgstr "你的创作"
 
-#: journal/wrapped/text.py:263
+#: journal/wrapped/text.py:271
 msgid "no title is verified as your work"
 msgstr "没有经过认证的创作"
 
-#: journal/wrapped/text.py:264
+#: journal/wrapped/text.py:272
 #, python-brace-format
 msgid "your work has {n} marks, under {min}"
 msgstr "你的创作只有 {n} 个标记，少于 {min} 个"
 
-#: journal/wrapped/text.py:265
+#: journal/wrapped/text.py:273
 #, python-brace-format
 msgid "have marked your work on {site}"
 msgstr "在 {site} 标记了你的创作"
 
-#: journal/wrapped/text.py:266
+#: journal/wrapped/text.py:274
 #, python-brace-format
 msgid "on the titles you made, on {site}"
 msgstr "来自 {site} 上你创作的作品"
 
-#: journal/wrapped/text.py:267
+#: journal/wrapped/text.py:275
 msgid "Thank you for making it."
 msgstr "谢谢你的创作和分享。"
 
-#: journal/wrapped/text.py:268
+#: journal/wrapped/text.py:276
 msgid "Thank you for making them."
 msgstr "谢谢你的创作和分享。"
 
-#: journal/wrapped/text.py:586
+#: journal/wrapped/text.py:598
 #, python-brace-format
 msgid "{n} episode this year"
 msgid_plural "{n} episodes this year"
 msgstr[0] "今年更新 {n} 集"
 
-#: journal/wrapped/text.py:261
+#: journal/wrapped/text.py:263
 #, python-brace-format
 msgid "and {n} improved"
 msgstr "还完善了 {n} 部"
 
-#: journal/wrapped/text.py:262
+#: journal/wrapped/text.py:265
 #, python-brace-format
 msgid "on {site} this year"
 msgstr "今年，在 {site}"
 
-#: journal/wrapped/text.py:264
+#: journal/wrapped/text.py:267
 msgid "NeoDB is open source. Contributions like yours keep it free, open and good to use. Thank you."
 msgstr "NeoDB 是开源的社区项目，正是这样的贡献让它保持免费、开放、好用。谢谢你。"
 
-#: journal/wrapped/text.py:405
+#: journal/wrapped/text.py:412
 #, python-brace-format
 msgid "Hidden cards ({n})"
 msgstr "隐藏的卡片（{n}）"
 
-#: journal/wrapped/text.py:145
+#: journal/wrapped/text.py:148
 msgid "A taste of your own"
 msgstr "品味独到之处"
 
 #. Translators: a count beside its name on a bar, as in "18 books"; put {name} first where the name comes first
-#: journal/wrapped/text.py:102
+#: journal/wrapped/text.py:104
 #, python-brace-format
 msgid "{n} {name}"
 msgstr "{name} {n}"
 
-#: journal/wrapped/text.py:539
+#: journal/wrapped/text.py:543
 #, python-brace-format
 msgid "{n} title in total"
 msgid_plural "{n} titles in total"
 msgstr[0] "共 {n} 部作品"
 
-#: journal/wrapped/text.py:346
+#: journal/wrapped/text.py:347
 msgid "Your list"
 msgstr "你的收藏单"
 
-#: journal/wrapped/text.py:347
+#: journal/wrapped/text.py:348
 msgid "View collection"
 msgstr "查看收藏单"
 
-#: journal/wrapped/text.py:348
+#: journal/wrapped/text.py:349
 msgid "no likes or boosts on a collection you made this year"
 msgstr "你今年创建的收藏单没有收到喜欢或转播"
 
-#: journal/wrapped/text.py:601
+#: journal/wrapped/text.py:602
 #, python-brace-format
 msgid "your most liked collection has {n} like or boost, under {min}"
 msgid_plural "your most liked collection has {n} likes and boosts, under {min}"
 msgstr[0] "你最受欢迎的收藏单只有 {n} 个喜欢和转播，少于 {min} 个"
+
+#: journal/wrapped/text.py:264
+#, python-brace-format
+msgid "and {n} added"
+msgstr "还添加了 {n} 部"
