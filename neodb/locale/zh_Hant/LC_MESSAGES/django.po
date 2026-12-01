@@ -12333,3 +12333,27 @@ msgstr[0] "你最受歡迎的收藏單只有 {n} 個喜歡和轉播，少於 {mi
 #, python-brace-format
 msgid "and {n} added"
 msgstr "還新增了 {n} 部"
+
+#. Translators: {x} is a time, as in "about 31 hours"
+#: journal/wrapped/text.py:106
+#, python-brace-format
+msgid "about {x}"
+msgstr "約 {x}"
+
+#: journal/wrapped/text.py:600
+#, python-brace-format
+msgid "{n} page"
+msgid_plural "{n} pages"
+msgstr[0] "{n} 頁"
+
+#: journal/wrapped/text.py:601
+#, python-brace-format
+msgid "{n} hour"
+msgid_plural "{n} hours"
+msgstr[0] "{n} 小時"
+
+#: journal/wrapped/text.py:602
+#, python-brace-format
+msgid "{n} minute"
+msgid_plural "{n} minutes"
+msgstr[0] "{n} 分鐘"

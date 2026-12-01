@@ -102,6 +102,8 @@ TEXT = [
     gettext_noop("Shelves"),
     # Translators: a count beside its name on a bar, as in "18 books"; put {name} first where the name comes first
     gettext_noop("{n} {name}"),
+    # Translators: {x} is a time, as in "about 31 hours"
+    gettext_noop("about {x}"),
     gettext_noop("Completed"),
     gettext_noop("{n} marked in bulk on {date}"),
     gettext_noop("{n} dropped, not counted"),
@@ -595,6 +597,9 @@ PLURALS = [
         "{n} mark from other people since", "{n} marks from other people since", n
     ),
     lambda n: ngettext("{n} time", "{n} times", n),
+    lambda n: ngettext("{n} page", "{n} pages", n),
+    lambda n: ngettext("{n} hour", "{n} hours", n),
+    lambda n: ngettext("{n} minute", "{n} minutes", n),
     lambda n: ngettext("{n} episode this year", "{n} episodes this year", n),
     lambda n: ngettext("{n} language", "{n} languages", n),
     lambda n: ngettext("and {n} other language", "and {n} other languages", n),

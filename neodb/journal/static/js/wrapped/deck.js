@@ -27,7 +27,7 @@
   const n = S.items.length, Y = D.year, base = D.member.url.split("/users/")[0];
   // the bars each card must clear, set from 2025 production data (data-findings-2026-11-03.md and the round-nine pass rates);
   // those of the cards added in 2026 (from FIRSTLAST on) from 2026 production data
-  const RULE = { SMALL: 25, STREAK: 7, ACTIVE: 10, BUSY_MIN: 5, FAN: 10, GAP: 3, GAP_MARKS: 20, NEW: 0.6, OLD: 0.2, WISH: 3, WAIT: 365, TAGGED: 10, REACTED: 3, FIRSTLAST: 10, COMPANY: 60, COMPANY_MAX: 730, SAVED: 5, BROUGHT: 3, FRIEND_YEARS: 3, LANG_TITLES: 10, LANGS: 3, OWN_MARKS: 3, IMPROVED: 3, LIST: 3 };
+  const RULE = { SMALL: 25, STREAK: 7, ACTIVE: 10, BUSY_MIN: 5, FAN: 10, GAP: 3, GAP_MARKS: 20, NEW: 0.6, OLD: 0.2, WISH: 3, WAIT: 365, TAGGED: 10, REACTED: 3, FIRSTLAST: 10, COMPANY: 60, COMPANY_MAX: 730, SAVED: 5, BROUGHT: 3, FRIEND_YEARS: 3, LANG_TITLES: 10, LANGS: 3, OWN_MARKS: 3, IMPROVED: 3, LIST: 3, SIZED: 0.5 };
   // a deck stored before a card existed has no data for it; its next update adds it, if the deck still has updates
   const NODATA = _("this deck's card data was stored before this card existed");
   // a small year keeps to these cards; the others start hidden and can be shown one by one
@@ -346,11 +346,22 @@
     const droppedN = () => ACT.filter(a => a.kind === "dropped").length;
     cards.push({ id: "shelves", name: _("Shelves"), kind: "computed", interest: { ok: true }, bg: () => TINT.green, body: () => {
       const t = cardTop(_n("{n} title", "{n} titles", n), "", { eyebrow: _("Completed"), count: n }), bmax = Math.max(...S.cats.map(c => S.byCat[c].length)), pitch = Math.min(S.cats.length > 6 ? 96 : 112, Math.floor((800 + DY - t.y) / S.cats.length));
+      // one detail beside a shelf: the pages read, the time watched, the episodes its podcasts published this year. A sum over
+      // some of the titles is a lower bound, so it is written "> x" when a title has no figure, and left out when most have none
+      const num = v => { try { return new Intl.NumberFormat(D.lang || document.documentElement.lang || "en").format(v); } catch (e) { return String(v); } };
+      const sumOf = (its, f) => { const have = its.filter(i => i[f] > 0); return have.length && have.length >= RULE.SIZED * its.length ? { v: have.reduce((a, i) => a + i[f], 0), more: have.length < its.length ? "> " : "" } : null; };
+      // a lower bound ("> x") rounds its hours down, so it never says more than the titles that have a figure add up to
+      const span = (m, down) => { const h = (down ? Math.floor : Math.round)(m / 60); return m >= 120 ? _n("{n} hour", "{n} hours", h, { n: num(h) }) : _n("{n} minute", "{n} minutes", m); };
+      const detail = c => { const its = S.byCat[c]; if (c === "book") { const s = sumOf(its, "pages"); return s ? s.more + _n("{n} page", "{n} pages", s.v, { n: num(s.v) }) : ""; } if (c === "movie") { const s = sumOf(its, "minutes"); return s ? s.more + span(s.v, !!s.more) : ""; } if (c === "tv") { const s = sumOf(its, "minutes"); return s ? (s.more ? s.more + span(s.v, true) : _("about {x}", { x: span(s.v) })) : ""; } if (c === "podcast") { const v = its.reduce((a, i) => a + (i.episodes || 0), 0); return v ? _n("{n} episode this year", "{n} episodes this year", v, { n: num(v) }) : ""; } return ""; };
+      // every row keeps its count, its name and its detail on the card: the bars share the width the longest row leaves them
+      const rows = S.cats.map(c => { const k = S.byCat[c].length, d = detail(c); return { c, k, d, text: EST(k, 34, 800) + 10 + EST(CAT_NOUN[c], 34) + (d ? 24 + EST("· " + d, 34) : 0) }; });
+      const scale = Math.max(100, Math.min(540, ...rows.map(r => (920 - 60 - r.text) * bmax / r.k)));
       let y = t.y + 50, bars = "";
-      S.cats.forEach((c, i) => {
-        const k = S.byCat[c].length, w = 40 + (k / bmax) * 540, bw = S.byCat[c].filter(it => BULK.has(it.date)).length / k * w;
+      rows.forEach((r, i) => {
+        const c = r.c, k = r.k, w = 40 + (k / bmax) * scale, bw = S.byCat[c].filter(it => BULK.has(it.date)).length / k * w, tx = 80 + w + 20;
         bars += G("growx", 200 + i * 70, `<rect x="80" y="${y}" width="${w}" height="46" rx="12" fill="${CAT_COLOR[c]}"/>${bw ? hatchRect(80 + w - bw, y, bw, 46, 12, "none", "rgba(255,255,255,0.6)") : ""}`)
-          + pairT(80 + w + 20, y + 34, k, CAT_NOUN[c], 500 + i * 70);
+          + pairT(tx, y + 34, k, CAT_NOUN[c], 500 + i * 70)
+          + (r.d ? T(tx + EST(k, 34, 800) + 10 + EST(CAT_NOUN[c], 34) + 24, y + 34, "· " + r.d, 34, { fill: MUTED, cls: "fade", d: 650 + i * 70 }) : "");
         y += pitch;
       });
       const notes = [bulkN ? { fill: "#b3bfc6", hatch: "rgba(255,255,255,0.6)", label: _("{n} marked in bulk on {date}", { n: bulkN, date: fmtDate(bulkDay) }) } : null, droppedN() ? { fill: "none", stroke: MUTED, label: _("{n} dropped, not counted", { n: droppedN() }) } : null];
