@@ -4,7 +4,7 @@ from urllib.parse import quote_plus
 from django.contrib.auth.decorators import login_required
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied
-from django.db.models import Prefetch, prefetch_related_objects
+from django.db.models import Prefetch, QuerySet, prefetch_related_objects
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.translation import gettext as _
@@ -18,6 +18,7 @@ from common.utils import (
     profile_identity_required,
     target_identity_required,
 )
+from takahe.models import Post
 from takahe.utils import Takahe
 from users.models import APIdentity
 
@@ -264,6 +265,17 @@ _USER_POST_LIST_PAGE_SIZE = 20
 _USER_POST_LIST_DAYS = 90
 
 
+def _exclude_authors_hidden_from_anonymous(qs: QuerySet[Post]) -> QuerySet[Post]:
+    """Drop local posts whose author turned off anonymous viewing."""
+    author_ids = list(qs.order_by().values_list("author_id", flat=True).distinct())
+    hidden = list(
+        APIdentity.objects.filter(
+            pk__in=author_ids, anonymous_viewable=False
+        ).values_list("pk", flat=True)
+    )
+    return qs.exclude(local=True, author_id__in=hidden) if hidden else qs
+
+
 @require_http_methods(["GET", "HEAD"])
 @target_identity_required
 def user_post_list(request: AuthedHttpRequest, user_name, tab: str = "posts"):
@@ -310,6 +322,8 @@ def user_post_list(request: AuthedHttpRequest, user_name, tab: str = "posts"):
                 qs = Takahe.get_boosted_posts(target.pk, viewer_pk, days, last_pk)
             case _:
                 qs = Takahe.get_recent_posts(target.pk, viewer_pk, days, last_pk)
+        if viewer is None and tab == "boosts":
+            qs = _exclude_authors_hidden_from_anonymous(qs)
         posts = list(qs[:_USER_POST_LIST_PAGE_SIZE])
         prefetch_pieces_for_posts(posts, viewer)
         if viewer_pk:

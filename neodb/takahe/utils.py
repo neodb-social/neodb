@@ -1543,23 +1543,68 @@ class Takahe:
         )
 
     @staticmethod
-    def _posts_by_latest(source: QuerySet, before_pk: int | None) -> PostQuerySet:
+    def filter_posts_visible_to(qs: _PostQS, viewer_pk: int | None) -> _PostQS:
+        """
+        Keep the posts that ``_can_view_post`` lets the viewer open. The
+        author's ``anonymous_viewable`` lives in the neodb database, so a
+        caller that lists posts for anonymous viewers checks it itself.
+        """
+        blocked = Q(author__restriction=Identity.Restriction.blocked)
+        public = Q(visibility__in=[0, 1, 4])
+        if not viewer_pk:
+            return qs.filter(public).exclude(blocked)
+        own = Q(author_id=viewer_pk)
+        qs = qs.filter(own | ~blocked)
+        rejected_ids = Takahe.get_rejecting_ids(viewer_pk)
+        if rejected_ids:
+            qs = qs.exclude(author_id__in=rejected_ids)
+        following = Follow.objects.filter(source_id=viewer_pk, state="accepted").values(
+            "target_id"
+        )
+        mentioned = Post.mentions.through.objects.filter(identity_id=viewer_pk).values(
+            "post_id"
+        )
+        return qs.filter(
+            own
+            | public
+            | Q(visibility=2, author_id__in=following)
+            | Q(pk__in=mentioned)
+        )
+
+    @staticmethod
+    def _posts_by_latest(
+        source: QuerySet, time_field: str, before_pk: int | None
+    ) -> PostQuerySet:
         """
         Posts named by ``source`` rows (interactions or bookmarks), newest row
-        first. Each post gets ``cursor_pk``, the pk of its newest row, which is
-        the keyset for ``before_pk``.
+        first by ``time_field``, then by pk. Each post gets ``cursor_pk``, the
+        pk of its newest row, which is the keyset for ``before_pk``.
         """
-        latest = source.filter(post_id=OuterRef("pk")).order_by("-pk").values("pk")
+        latest = source.filter(post_id=OuterRef("pk")).order_by(f"-{time_field}", "-pk")
         qs = (
             Post.objects.get_queryset()
             .exclude(state__in=["deleted", "deleted_fanned_out"])
             .filter(pk__in=source.values("post_id"))
-            .annotate(cursor_pk=Subquery(latest[:1]))
+            .annotate(
+                cursor_time=Subquery(latest.values(time_field)[:1]),
+                cursor_pk=Subquery(latest.values("pk")[:1]),
+            )
         )
         if before_pk:
-            qs = qs.filter(cursor_pk__lt=before_pk)
+            boundary = (
+                source.model.objects.filter(pk=before_pk)
+                .values_list(time_field, flat=True)
+                .first()
+            )
+            if boundary is not None:
+                qs = qs.filter(
+                    Q(cursor_time__lt=boundary)
+                    | Q(cursor_time=boundary, cursor_pk__lt=before_pk)
+                )
+            else:
+                qs = qs.filter(cursor_pk__lt=before_pk)
         return (
-            qs.order_by("-cursor_pk")
+            qs.order_by("-cursor_time", "-cursor_pk")
             .prefetch_related("attachments", "author", "mentions")
             .select_related("application")
         )
@@ -1587,33 +1632,31 @@ class Takahe:
         """Posts the identity boosted; ``days`` limits the boost time."""
         qs = Takahe._posts_by_latest(
             Takahe._interactions_of(identity_pk, PostInteraction.Types.boost, days),
+            "published",
             before_pk,
         )
-        qs = qs.filter(
-            visibility__in=[0, 1, 4], author__restriction=Identity.Restriction.none
-        )
-        if viewer_pk:
-            rejected_ids = Takahe.get_rejecting_ids(viewer_pk)
-            if rejected_ids:
-                qs = qs.exclude(author_id__in=rejected_ids)
-        return qs
+        qs = qs.filter(author__restriction=Identity.Restriction.none)
+        return Takahe.filter_posts_visible_to(qs, viewer_pk)
 
     @staticmethod
     def get_liked_posts(identity_pk: int, before_pk: int | None = None) -> PostQuerySet:
-        """Posts the identity liked, for the identity itself to see."""
-        return Takahe._posts_by_latest(
+        """Posts the identity liked and can still open, for itself to see."""
+        qs = Takahe._posts_by_latest(
             Takahe._interactions_of(identity_pk, PostInteraction.Types.like),
+            "published",
             before_pk,
         )
+        return Takahe.filter_posts_visible_to(qs, identity_pk)
 
     @staticmethod
     def get_bookmarked_posts(
         identity_pk: int, before_pk: int | None = None
     ) -> PostQuerySet:
-        """Posts the identity bookmarked, for the identity itself to see."""
-        return Takahe._posts_by_latest(
-            Bookmark.objects.filter(identity_id=identity_pk), before_pk
+        """Posts the identity bookmarked and can still open, for itself to see."""
+        qs = Takahe._posts_by_latest(
+            Bookmark.objects.filter(identity_id=identity_pk), "created", before_pk
         )
+        return Takahe.filter_posts_visible_to(qs, identity_pk)
 
     @staticmethod
     def get_group_threads(
