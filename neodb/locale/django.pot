@@ -6654,10 +6654,6 @@ msgstr ""
 msgid "Add a tag and press Enter"
 msgstr ""
 
-#: journal/templates/mark.html:121
-msgid "Change mark date"
-msgstr ""
-
 #: journal/templates/mark.html:101
 msgid "Mark date"
 msgstr ""
@@ -12080,4 +12076,56 @@ msgstr ""
 
 #: journal/wrapped/text.py:292
 msgid "Updating the card data"
+msgstr ""
+
+#: journal/templates/mark.html:67
+#, python-format
+msgid "Time zone: %(time_zone)s"
+msgstr ""
+
+#: journal/templates/mark.html:76
+#, python-format
+msgid "%(n)s time"
+msgid_plural "%(n)s times"
+msgstr[0] ""
+msgstr[1] ""
+
+#: journal/templates/mark.html:82 journal/templates/mark.html:108
+msgid "Again"
+msgstr ""
+
+#: journal/templates/mark.html:87
+msgid "Just now"
+msgstr ""
+
+#: journal/templates/mark.html:91
+msgid "Yesterday"
+msgstr ""
+
+#: journal/templates/mark.html:94
+msgid "Earlier"
+msgstr ""
+
+#: journal/templates/mark.html:104
+msgid "Change date"
+msgstr ""
+
+#: journal/templates/mark.html:116
+msgid "Moves this entry to the new date."
+msgstr ""
+
+#: journal/templates/mark.html:117
+msgid "Adds a new entry. The current one stays in your mark history."
+msgstr ""
+
+#: journal/templates/mark.html:118
+msgid "Adds a new entry. A date before the current one goes to your mark history only."
+msgstr ""
+
+#: journal/templates/mark.html:119
+msgid "Starts a new entry. The current one stays in your mark history."
+msgstr ""
+
+#: journal/views/mark.py:289
+msgid "This date is already in your mark history."
 msgstr ""

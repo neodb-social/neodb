@@ -344,6 +344,370 @@ def test_mark_dialog_keeps_stored_shelf_over_asked_status(client):
     assert page.xpath('//input[@name="status"]/@value') == ["progress"]
 
 
+def _finish_logs(mark):
+    return list(mark.logs.filter(shelf_type=ShelfType.COMPLETE))
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_mark_again_later_adds_entry_and_post():
+    user = User.register(email="again-later@example.com", username="againlater")
+    book = Edition.objects.create(title="Again Later Book")
+    first_time = timezone.now() - timedelta(days=30)
+    Mark(user.identity, book).update(
+        ShelfType.COMPLETE, "first", 6, visibility=0, created_time=first_time
+    )
+    first_post = Mark(user.identity, book).latest_post_id
+    assert first_post
+
+    Mark(user.identity, book).update(
+        ShelfType.COMPLETE, "second", 9, visibility=0, again=True
+    )
+
+    mark = Mark(user.identity, book)
+    assert mark.shelf_type == ShelfType.COMPLETE
+    assert mark.created_time is not None
+    assert mark.created_time > first_time + timedelta(days=29)
+    assert mark.rating_grade == 9
+    assert mark.comment_text == "second"
+    first, second = _finish_logs(mark)
+    assert (first.timestamp, first.rating_grade, first.comment_text) == (
+        first_time,
+        6,
+        "first",
+    )
+    assert (second.timestamp, second.rating_grade, second.comment_text) == (
+        mark.created_time,
+        9,
+        "second",
+    )
+    assert mark.finish_count == 2
+    # the first finish keeps its post; the new one has its own
+    assert mark.latest_post_id != first_post
+    assert set(mark.all_post_ids) == {first_post, mark.latest_post_id}
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_mark_again_earlier_goes_to_history_only():
+    user = User.register(email="again-early@example.com", username="againearly")
+    book = Edition.objects.create(title="Again Earlier Book")
+    Mark(user.identity, book).update(ShelfType.COMPLETE, "now", 8, visibility=0)
+    before = Mark(user.identity, book)
+    earlier = timezone.now() - timedelta(days=400)
+
+    Mark(user.identity, book).update(
+        ShelfType.COMPLETE, "edited", 7, visibility=0, created_time=earlier, again=True
+    )
+
+    mark = Mark(user.identity, book)
+    assert mark.created_time == before.created_time
+    assert mark.latest_post_id == before.latest_post_id
+    assert list(mark.all_post_ids) == [before.latest_post_id]
+    # the other fields are saved as an edit of the current mark
+    assert (mark.rating_grade, mark.comment_text) == (7, "edited")
+    backfilled, current = _finish_logs(mark)
+    assert backfilled.timestamp == earlier
+    assert (backfilled.rating_grade, backfilled.comment_text) == (None, None)
+    assert (current.rating_grade, current.comment_text) == (7, "edited")
+    assert mark.finish_count == 2
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_mark_again_is_ignored_off_the_complete_shelf():
+    user = User.register(email="again-wish@example.com", username="againwish")
+    book = Edition.objects.create(title="Again Wish Book")
+    Mark(user.identity, book).update(ShelfType.WISHLIST, visibility=0)
+    post = Mark(user.identity, book).latest_post_id
+
+    Mark(user.identity, book).update(ShelfType.WISHLIST, visibility=0, again=True)
+    mark = Mark(user.identity, book)
+    assert mark.logs.count() == 1
+    assert mark.latest_post_id == post
+
+    # a status change is a new entry by itself
+    Mark(user.identity, book).update(ShelfType.COMPLETE, visibility=0, again=True)
+    assert Mark(user.identity, book).logs.count() == 2
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_mark_again_compares_with_the_finish_not_a_progress_update():
+    user = User.register(email="again-prog@example.com", username="againprog")
+    book = Edition.objects.create(title="Again Progress Book")
+    now = timezone.now()
+    finished = now - timedelta(days=10)
+    Mark(user.identity, book).update(
+        ShelfType.COMPLETE, visibility=0, created_time=finished
+    )
+    post = Mark(user.identity, book).latest_post_id
+    # a progress update on a finished item moves the time of the mark
+    assert Mark(user.identity, book).set_progress(Note.ProgressType.PAGE, "9")
+    mark = Mark(user.identity, book)
+    assert mark.created_time is not None and mark.created_time > finished
+    assert mark.status_time(ShelfType.COMPLETE) == finished
+    assert not mark.date_is_of_status
+
+    between = now - timedelta(days=5)
+    mark.update(ShelfType.COMPLETE, visibility=0, created_time=between, again=True)
+
+    mark = Mark(user.identity, book)
+    assert mark.created_time == between
+    assert mark.finish_count == 2
+    assert mark.latest_post_id != post
+    assert mark.date_is_of_status
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_mark_again_leaves_the_remote_posts_of_the_earlier_finish():
+    user = User.register(email="again-xpost@example.com", username="againxpost")
+    book = Edition.objects.create(title="Again Crosspost Book")
+    mark = Mark(user.identity, book)
+    mark.update(ShelfType.COMPLETE, visibility=0)
+    member = mark.shelfmember
+    assert member is not None
+    member.metadata = {
+        "mastodon_id": "1",
+        "mastodon_url": "https://example.social/1",
+        "bluesky_id": "at://x/1",
+        "bluesky_cid": "c",
+        "threads_id": "t",
+        "shared_link": "https://example.social/@a/1",
+        "other": "kept",
+    }
+    member.save(update_fields=["metadata"], post_when_save=False, index_when_save=False)
+
+    # an edit keeps the ids, so that it can update those posts
+    Mark(user.identity, book).update(ShelfType.COMPLETE, "edited", visibility=0)
+    kept = Mark(user.identity, book).metadata
+    assert kept is not None and kept["mastodon_id"] == "1"
+
+    Mark(user.identity, book).update(ShelfType.COMPLETE, visibility=0, again=True)
+    assert Mark(user.identity, book).metadata == {"other": "kept"}
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_mark_finish_count_follows_the_history():
+    user = User.register(email="count@example.com", username="finishcount")
+    book = Edition.objects.create(title="Count Book")
+    mark = Mark(user.identity, book)
+    mark.update(
+        ShelfType.COMPLETE,
+        visibility=0,
+        created_time=timezone.now() - timedelta(days=3),
+    )
+    assert mark.finish_count == 1
+    mark.update(ShelfType.COMPLETE, visibility=0, again=True)
+    assert mark.finish_count == 2
+    mark.delete_all_logs()
+    assert mark.finish_count == 0
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_mark_status_days_skip_progress_updates():
+    user = User.register(email="days@example.com", username="statusdays")
+    book = Edition.objects.create(title="Days Book")
+    mark = Mark(user.identity, book)
+    mark.update(ShelfType.PROGRESS, visibility=0)
+    assert mark.set_progress(Note.ProgressType.PAGE, "12") is not None
+
+    mark = Mark(user.identity, book)
+    assert mark.logs.count() == 2
+    first_log = mark.logs.first()
+    assert first_log is not None
+    start = first_log.timestamp
+    assert mark.status_days(ShelfType.PROGRESS) == {timezone.localdate(start)}
+    assert mark.status_days(ShelfType.PROGRESS, exclude_time=start) == set()
+    assert mark.finish_count == 0
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_mark_dialog_date_line(client):
+    user = User.register(email="when-line@example.com", username="whenline")
+    client.force_login(user, backend="mastodon.auth.OAuth2Backend")
+
+    def dialog(book):
+        url = reverse("journal:mark", args=[book.uuid])
+        return lxml_html.fromstring(client.get(url).content.decode())
+
+    def shown(page, cls):
+        return [
+            e.get("hidden") is None
+            for e in page.xpath(
+                f'//*[@class][contains(concat(" ", @class, " "), " {cls} ")]'
+            )
+        ]
+
+    new_book = Edition.objects.create(title="Unmarked Book")
+    page = dialog(new_book)
+    assert page.xpath('//input[@name="mark_when"]/@value') == [""]
+    assert page.xpath('//input[@name="again"]/@value') == [""]
+    assert not page.xpath('//input[@name="mark_anotherday"]')
+    assert page.xpath('//input[@name="mark_date"]/@hidden')
+    assert shown(page, "mark-when-now") == [True]
+    assert shown(page, "mark-when-earlier") == [True]
+    yesterday = (timezone.localdate() - timedelta(days=1)).isoformat()
+    assert page.xpath(
+        '//button[contains(@class, "mark-when-yesterday")]/@data-date'
+    ) == [yesterday]
+    assert shown(page, "mark-when-saved") == []
+    assert shown(page, "mark-when-fix") == []
+    assert shown(page, "mark-when-again") == []
+    assert not page.xpath('//details[contains(@class, "mark-more")]')
+    (zone,) = page.xpath('//*[@class="mark-when-zone"]/@data-tooltip')
+    assert timezone.get_current_timezone_name() in zone
+
+    done_book = Edition.objects.create(title="Finished Book")
+    when = timezone.now() - timedelta(days=40)
+    Mark(user.identity, done_book).update(
+        ShelfType.COMPLETE, visibility=0, created_time=when
+    )
+    page = dialog(done_book)
+    (line,) = page.xpath('//div[@class="mark-when"]')
+    assert line.get("data-saved-status") == "complete"
+    assert line.get("data-saved-date") == timezone.localdate(when).isoformat()
+    assert shown(page, "mark-when-now") == [False]
+    assert shown(page, "mark-when-saved") == [True]
+    assert shown(page, "mark-when-fix") == [True]
+    assert shown(page, "mark-when-again") == [True]
+    assert not page.xpath('//span[@class="mark-when-saved"]/small')
+    # delete is in the menu of the gear beside save
+    assert page.xpath('//details[contains(@class, "mark-more")]//button/@form') == [
+        "mark_delete"
+    ]
+    # change date is an item of that menu, and again a toggle on the line
+    assert page.xpath(
+        '//details[contains(@class, "mark-more")]//button/@aria-checked'
+    ) == ["false"]
+    assert page.xpath('//span[@class="mark-when-actions"]/button/@aria-pressed') == [
+        "false"
+    ]
+
+    Mark(user.identity, done_book).update(ShelfType.COMPLETE, visibility=0, again=True)
+    page = dialog(done_book)
+    (count,) = page.xpath('//span[@class="mark-when-saved"]/small')
+    assert count.text_content().split() == ["\u00b7", "2", "times"]
+
+    reading_book = Edition.objects.create(title="Reading Book")
+    reading = Mark(user.identity, reading_book)
+    reading.update(ShelfType.PROGRESS, visibility=0)
+    page = dialog(reading_book)
+    assert shown(page, "mark-when-fix") == [True]
+    assert shown(page, "mark-when-again") == []
+    reading.set_progress(Note.ProgressType.PAGE, "12")
+    page = dialog(reading_book)
+    assert shown(page, "mark-when-fix") == []
+    # with the progress cleared, the date is still that of the update
+    Mark(user.identity, reading_book).set_progress(None, None)
+    page = dialog(reading_book)
+    assert shown(page, "mark-when-fix") == []
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_mark_save_new_entry_now_or_earlier(client):
+    user = User.register(email="when-new@example.com", username="whennew")
+    client.force_login(user, backend="mastodon.auth.OAuth2Backend")
+    today = timezone.localdate()
+
+    def save(title, **extra):
+        book = Edition.objects.create(title=title)
+        response = client.post(
+            reverse("journal:mark", args=[book.uuid]),
+            _mark_post_data(**extra),
+            HTTP_HX_REQUEST="true",
+        )
+        assert response.status_code == 204
+        return Mark(user.identity, book).created_time
+
+    def is_now(t):
+        return abs(timezone.now() - t) < timedelta(minutes=1)
+
+    assert is_now(save("Now Book"))
+    # a date without the choice of it is not used
+    past = (today - timedelta(days=3)).isoformat()
+    assert is_now(save("Stray Date Book", mark_date=past))
+    # today means now, not the fixed hour of a past day
+    assert is_now(save("Today Book", mark_when="date", mark_date=today.isoformat()))
+    assert is_now(save("Bad Date Book", mark_when="date", mark_date="2026-02-31"))
+
+    saved = timezone.localtime(save("Past Book", mark_when="date", mark_date=past))
+    assert (saved.date(), saved.hour) == (today - timedelta(days=3), 22)
+    # the switch of pages rendered before the date line
+    saved = save("Old Page Book", mark_anotherday="1", mark_date=past)
+    assert timezone.localdate(saved) == today - timedelta(days=3)
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_mark_save_again_and_change_date(client):
+    user = User.register(email="when-again@example.com", username="whenagain")
+    book = Edition.objects.create(title="Rewatch Book")
+    client.force_login(user, backend="mastodon.auth.OAuth2Backend")
+    url = reverse("journal:mark", args=[book.uuid])
+    today = timezone.localdate()
+
+    def day(n):
+        return (today - timedelta(days=n)).isoformat()
+
+    def save(**extra):
+        return client.post(url, _mark_post_data(**extra), HTTP_HX_REQUEST="true")
+
+    def finish_days():
+        return Mark(user.identity, book).status_days(ShelfType.COMPLETE)
+
+    def refused(response):
+        return (
+            response.status_code == 200
+            and response["HX-Retarget"] == "#mark-form-error"
+            and "already in your mark history" in response.content.decode()
+        )
+
+    assert save(mark_when="date", mark_date=day(10)).status_code == 204
+    first_time = Mark(user.identity, book).created_time
+
+    # a save with the saved date untouched is an edit, not a move
+    assert save(mark_when="date", mark_date=day(10), text="edited").status_code == 204
+    mark = Mark(user.identity, book)
+    assert (mark.created_time, mark.comment_text) == (first_time, "edited")
+    assert mark.logs.count() == 1
+
+    assert refused(save(again="1", mark_when="date", mark_date=day(10)))
+    assert finish_days() == {today - timedelta(days=10)}
+
+    assert save(again="1").status_code == 204
+    assert finish_days() == {today - timedelta(days=10), today}
+    assert refused(save(again="1"))
+    assert Mark(user.identity, book).logs.count() == 2
+
+    # an earlier finish does not move the mark
+    current = Mark(user.identity, book).created_time
+    assert save(again="1", mark_when="date", mark_date=day(20)).status_code == 204
+    assert Mark(user.identity, book).created_time == current
+    assert finish_days() == {today - timedelta(days=n) for n in (20, 10, 0)}
+
+    # the date of the current entry moves, but not onto another finish
+    assert refused(save(mark_when="date", mark_date=day(20)))
+    assert Mark(user.identity, book).created_time == current
+    assert save(mark_when="date", mark_date=day(5)).status_code == 204
+    assert finish_days() == {today - timedelta(days=n) for n in (20, 10, 5)}
+    assert timezone.localdate(Mark(user.identity, book).created_time) == (
+        today - timedelta(days=5)
+    )
+
+    # a date that came from a progress update is not moved
+    current = Mark(user.identity, book).set_progress(Note.ProgressType.PAGE, "3")
+    assert current is not None
+    assert save(mark_when="date", mark_date=day(7)).status_code == 204
+    assert Mark(user.identity, book).created_time == current.timestamp
+    assert finish_days() == {today - timedelta(days=n) for n in (20, 10, 5)}
+
+    # again is for the saved status only; a new status is a plain new entry
+    assert save(again="1", status="progress").status_code == 204
+    assert Mark(user.identity, book).shelf_type == ShelfType.PROGRESS
+
+    # without htmx the refusal is a page
+    assert save(status="complete").status_code == 204
+    response = client.post(url, _mark_post_data(again="1"))
+    assert response.status_code == 200
+    assert "already in your mark history" in response.content.decode()
+
+
 @pytest.mark.django_db(databases="__all__")
 def test_cover_marks_returns_badges_of_viewer_shelved_items_only(client):
     user = User.register(email="cover-marks@example.com", username="covermarks")

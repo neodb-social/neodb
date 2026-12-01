@@ -6662,10 +6662,6 @@ msgstr "未评分"
 msgid "Add a tag and press Enter"
 msgstr "回车增加标签"
 
-#: journal/templates/mark.html:121
-msgid "Change mark date"
-msgstr "指定标记日期"
-
 #: journal/templates/mark.html:101
 msgid "Mark date"
 msgstr "标记日期"
@@ -12148,3 +12144,54 @@ msgstr "卡片生成失败，请重试。"
 #: journal/wrapped/text.py:292
 msgid "Updating the card data"
 msgstr "正在更新卡片数据"
+
+#: journal/templates/mark.html:67
+#, python-format
+msgid "Time zone: %(time_zone)s"
+msgstr "时区：%(time_zone)s"
+
+#: journal/templates/mark.html:76
+#, python-format
+msgid "%(n)s time"
+msgid_plural "%(n)s times"
+msgstr[0] "%(n)s 次"
+
+#: journal/templates/mark.html:82 journal/templates/mark.html:108
+msgid "Again"
+msgstr "再次标记"
+
+#: journal/templates/mark.html:87
+msgid "Just now"
+msgstr "方才"
+
+#: journal/templates/mark.html:91
+msgid "Yesterday"
+msgstr "昨天"
+
+#: journal/templates/mark.html:94
+msgid "Earlier"
+msgstr "更早"
+
+#: journal/templates/mark.html:104
+msgid "Change date"
+msgstr "修改日期"
+
+#: journal/templates/mark.html:116
+msgid "Moves this entry to the new date."
+msgstr "将这条记录移到新日期。"
+
+#: journal/templates/mark.html:117
+msgid "Adds a new entry. The current one stays in your mark history."
+msgstr "新增一条记录，当前记录保留在标记历史中。"
+
+#: journal/templates/mark.html:118
+msgid "Adds a new entry. A date before the current one goes to your mark history only."
+msgstr "新增一条记录。早于当前记录的日期只加入标记历史。"
+
+#: journal/templates/mark.html:119
+msgid "Starts a new entry. The current one stays in your mark history."
+msgstr "开始一条新记录，当前记录保留在标记历史中。"
+
+#: journal/views/mark.py:289
+msgid "This date is already in your mark history."
+msgstr "标记历史中已有这个日期。"

@@ -37,6 +37,90 @@
   }
 }
 
+// Save, and for a saved mark the gear of its other actions, joined as one
+// split button
+.post-options > .mark-save {
+  display: flex;
+  flex: 1 1 14em;
+
+  > input[type=submit] {
+    flex: 1 1 auto;
+    width: auto;
+    margin: 0;
+
+    &:not(:last-child) {
+      border-start-end-radius: 0;
+      border-end-end-radius: 0;
+    }
+  }
+}
+
+.mark-save > details.mark-more {
+  flex: 0 0 auto;
+  width: auto;
+  margin: 0;
+
+  // :not([role]) matches the weight of the Pico rule that rounds the field
+  > summary:not([role]) {
+    display: flex;
+    align-items: center;
+    padding-inline: 0.9em;
+    border-start-start-radius: 0;
+    border-end-start-radius: 0;
+
+    &::after {
+      display: none;
+    }
+  }
+
+  // the form of a dialog clips what leaves it, so the menu opens upward
+  > summary + ul {
+    top: auto;
+    right: 0;
+    bottom: 100%;
+    left: auto;
+    min-width: max-content;
+    margin-bottom: 0.25em;
+    padding: 0.25em 0;
+
+    > li {
+      margin: 0;
+      padding: 0;
+
+      &[hidden] {
+        display: none;
+      }
+    }
+
+    button {
+      display: block;
+      width: 100%;
+      margin: 0;
+      padding: 0.5em 1em;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+      box-shadow: none;
+      color: var(--pico-dropdown-color);
+      text-align: start;
+      white-space: nowrap;
+
+      &:hover,
+      &:focus {
+        background: var(--pico-dropdown-hover-background-color);
+      }
+
+      &[aria-checked="true"]::after {
+        content: " \2713";
+      }
+    }
+
+    .mark-more-delete {
+      color: var(--pico-del-color);
+    }
+  }
+}
+
 .note-edit-buttons {
   display: flex;
   gap: 0.5em;
@@ -56,6 +140,72 @@
 
 #mark_date {
   width: unset !important;
+}
+
+// One line for the time of the mark: the saved date, or the choice of now
+// or an earlier date for a new entry.
+.mark-when {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5em;
+
+  [hidden] {
+    display: none;
+  }
+
+  // the saved date, or the choice of a time for a new entry
+  .mark-when-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5em;
+  }
+
+  // one height for the buttons and the date field, so that the line does
+  // not grow when the field shows
+  button,
+  input[type=date] {
+    width: auto;
+    height: 2em;
+    margin: 0;
+    padding: 0 0.75em;
+    font-size: 0.9em;
+    line-height: 1;
+  }
+
+  // An empty date field has no width of its own in iOS Safari, and Pico
+  // draws its calendar icon in the right padding.
+  input[type=date] {
+    --pico-icon-position: 0.6em;
+    min-width: 8.5em;
+    padding-inline-end: calc(var(--pico-icon-position) + var(--pico-icon-width) + 0.35em);
+  }
+
+  // Pico underlines a tooltip target; an icon needs none
+  .mark-when-zone {
+    border-bottom: 0;
+  }
+
+  .mark-when-saved small {
+    color: var(--pico-muted-color);
+  }
+
+  .mark-when-actions {
+    display: flex;
+    gap: 0.5em;
+    margin-inline-start: auto;
+  }
+}
+
+// the line of the note is kept when it is empty, so that the dialog does
+// not move under the pointer
+.mark-when-note {
+  display: block;
+  min-height: 1.3em;
+  margin-block: 0.15em 0.35em;
+  line-height: 1.3;
+  color: var(--pico-muted-color);
 }
 
 .mark-line {
@@ -116,6 +266,56 @@
 }
 
 @media (max-width: 576px) {
+  // The again toggle keeps the end of the first row in each state, with
+  // the date field on a row below. The icon of the time zone, which only a
+  // pointer can read, leaves its room to the three time buttons, so that
+  // they stay on one line of a 375px screen.
+  .mark-when {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.35em;
+
+    button,
+    input[type=date] {
+      height: 2.4em;
+      padding-inline: 0.5em;
+    }
+
+    // no room for the calendar icon; a tap on the field opens the picker
+    input[type=date] {
+      grid-column: 1 / -1;
+      justify-self: start;
+      background-image: none;
+    }
+
+    .mark-when-zone {
+      display: none;
+    }
+
+    .mark-when-main {
+      grid-column: 1;
+      gap: 0.35em;
+    }
+
+    .mark-when-actions {
+      grid-row: 1;
+      grid-column: 2;
+    }
+
+    // as tall as the buttons that replace it
+    .mark-when-saved {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      column-gap: 0.3em;
+      min-height: calc(2.4em * 0.9);
+    }
+
+    .mark-when-again i {
+      display: none;
+    }
+  }
+
   .mark-status-line .status-selector {
     min-width: min-content;
     padding-inline: 0.25em;

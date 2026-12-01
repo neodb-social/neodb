@@ -1,6 +1,6 @@
 import logging
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
@@ -203,6 +203,31 @@ def book_progress(request: AuthedHttpRequest, item_uuid: str):
     return HttpResponseRedirect(item.url)
 
 
+def _mark_event(mark: Mark, data: dict) -> tuple[datetime | None, bool, bool]:
+    """
+    What a submitted mark dialog does to the dates of the mark: the time of
+    the event if one is set, whether it is one more finish, and whether the
+    history already holds this status on that day. Without a time, a new
+    status happens now and a saved one keeps its date.
+    """
+    when: datetime | None = data["mark_date_parsed"]
+    saved = mark.created_time
+    shelf_type = mark.shelf_type
+    if not saved or not shelf_type or shelf_type != data["status"]:
+        return when, False, False
+    if data["again"] and shelf_type == ShelfType.COMPLETE:
+        day = timezone.localdate(when) if when else timezone.localdate()
+        return when, True, day in mark.status_days(shelf_type)
+    if (
+        not when
+        or not mark.date_is_of_status
+        or timezone.localdate(when) == timezone.localdate(saved)
+    ):
+        return None, False, False
+    day = timezone.localdate(when)
+    return when, False, day in mark.status_days(shelf_type, saved)
+
+
 @login_required
 @require_http_methods(["GET", "POST"])
 def mark(request: AuthedHttpRequest, item_uuid):
@@ -242,6 +267,18 @@ def mark(request: AuthedHttpRequest, item_uuid):
                 "shelf_actions": shelf_actions,
                 "shelf_statuses": shelf_statuses,
                 "date_today": timezone.localdate().isoformat(),
+                "date_yesterday": (
+                    timezone.localdate() - timedelta(days=1)
+                ).isoformat(),
+                "time_zone": timezone.get_current_timezone_name(),
+                "date_saved": timezone.localdate(mark.created_time).isoformat()
+                if mark.created_time
+                else "",
+                # a mark may have the date of its last progress update,
+                # which is not a date to correct
+                "can_change_date": mark.date_is_of_status,
+                "can_mark_again": mark.shelf_type == ShelfType.COMPLETE,
+                "finish_count": mark.finish_count,
             },
         )
     else:
@@ -252,6 +289,12 @@ def mark(request: AuthedHttpRequest, item_uuid):
             form = MarkForm(request.POST)
             if form.is_valid():
                 data = form.cleaned_data
+                when, again, taken = _mark_event(mark, data)
+                if taken:
+                    msg = _("This date is already in your mark history.")
+                    if request.headers.get("HX-Request"):
+                        return _mark_error_response(request, msg)
+                    return render(request, "common/error.html", {"msg": msg})
                 try:
                     mark.update(
                         data["status"],
@@ -260,9 +303,10 @@ def mark(request: AuthedHttpRequest, item_uuid):
                         data["tags_list"],
                         data["visibility"],
                         share_to_mastodon=data["share_to_mastodon"],
-                        created_time=data["mark_date_parsed"],
+                        created_time=when,
                         application_id=getattr(request, "application_id", None),
                         language=data["language"],
+                        again=again,
                     )
                 except PermissionDenied:
                     logger.warning(f"post to mastodon error 401 {request.user}")
