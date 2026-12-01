@@ -266,11 +266,16 @@ _USER_POST_LIST_DAYS = 90
 
 @require_http_methods(["GET", "HEAD"])
 @target_identity_required
-def user_post_list(request: AuthedHttpRequest, user_name):
+def user_post_list(request: AuthedHttpRequest, user_name, tab: str = "posts"):
     target = request.target_identity
+    viewer = request.identity
+    is_self = viewer is not None and viewer == target
+    if target.is_group and tab != "posts":
+        raise Http404()
+    if tab in ("likes", "bookmarks") and not is_self:
+        raise PermissionDenied(_("Access denied"))
     if request.method == "HEAD":
         return HttpResponse()
-    viewer = request.identity
     if viewer is None and target.is_group:
         # Mirror profile() — groups aren't anonymous-viewable even when the
         # underlying identity has anonymous_viewable=True.
@@ -284,7 +289,6 @@ def user_post_list(request: AuthedHttpRequest, user_name):
                 "redir": f"/account/login?next={quote_plus(request.get_full_path())}",
             },
         )
-    is_self = viewer is not None and viewer == target
     is_following = viewer is not None and viewer.is_following(target)
     show_empty = (not is_self) and (not is_following) and target.locked
     if is_self or is_following:
@@ -294,24 +298,37 @@ def user_post_list(request: AuthedHttpRequest, user_name):
     posts: list = []
     if not show_empty:
         viewer_pk = viewer.pk if viewer else None
-        last_pk = int_(request.GET.get("last", 0))
-        if target.is_group:
-            qs = Takahe.get_boosted_posts(target.pk, viewer_pk=viewer_pk, days=days)
-            if last_pk:
-                qs = qs.filter(boost_pk__lt=last_pk)
-            posts = list(qs[:_USER_POST_LIST_PAGE_SIZE])
-        else:
-            qs = Takahe.get_recent_posts(
-                target.pk, viewer_pk, days=days, before_pk=last_pk or None
-            )
-            posts = list(qs[:_USER_POST_LIST_PAGE_SIZE])
-        prefetch_pieces_for_posts(posts)
+        last_pk = int_(request.GET.get("last", 0)) or None
+        match tab:
+            case "likes":
+                qs = Takahe.get_liked_posts(target.pk, last_pk)
+            case "bookmarks":
+                qs = Takahe.get_bookmarked_posts(target.pk, last_pk)
+            case "boosts":
+                qs = Takahe.get_boosted_posts(target.pk, viewer_pk, days, last_pk)
+            case _ if target.is_group:
+                qs = Takahe.get_boosted_posts(target.pk, viewer_pk, days, last_pk)
+            case _:
+                qs = Takahe.get_recent_posts(target.pk, viewer_pk, days, last_pk)
+        posts = list(qs[:_USER_POST_LIST_PAGE_SIZE])
+        prefetch_pieces_for_posts(posts, viewer)
+        if viewer_pk:
+            Takahe.prefetch_interaction_flags(posts, viewer_pk)
+    titles = {
+        "posts": _("Posts"),
+        "boosts": _("Boosts"),
+        "likes": _("Likes"),
+        "bookmarks": _("Bookmarks"),
+    }
     context = {
         "posts": posts,
         "user_name": user_name,
         "identity": target,
         "show_empty": show_empty,
         "me": is_self,
+        "tab": tab,
+        "title": titles[tab],
+        "next_cursor": getattr(posts[-1], "cursor_pk", posts[-1].pk) if posts else None,
     }
     if request.headers.get("HX-Request"):
         return render(request, "user_post_list_items.html", context)

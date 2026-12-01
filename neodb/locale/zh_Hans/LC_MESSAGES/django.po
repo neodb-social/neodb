@@ -12195,3 +12195,15 @@ msgstr "开始一条新记录，当前记录保留在标记历史中。"
 #: journal/views/mark.py:289
 msgid "This date is already in your mark history."
 msgstr "标记历史中已有这个日期。"
+
+#: journal/templates/user_post_list.html:29 journal/views/profile.py:319
+msgid "Boosts"
+msgstr "转播"
+
+#: journal/templates/user_post_list.html:33 journal/views/profile.py:320
+msgid "Likes"
+msgstr "喜欢"
+
+#: journal/templates/user_post_list.html:36 journal/views/profile.py:321
+msgid "Bookmarks"
+msgstr "书签"

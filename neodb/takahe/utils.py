@@ -1543,46 +1543,76 @@ class Takahe:
         )
 
     @staticmethod
+    def _posts_by_latest(source: QuerySet, before_pk: int | None) -> PostQuerySet:
+        """
+        Posts named by ``source`` rows (interactions or bookmarks), newest row
+        first. Each post gets ``cursor_pk``, the pk of its newest row, which is
+        the keyset for ``before_pk``.
+        """
+        latest = source.filter(post_id=OuterRef("pk")).order_by("-pk").values("pk")
+        qs = (
+            Post.objects.get_queryset()
+            .exclude(state__in=["deleted", "deleted_fanned_out"])
+            .filter(pk__in=source.values("post_id"))
+            .annotate(cursor_pk=Subquery(latest[:1]))
+        )
+        if before_pk:
+            qs = qs.filter(cursor_pk__lt=before_pk)
+        return (
+            qs.order_by("-cursor_pk")
+            .prefetch_related("attachments", "author", "mentions")
+            .select_related("application")
+        )
+
+    @staticmethod
+    def _interactions_of(
+        identity_pk: int, interaction_type: str, days: int | None = None
+    ) -> QuerySet[PostInteraction]:
+        qs = PostInteraction.objects.filter(
+            identity_id=identity_pk,
+            type=interaction_type,
+            state__in=["new", "fanned_out"],
+        )
+        if days is not None:
+            qs = qs.filter(published__gte=timezone.now() - timedelta(days=days))
+        return qs
+
+    @staticmethod
     def get_boosted_posts(
         identity_pk: int,
         viewer_pk: int | None = None,
         days: int | None = 90,
-    ):
-        from django.db.models import OuterRef, Subquery
-
-        boost_pk_subq = (
-            PostInteraction.objects.filter(
-                identity_id=identity_pk,
-                type=PostInteraction.Types.boost,
-                state__in=["new", "fanned_out"],
-                post_id=OuterRef("pk"),
-            )
-            .order_by("-pk")
-            .values("pk")[:1]
+        before_pk: int | None = None,
+    ) -> PostQuerySet:
+        """Posts the identity boosted; ``days`` limits the boost time."""
+        qs = Takahe._posts_by_latest(
+            Takahe._interactions_of(identity_pk, PostInteraction.Types.boost, days),
+            before_pk,
         )
-        qs = (
-            Post.objects.exclude(state__in=["deleted", "deleted_fanned_out"])
-            .filter(
-                interactions__identity_id=identity_pk,
-                interactions__type=PostInteraction.Types.boost,
-                interactions__state__in=["new", "fanned_out"],
-            )
-            .distinct()
+        qs = qs.filter(
+            visibility__in=[0, 1, 4], author__restriction=Identity.Restriction.none
         )
-        if days is not None:
-            since = timezone.now() - timedelta(days=days)
-            qs = qs.filter(interactions__published__gte=since)
-        qs = qs.filter(visibility__in=[0, 1, 4])
-        qs = qs.filter(author__restriction=Identity.Restriction.none)
         if viewer_pk:
             rejected_ids = Takahe.get_rejecting_ids(viewer_pk)
             if rejected_ids:
                 qs = qs.exclude(author_id__in=rejected_ids)
-        return (
-            qs.annotate(boost_pk=Subquery(boost_pk_subq))
-            .order_by("-boost_pk")
-            .prefetch_related("attachments", "author", "mentions")
-            .select_related("application")
+        return qs
+
+    @staticmethod
+    def get_liked_posts(identity_pk: int, before_pk: int | None = None) -> PostQuerySet:
+        """Posts the identity liked, for the identity itself to see."""
+        return Takahe._posts_by_latest(
+            Takahe._interactions_of(identity_pk, PostInteraction.Types.like),
+            before_pk,
+        )
+
+    @staticmethod
+    def get_bookmarked_posts(
+        identity_pk: int, before_pk: int | None = None
+    ) -> PostQuerySet:
+        """Posts the identity bookmarked, for the identity itself to see."""
+        return Takahe._posts_by_latest(
+            Bookmark.objects.filter(identity_id=identity_pk), before_pk
         )
 
     @staticmethod
