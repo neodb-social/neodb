@@ -27,7 +27,7 @@
   const n = S.items.length, Y = D.year, base = D.member.url.split("/users/")[0];
   // the bars each card must clear, set from 2025 production data (data-findings-2026-11-03.md and the round-nine pass rates);
   // those of the cards added in 2026 (from FIRSTLAST on) from 2026 production data
-  const RULE = { SMALL: 13, STREAK: 7, ACTIVE: 10, BUSY_MIN: 5, FAN: 10, GAP: 3, GAP_MARKS: 20, NEW: 0.6, OLD: 0.2, WISH: 3, WAIT: 365, TAGGED: 10, REACTED: 3, FIRSTLAST: 10, COMPANY: 60, COMPANY_MAX: 730, SAVED: 5, BROUGHT: 3, FRIEND_YEARS: 3, LANG_TITLES: 10, LANGS: 3, OWN_MARKS: 3, IMPROVED: 3, LIST: 3, SIZED: 0.5 };
+  const RULE = { SMALL: 13, STREAK: 7, ACTIVE: 10, BUSY_MIN: 5, FAN: 10, GAP: 3, GAP_MARKS: 20, NEW: 0.6, OLD: 0.2, WISH: 3, WAIT: 365, TAGGED: 10, REACTED: 3, TOP: 5, BIGGEST: 0.4, WEEKS: 30, ERA_DECADE: 0.8, FIRST: 3, OBSCURE: 0.2, CROWD_RATERS: 20, CROWD_RATING: 9, GRAIN_RATING: 8, GRAIN_BELOW: 70, EARLY_MARKS: 25, FIRSTLAST: 10, COMPANY: 60, COMPANY_MAX: 730, SAVED: 5, BROUGHT: 3, FRIEND_YEARS: 3, LANG_TITLES: 10, LANGS: 3, OWN_MARKS: 3, IMPROVED: 3, LIST: 3, SIZED: 0.5 };
   // a deck stored before a card existed has no data for it; its next update adds it, if the deck still has updates
   const NODATA = _("this deck's card data was stored before this card existed");
   // a small year keeps to these cards; the others start hidden and can be shown one by one
@@ -81,10 +81,10 @@
   }
   const withMarks = S.items.filter(i => i.marks != null);
   social.obscure = withMarks.length ? withMarks.filter(i => i.marks < 10).length / withMarks.length : null;
-  const dItems = S.rated.filter(i => i.dist && i.dist.some(x => x > 0) && (i.raters || 0) >= 20);
-  social.crowd = dItems.filter(i => i.rating >= 9).map(i => ({ it: i, share: i.dist[4] })).sort((a, b) => b.share - a.share)[0] || null;
-  social.grain = dItems.filter(i => i.rating >= 8).map(i => { const star = Math.round(i.rating / 2); const below = i.dist.slice(0, star - 1).reduce((s, x) => s + x, 0); return { it: i, below, star }; }).sort((a, b) => b.below - a.below)[0] || null;
-  social.early = S.items.filter(i => i.first_rank && i.first_rank <= 10 && (i.marks || 0) >= 25).sort((a, b) => b.marks - a.marks)[0] || null;
+  const dItems = S.rated.filter(i => i.dist && i.dist.some(x => x > 0) && (i.raters || 0) >= RULE.CROWD_RATERS);
+  social.crowd = dItems.filter(i => i.rating >= RULE.CROWD_RATING).map(i => ({ it: i, share: i.dist[4] })).sort((a, b) => b.share - a.share)[0] || null;
+  social.grain = dItems.filter(i => i.rating >= RULE.GRAIN_RATING).map(i => { const star = Math.round(i.rating / 2); const below = i.dist.slice(0, star - 1).reduce((s, x) => s + x, 0); return { it: i, below, star }; }).sort((a, b) => b.below - a.below)[0] || null;
+  social.early = S.items.filter(i => i.first_rank && i.first_rank <= 10 && (i.marks || 0) >= RULE.EARLY_MARKS).sort((a, b) => b.marks - a.marks)[0] || null;
   social.instanceTop = D.instance_top || null; social.percentile = D.percentile ?? null; social.median = D.median ?? null;
 
   // ---------- activity: what counts toward the streak ----------
@@ -378,7 +378,7 @@
     const tc = S.topCat, share = S.byCat[tc].length / n, bestT = S.bestOf[tc];
     // one sentence per shelf, because the verb differs
     const N_ = x => x, VERB = { book: N_("{n} read this year, {pct}% of everything"), movie: N_("{n} watched this year, {pct}% of everything"), tv: N_("{n} watched this year, {pct}% of everything"), music: N_("{n} listened to this year, {pct}% of everything"), game: N_("{n} played this year, {pct}% of everything"), podcast: N_("{n} followed this year, {pct}% of everything"), performance: N_("{n} attended this year, {pct}% of everything") };
-    cards.push({ id: "biggest", name: _("Biggest shelf"), kind: "computed", interest: ok(S.cats.length > 1 && share >= 0.4, S.cats.length > 1 ? _("the biggest shelf holds only {pct}%", { pct: Math.round(share * 100) }) : _("only one shelf this year")), bg: () => TINT.blue, body: () => {
+    cards.push({ id: "biggest", name: _("Biggest shelf"), kind: "computed", interest: ok(S.cats.length > 1 && share >= RULE.BIGGEST, S.cats.length > 1 ? _("the biggest shelf holds only {pct}%", { pct: Math.round(share * 100) }) : _("only one shelf this year")), bg: () => TINT.blue, body: () => {
       const t = cardTop(CAT_LABEL[tc], _(VERB[tc], { n: S.byCat[tc].length, pct: Math.round(share * 100) }), { eyebrow: _("Biggest shelf") });
       return t.svg + feature(bestT, Math.max(t.y + 50, 440), [label(_("Highest mark")), titleRow(bestT.title), bestT.rating ? { stars: bestT.rating, size: 40 } : line(who(bestT))], 500, 380);
     } });
@@ -388,7 +388,7 @@
     // the best of each shelf with three or more rated titles: games and films do not rank against each other
     const shelfTops = S.cats.map(c => [c, S.byCat[c].filter(i => i.rating).sort((a, b) => b.rating - a.rating || (b.site_rating || 0) - (a.site_rating || 0) || a.date.localeCompare(b.date)).slice(0, 5)]).filter(([c, its]) => its.length >= 3);
     // five stars lists every title that got them, of any shelf; a mixed list of the highest marks gives way to the shelf cards
-    const topOk = FS.length < 3 && shelfTops.length ? { ok: false, reason: _("the shelf cards take its place; show it if you like") } : ok(S.rated.length >= 3 || top.length >= 5, _("fewer than three rated titles"));
+    const topOk = FS.length < 3 && shelfTops.length ? { ok: false, reason: _("the shelf cards take its place; show it if you like") } : ok(S.rated.length >= 3 || top.length >= RULE.TOP, _("fewer than three rated titles"));
     cards.push({ id: "top", name: FS.length >= 3 ? _("Five stars") : _("Top shelf"), kind: "computed", interest: topOk, bg: () => TINT.paper, body: () => {
       const line1 = FS.length >= 3 ? fsMany ? _("{n} titles got five stars", { n: FS.length }) : _("Everything that got five stars this year") : S.topLabel;
       const t = cardTop(FS.length >= 3 ? _("{n} favourites", { n: FS.length }) : _("The highest marks"), line1, { eyebrow: FS.length >= 3 ? _("Five stars") : _("Top shelf") });
@@ -486,7 +486,7 @@
       const last = addDays(first, cells - 1);
       return t.svg + grid + T(80, gy + 4 * 80 + 24, _("{start} to {end}", { start: fmtDate(isoDay(first)), end: fmtDate(isoDay(last)) }), 34, { fill: MUTED }) + legend([{ fill: FIN, label: _("a title finished") }, a.hasOther ? { fill: OTH, label: _("progress or a comment") } : null, { fill: EMPTY, label: _("nothing logged") }, { stroke: INK, label: _("the run") }], 900 + DY);
     } });
-    cards.push({ id: "weeks", name: _("Week by week"), kind: "computed", interest: ok(n >= 30, _("{n} titles is too few for a week strip", { n })), bg: () => TINT.paper, body: () => {
+    cards.push({ id: "weeks", name: _("Week by week"), kind: "computed", interest: ok(n >= RULE.WEEKS, _("{n} titles is too few for a week strip", { n })), bg: () => TINT.paper, body: () => {
       const s0 = TM.marathonStart, t = cardTop(_("{n} in a week", { n: TM.weeks[TM.marathonWeek] }), _("the busiest week began {date}; {n} weeks of the year had a title finished", { date: fmtDate(isoDay(s0)), n: TM.weeks.filter(v => v).length }), { eyebrow: _("Week by week") });
       const wmax = Math.max(...TM.weeks), bottom = 820 + DY, room = bottom - (t.y + 90);
       let strip = "";
@@ -497,7 +497,7 @@
     // new or old: the share of titles released in the deck year or the two years before it
     const dated = S.items.filter(i => i.year && i.year > 1800 && i.year <= Y + 1), recent = dated.length ? dated.filter(i => i.year >= Y - 2).length / dated.length : 0, rpct = Math.round(recent * 100);
     const eraMode = recent >= RULE.NEW ? "new" : recent <= RULE.OLD ? "old" : "mid";
-    cards.push({ id: "era", name: _("The era"), kind: "computed", interest: ok(dated.length >= 10 && (eraMode === "new" || (span >= 15 && domShare <= 0.8)), dated.length < 10 ? _("fewer than ten titles with a release year") : span < 15 ? _("release years span under 15 years") : _("{pct}% of titles come from one decade", { pct: Math.round(domShare * 100) })), bg: () => TINT.blue, body: () => {
+    cards.push({ id: "era", name: _("The era"), kind: "computed", interest: ok(dated.length >= 10 && (eraMode === "new" || (span >= 15 && domShare <= RULE.ERA_DECADE)), dated.length < 10 ? _("fewer than ten titles with a release year") : span < 15 ? _("release years span under 15 years") : _("{pct}% of titles come from one decade", { pct: Math.round(domShare * 100) })), bg: () => TINT.blue, body: () => {
       const bottom = 812 + DY;
       let db = "", t;
       if (eraMode === "new") {
@@ -550,22 +550,22 @@
       return t.svg + coverRow(kin.its, t.y + 60 + Math.round(DY * 0.35), 4, 400).svg;
     } });
     const f = social.first;
-    cards.push({ id: "first", name: _("Who got there first"), kind: "social", interest: need ? { ok: false, reason: need } : ok(f && (f.count + f.after) >= 3, _("too few shared titles with dates")), bg: () => TINT.blue, body: () => {
+    cards.push({ id: "first", name: _("Who got there first"), kind: "social", interest: need ? { ok: false, reason: need } : ok(f && (f.count + f.after) >= RULE.FIRST, _("too few shared titles with dates")), bg: () => TINT.blue, body: () => {
       const t = cardTop(_n("{n} time", "{n} times", f.count), _("someone you follow finished a title after you did"), { eyebrow: _("Who got there first"), count: f.count });
       let b = t.svg;
       if (f.it) b += feature(f.it, t.y + 50, [label(_("Most followed")), titleRow(f.it.title, 40), line(_("{n} of them came after you", { n: f.itN }))], 400, 220);
       return b + T(80, 836 + DY, f.after, 72, { weight: 800, ls: -2, cls: "rise", d: 700, count: f.after }) + T(80 + EST(f.after, 72, 800) + 20, 836 + DY, _("times you came after someone"), 34, { fill: MUTED, cls: "rise", d: 800 });
     } });
     const o = social.obscure;
-    cards.push({ id: "obscure", name: _("Off the beaten path"), kind: "social", interest: ok(o != null && o >= 0.2, o == null ? _("no mark counts") : _("only {pct}% of titles have fewer than ten marks", { pct: Math.round(o * 100) })), bg: () => TINT.paper, body: () => {
+    cards.push({ id: "obscure", name: _("Off the beaten path"), kind: "social", interest: ok(o != null && o >= RULE.OBSCURE, o == null ? _("no mark counts") : _("only {pct}% of titles have fewer than ten marks", { pct: Math.round(o * 100) })), bg: () => TINT.paper, body: () => {
       const rare = withMarks.filter(i => i.marks < 10).sort((a, b) => (b.rating || 0) - (a.rating || 0)).slice(0, 4);
       const t = cardTop(`${Math.round(o * 100)}%`, _("of your year is titles fewer than ten people on {site} have marked", { site: S.site }), { eyebrow: _("Off the beaten path") });
       const r = coverRow(rare, t.y + 60 + Math.round(DY * 0.35), 4, 400);
       return t.svg + r.svg + rare.map((it, i) => T(80 + i * (r.w + 20), r.bottom + 44, _n("{n} mark", "{n} marks", it.marks), 34, { fill: MUTED, cls: "fade", d: 500 + i * 90 })).join("");
     } });
     const cr = social.crowd, gr = social.grain;
-    cards.push({ id: "crowd", name: _("With the crowd, against it"), kind: "social", interest: ok(cr || (gr && gr.below >= 70), _("no rated title with a known distribution")), bg: () => TINT.green, body: () => {
-      const grOk = gr && gr.below >= 70, t = cardTop(cr && grOk ? _("Both sides") : cr ? _("With the crowd") : _("Against the grain"), "", { eyebrow: _("How others rated it") });
+    cards.push({ id: "crowd", name: _("With the crowd, against it"), kind: "social", interest: ok(cr || (gr && gr.below >= RULE.GRAIN_BELOW), _("no rated title with a known distribution")), bg: () => TINT.green, body: () => {
+      const grOk = gr && gr.below >= RULE.GRAIN_BELOW, t = cardTop(cr && grOk ? _("Both sides") : cr ? _("With the crowd") : _("Against the grain"), "", { eyebrow: _("How others rated it") });
       let y = t.y + 84, b = t.svg;
       const row = (it, lbl, l1, l2, pct, color, d) => coverSvg(it, 80, y, 170, 255, "pop", d) + T(290, y + 34, lbl.toUpperCase(), 30, { fill: PRIMARY, weight: 700, ls: 3, cls: "fade", d: d + 100 }) + T(290, y + 84, trunc(it.title, CJK(it.title) ? 16 : 28), 40, { weight: 700, cls: "rise", d: d + 150 }) + T(290, y + 132, l1, 34, { fill: MUTED, cls: "rise", d: d + 200 }) + T(290, y + 174, l2, 34, { fill: MUTED, cls: "rise", d: d + 250 }) + G("growx", d + 300, `<rect x="290" y="${y + 204}" width="${pct * 6.9}" height="20" rx="10" fill="${color}"/>`) + `<rect x="290" y="${y + 204}" width="690" height="20" rx="10" fill="none" stroke="${LINE}" stroke-width="2"/>`;
       if (cr) { b += row(cr.it, _("With the crowd"), _("your five stars put you with the {pct}%", { pct: cr.share }), _("who gave it five too"), cr.share, LOGO.green, 200); y += 410; }
