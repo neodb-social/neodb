@@ -1551,6 +1551,7 @@ class Takahe:
         """
         blocked = Q(author__restriction=Identity.Restriction.blocked)
         public = Q(visibility__in=[0, 1, 4])
+        qs = qs.filter(author__deleted__isnull=True)
         if not viewer_pk:
             return qs.filter(public).exclude(blocked)
         own = Q(author_id=viewer_pk)
@@ -1592,9 +1593,7 @@ class Takahe:
         )
         if before_pk:
             boundary = (
-                source.model.objects.filter(pk=before_pk)
-                .values_list(time_field, flat=True)
-                .first()
+                source.filter(pk=before_pk).values_list(time_field, flat=True).first()
             )
             if boundary is not None:
                 qs = qs.filter(

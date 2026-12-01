@@ -546,3 +546,16 @@ def test_likes_and_bookmarks_drop_posts_owner_cannot_open():
     carol.identity.block(alice.identity)
     for url in tabs:
         assert _post_pks(client.get(url)) == []
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_boosts_tab_hides_post_of_deleted_author():
+    alice = User.register(email="alice_delb@example.com", username="alicedelb")
+    carol = User.register(email="carol_delb@example.com", username="caroldelb")
+    post = Takahe.post(carol.identity.pk, "gone soon", Takahe.Visibilities.public)
+    assert post is not None
+    Takahe.boost_post(post.pk, alice.identity.pk)
+    TakaheIdentity.objects.filter(pk=carol.identity.pk).update(deleted=timezone.now())
+    bob = User.register(email="bob_delb@example.com", username="bobdelb")
+    url = _user_post_list_url(alice.identity.handle, "boosts")
+    assert _post_pks(_client(bob).get(url)) == []
