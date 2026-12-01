@@ -161,20 +161,36 @@ def _items_by_id(ids: list[int]) -> dict[int, Item]:
     return {i.pk: i for i in items}
 
 
-def _credits(ids: list[int]) -> dict[int, list[list[str]]]:
+def _credit_rows(ids: list[int]) -> list[ItemCredit]:
+    """The credits of these titles, each named in the current language when it links to a People entry:
+    the stored name is the source's, so a credit synced from Douban is in Chinese whatever the page
+    language. A credit with no People entry keeps the stored name."""
+    rows = list(
+        ItemCredit.objects.filter(item_id__in=ids).only(
+            "item_id", "role", "name", "person_id"
+        )
+    )
+    ItemCredit.attach_localized_names(rows)
+    return rows
+
+
+def _credits(
+    ids: list[int], rows: list[ItemCredit] | None = None
+) -> dict[int, list[list[str]]]:
+    """[role, name] of each title's credits, in the current language where the People entry has it;
+    ``rows``: the titles' credits when the caller already read them."""
     out: dict[int, list[list[str]]] = defaultdict(list)
     actors: dict[int, int] = defaultdict(int)
-    for item_id, role, name in ItemCredit.objects.filter(item_id__in=ids).values_list(
-        "item_id", "role", "name"
-    ):
-        r = CREDIT_ROLES.get(role)
+    for c in _credit_rows(ids) if rows is None else rows:
+        r = CREDIT_ROLES.get(c.role)
+        name = c.display_name
         if not r or not name:
             continue
         if r == "actor":
-            actors[item_id] += 1
-            if actors[item_id] > ACTORS_PER_ITEM:
+            actors[c.item_id] += 1
+            if actors[c.item_id] > ACTORS_PER_ITEM:
                 continue
-        out[item_id].append([r, name])
+        out[c.item_id].append([r, name])
     return out
 
 
