@@ -319,8 +319,12 @@ class MarkForm(forms.Form):
         initial=False,
         required=False,
     )
+    # "date" takes mark_date; anything else means now for a new event and
+    # no change for a saved one. mark_anotherday is the switch of older pages.
+    mark_when = forms.CharField(required=False)
     mark_anotherday = forms.BooleanField(required=False)
     mark_date = forms.CharField(required=False)
+    again = forms.BooleanField(required=False)
 
     def clean(self):
         cleaned_data = super().clean() or {}
@@ -337,7 +341,11 @@ class MarkForm(forms.Form):
         )
 
         mark_date = None
-        if cleaned_data.get("mark_anotherday"):
+        if cleaned_data.get("mark_when") == "date" or cleaned_data.get(
+            "mark_anotherday"
+        ):
+            # a past day has no time of day; these keep the statuses of one
+            # day in their logical order
             shelf_time_offset = {
                 ShelfType.WISHLIST: " 20:00:00",
                 ShelfType.PROGRESS: " 21:00:00",
@@ -347,11 +355,15 @@ class MarkForm(forms.Form):
 
             dt_str = cleaned_data.get("mark_date", "")
             offset = shelf_time_offset.get(status, "")
-            dt = parse_datetime(dt_str + offset)
+            try:
+                dt = parse_datetime(dt_str + offset)
+            except ValueError:
+                dt = None
             mark_date = (
                 dt.replace(tzinfo=timezone.get_current_timezone()) if dt else None
             )
-            if mark_date and mark_date >= timezone.now():
+            # today, like a date in the future, means now
+            if mark_date and mark_date.date() >= timezone.localdate():
                 mark_date = timezone.now()
         cleaned_data["mark_date_parsed"] = mark_date
         return cleaned_data

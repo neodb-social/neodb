@@ -1,6 +1,6 @@
 import copy
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from functools import cached_property
 from itertools import batched
 from typing import Any, Iterable, Sequence
@@ -47,6 +47,10 @@ ROLLED_UP_MARK_COUNT_TYPES: dict[str, tuple[type[Item], str, bool]] = {
 
 #: Longer IN lists are planned as a full scan of the shelf member index.
 _MARK_COUNT_CHUNK = 1000
+
+#: Metadata keys of a shelf member that name its posts on other networks;
+#: shared_link is the form in which older marks keep their Mastodon post.
+_CROSSPOST_ID_PREFIXES = ("mastodon_", "bluesky_", "threads_", "shared_link")
 
 
 def _rolled_up_mark_counts(item_type: str, root_ids: list[int]) -> dict[int, int]:
@@ -311,10 +315,53 @@ class Mark:
             "timestamp"
         )
 
+    def status_days(
+        self, shelf_type: ShelfType | str, exclude_time: datetime | None = None
+    ) -> set[date]:
+        """Local days on which the item got this status. A progress update
+        leaves an entry of the shelf it is on, and that is not a status."""
+        qs = self.logs.filter(shelf_type=shelf_type).exclude(
+            metadata__has_key="progress_value"
+        )
+        if exclude_time:
+            qs = qs.exclude(timestamp=exclude_time)
+        return {
+            timezone.localtime(ts).date()
+            for ts in qs.values_list("timestamp", flat=True)
+        }
+
+    @property
+    def finish_count(self) -> int:
+        return len(self.status_days(ShelfType.COMPLETE))
+
+    def status_time(self, shelf_type: ShelfType | str) -> datetime | None:
+        """Time of the latest entry of this status. A later progress update
+        moves the time of the mark, but not this."""
+        return (
+            self.logs.filter(shelf_type=shelf_type)
+            .exclude(metadata__has_key="progress_value")
+            .order_by("-timestamp")
+            .values_list("timestamp", flat=True)
+            .first()
+        )
+
+    @property
+    def date_is_of_status(self) -> bool:
+        """False when the mark took its time from a progress update, whose
+        log entry is not one to move as the date of the status."""
+        if not self.shelfmember:
+            return False
+        return not self.logs.filter(
+            shelf_type=self.shelf_type,
+            timestamp=self.shelfmember.created_time,
+            metadata__has_key="progress_value",
+        ).exists()
+
     """
     log entries
     log entry will be created when item is added to shelf
     log entry will be created when item is moved to another shelf
+    log entry will be created when a finished item is finished again
     log entry will be created when item is removed from shelf
     timestamp of log entry will be updated whenever created_time of shelfmember is updated
     any log entry can be deleted by user arbitrarily
@@ -368,6 +415,7 @@ class Mark:
         created_time: datetime | None,
         last_shelf_type: ShelfType | str | None,
         last_visibility: int | None,
+        again: bool = False,
     ) -> tuple[bool, int, ShelfLogEntry]:
         """
         Returns:
@@ -378,7 +426,7 @@ class Mark:
         update_mode = 0
         shelfmember_changed = False
 
-        if self.shelfmember and last_shelf_type == shelf_type:
+        if self.shelfmember and last_shelf_type == shelf_type and not again:
             log_entry = self.shelfmember.ensure_log_entry()
             if metadata is not None and metadata != self.shelfmember.metadata:
                 self.shelfmember.metadata = metadata
@@ -422,6 +470,14 @@ class Mark:
             }
             if metadata:
                 d["metadata"] = metadata
+            elif again and self.shelfmember:
+                # the remote posts of the earlier finish stay as they are;
+                # without their ids a later edit cannot rewrite or delete them
+                d["metadata"] = {
+                    k: v
+                    for k, v in self.shelfmember.metadata.items()
+                    if not k.startswith(_CROSSPOST_ID_PREFIXES)
+                }
             d["created_time"] = created_time or timezone.now()
             shelfmember, _ = ShelfMember.objects.update_or_create(
                 owner=self.owner, item=self.item, defaults=d
@@ -620,8 +676,15 @@ class Mark:
         share_to_mastodon: bool = False,
         application_id: int | None = None,
         language: str | None = None,
+        again: bool = False,
     ):
-        """change shelf, comment or rating"""
+        """change shelf, comment or rating
+
+        ``again`` records one more finish of an item that is already on the
+        complete shelf, and is ignored otherwise. A finish later than the
+        current one becomes the mark, with a post of its own; an earlier one
+        is added to the history only, and the rest is saved as an edit.
+        """
         if created_time and created_time >= timezone.now():
             created_time = None
         normalized_visibility = self.visibility if visibility is None else visibility
@@ -645,6 +708,28 @@ class Mark:
         if language is None and self.shelfmember and self.shelfmember.latest_post:
             language = self.shelfmember.latest_post.language
 
+        again = bool(
+            again
+            and self.shelfmember
+            and shelf_type == ShelfType.COMPLETE
+            and last_shelf_type == shelf_type
+        )
+        if again and created_time and self.shelfmember:
+            # the finish to compare with is the one the mark shows; only a
+            # mark dated by a progress update has to look it up in the log
+            current = self.shelfmember.created_time
+            if not self.date_is_of_status:
+                current = self.status_time(shelf_type) or current
+            if created_time <= current:
+                ShelfLogEntry.objects.get_or_create(
+                    owner=self.owner,
+                    item=self.item,
+                    shelf_type=shelf_type,
+                    timestamp=created_time,
+                )
+                again = False
+                created_time = None
+
         shelfmember_changed, update_mode, log_entry = self._update_shelf_member(
             shelf_type,
             normalized_visibility,
@@ -652,6 +737,7 @@ class Mark:
             created_time,
             last_shelf_type,
             last_visibility,
+            again,
         )
 
         self._update_comment(

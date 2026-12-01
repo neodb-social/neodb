@@ -58,6 +58,62 @@
             </div>
           </div>
         {% endif %}
+        <div class="mark-when"
+             data-saved-status="{{ mark.shelf_type|default:'' }}"
+             data-saved-date="{{ date_saved }}">
+          <input type="hidden" name="mark_when" value="">
+          <input type="hidden" name="again" value="">
+          <span class="mark-when-main">
+            <span class="mark-when-zone"
+                  data-tooltip="{% blocktranslate %}Time zone: {{ time_zone }}{% endblocktranslate %}"
+                  data-placement="right"><i class="fa-regular fa-calendar"></i></span>
+            {% if mark.id %}
+              {% translate mark.status_label as status_label %}
+              <span class="mark-when-saved">
+                {{ status_label|capfirst }} {{ mark.created_time|date }}
+                {% if can_mark_again and finish_count > 1 %}
+                  <small>
+                    ·
+                    {% blocktranslate count n=finish_count %}{{ n }} time{% plural %}{{ n }} times{% endblocktranslate %}
+                  </small>
+                {% endif %}
+              </span>
+            {% endif %}
+            <span class="mark-when-label" hidden>{{ status_label|default:''|capfirst }}</span>
+            <button type="button"
+                    class="secondary mark-when-now"
+                    {% if mark.id %}hidden{% endif %}>{% trans "Just now" %}</button>
+            <button type="button"
+                    class="secondary outline mark-when-yesterday"
+                    data-date="{{ date_yesterday }}"
+                    {% if mark.id %}hidden{% endif %}>{% trans "Yesterday" %}</button>
+            <button type="button"
+                    class="secondary outline mark-when-earlier"
+                    {% if mark.id %}hidden{% endif %}>{% trans "Earlier" %}</button>
+          </span>
+          <input hidden
+                 type="date"
+                 name="mark_date"
+                 id="mark_date"
+                 aria-label="{% trans "Mark date" %}"
+                 min="1900-01-01"
+                 max="{{ date_today }}">
+          <span class="mark-when-actions">
+            {% if can_mark_again %}
+              <button type="button"
+                      class="secondary outline mark-when-again"
+                      aria-pressed="false">
+                <i class="fa-solid fa-rotate-right"></i> {% trans "Again" %}
+              </button>
+            {% endif %}
+          </span>
+        </div>
+        <small class="mark-when-note"
+               role="status"
+               data-fix="{% trans "Moves this entry to the new date." %}"
+               data-again="{% trans "Adds a new entry. The current one stays in your mark history." %}"
+               data-again-earlier="{% trans "Adds a new entry. A date before the current one goes to your mark history only." %}"
+               data-status="{% trans "Starts a new entry. The current one stays in your mark history." %}"></small>
         <div>
           <fieldset>
             {{ form.text }}
@@ -78,42 +134,47 @@
             {{ form.visibility }}
             {{ form.language }}
           </div>
-          <input type="submit" value="{% trans "Save" %}">
+          <div class="mark-save">
+            <input type="submit" value="{% trans "Save" %}">
+            {% if mark.id %}
+              <details class="dropdown mark-more">
+                <summary aria-haspopup="menu"
+                         aria-label="{% trans 'More' %}"
+                         title="{% trans 'More' %}">
+                  <i class="fa-solid fa-gear"></i>
+                </summary>
+                <ul role="menu">
+                  {% if can_change_date %}
+                    <li>
+                      <button type="button"
+                              class="mark-when-fix"
+                              role="menuitemcheckbox"
+                              aria-checked="false">{% trans "Change date" %}</button>
+                    </li>
+                  {% endif %}
+                  <li>
+                    <button type="submit"
+                            form="mark_delete"
+                            class="mark-more-delete"
+                            role="menuitem"
+                            onclick="return confirm('{% trans "Sure to delete mark, comment and tags for this item?" %}')">
+                      {% trans "Delete" %}
+                    </button>
+                  </li>
+                </ul>
+              </details>
+            {% endif %}
+          </div>
         </div>
-        <div class="post-options">
-          {% if request.user.mastodon or request.user.threads or request.user.bluesky %}
+        {% if request.user.mastodon or request.user.threads or request.user.bluesky %}
+          <div class="post-options">
             <label for="{{ form.share_to_mastodon.id_for_label }}"
                    title="{{ form.share_to_mastodon.help_text }}">
               {{ form.share_to_mastodon }}
               {{ form.share_to_mastodon.label }}
             </label>
-          {% endif %}
-          <label for="mark_anotherday">
-            <input role="switch"
-                   _="on click toggle @hidden on #mark_date"
-                   type="checkbox"
-                   name="mark_anotherday"
-                   value="1"
-                   id="mark_anotherday">
-            {% trans "Change mark date" %}
-          </label>
-          <input hidden
-                 type="date"
-                 name="mark_date"
-                 id="mark_date"
-                 aria-label="{% trans "Mark date" %}"
-                 min="1900-01-01"
-                 max="{{ date_today }}"
-                 value="{{ date_today }}">
-          {% if mark.id %}
-            <button type="submit"
-                    form="mark_delete"
-                    class="secondary outline"
-                    onclick="return confirm('{% trans "Sure to delete mark, comment and tags for this item?" %}')">
-              {% trans "Delete" %}
-            </button>
-          {% endif %}
-        </div>
+          </div>
+        {% endif %}
         {% if request.user.mastodon and request.user.preference.mastodon_repost_mode == 0 %}
           <div class="mark-boost-choice"
                role="status"
@@ -483,6 +544,112 @@
     _privateMethods.init(configs);
     // return false;
   }
+  (function () {
+    let lines = document.querySelectorAll('.mark-editor .mark-when'),
+      line = lines[lines.length - 1];
+    if (!line) return;
+    let form = line.closest('form'),
+      q = function (selector) { return line.querySelector(selector); },
+      status_input = form.querySelector('#mark-status'),
+      when_input = q('[name=mark_when]'),
+      again_input = q('[name=again]'),
+      date_input = q('[name=mark_date]'),
+      note = form.querySelector('.mark-when-note'),
+      // change date is an item of the menu of the gear beside save
+      fix_item = form.querySelector('.mark-when-fix'),
+      saved_status = line.dataset.savedStatus,
+      status = status_input ? status_input.value : saved_status,
+      // how the saved status is treated: view, fix (its date) or again
+      mode = 'view',
+      // the time of a new entry: now, yesterday or earlier
+      pick = 'now';
+
+    function show(selector, visible) {
+      let el = q(selector);
+      if (el) el.hidden = !visible;
+    }
+
+
+    function render() {
+      let same = !!saved_status && status === saved_status,
+        again = same && mode === 'again',
+        fix = same && mode === 'fix',
+        fresh = !same || again,
+        text = '';
+      show('.mark-when-saved', same && mode === 'view');
+      show('.mark-when-again', same);
+      show('.mark-when-label', fix);
+      if (q('.mark-when-again')) {
+        q('.mark-when-again').classList.toggle('outline', !again);
+        q('.mark-when-again').setAttribute('aria-pressed', again ? 'true' : 'false');
+      }
+      if (fix_item) {
+        fix_item.parentElement.hidden = !same;
+        fix_item.setAttribute('aria-checked', fix ? 'true' : 'false');
+      }
+      ['now', 'yesterday', 'earlier'].forEach(function (name) {
+        show('.mark-when-' + name, fresh);
+        q('.mark-when-' + name).classList.toggle('outline', pick !== name);
+      });
+      date_input.hidden = !(fix || (fresh && pick === 'earlier'));
+      date_input.required = !date_input.hidden;
+      when_input.value = fix || (fresh && pick !== 'now') ? 'date' : '';
+      again_input.value = again ? '1' : '';
+      if (fix) text = note.dataset.fix;
+      else if (again) text = pick === 'now' ? note.dataset.again : note.dataset.againEarlier;
+      else if (saved_status && !same) text = note.dataset.status;
+      note.textContent = text;
+    }
+
+    function set(new_mode, new_pick, date) {
+      mode = new_mode;
+      pick = new_pick;
+      date_input.value = date;
+      // a refusal was about the choice that is now replaced
+      form.querySelector('#mark-form-error').replaceChildren();
+      render();
+    }
+
+    // open the calendar at once: focus does it in iOS Safari, showPicker
+    // elsewhere
+    function pick_date() {
+      date_input.focus();
+      try {
+        date_input.showPicker();
+      } catch (e) {}
+    }
+
+    function on(selector, handler) {
+      let el = q(selector);
+      if (el) el.addEventListener('click', handler);
+    }
+
+    form.querySelectorAll('.status-selector').forEach(function (button) {
+      button.addEventListener('click', function () {
+        let was_new = status !== saved_status;
+        if (button.dataset.value === status) return;
+        status = button.dataset.value;
+        // the time chosen for a new entry stays when only its status changes
+        if (was_new && status !== saved_status) render();
+        else set('view', 'now', '');
+      });
+    });
+    on('.mark-when-now', function () { set(mode, 'now', ''); });
+    on('.mark-when-yesterday', function () { set(mode, 'yesterday', this.dataset.date); });
+    on('.mark-when-earlier', function () { set(mode, 'earlier', ''); pick_date(); });
+    // a second choice of a checked item or pressed button goes back to the
+    // saved date
+    if (fix_item) {
+      fix_item.addEventListener('click', function () {
+        fix_item.closest('details').removeAttribute('open');
+        if (mode === 'fix') return set('view', 'now', '');
+        set('fix', 'now', line.dataset.savedDate);
+        pick_date();
+      });
+    }
+    on('.mark-when-again', function () { set(mode === 'again' ? 'view' : 'again', 'now', ''); });
+    render();
+  })();
   (function () {
     let current_tags = JSON.parse(document.getElementById('mark-tags-data').textContent),
       recent_tags = JSON.parse(document.getElementById('mark-recent-tags').textContent),
