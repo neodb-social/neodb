@@ -10,6 +10,8 @@ from unittest.mock import MagicMock, PropertyMock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
+from auditlog.context import set_actor
+from auditlog.models import LogEntry
 from django.conf import settings
 from django.core.cache import cache
 from django.core.files.base import ContentFile
@@ -23,7 +25,16 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import override
 
-from catalog.models import Edition, Movie, TVSeason, TVShow
+from catalog.models import (
+    Edition,
+    ItemCredit,
+    Movie,
+    Podcast,
+    PodcastEpisode,
+    TVSeason,
+    TVShow,
+    VerifiedCreator,
+)
 from journal.jobs import wrapped as wrapped_jobs
 from journal.jobs.wrapped import (
     WrappedDailyUpdate,
@@ -1210,6 +1221,598 @@ class TestMostReacted:
 
 
 @pytest.mark.django_db(databases="__all__")
+class TestNewCards:
+    """The data of First and last's neighbours: Long company, Languages on screen, For next year,
+    What you brought here and Old friends."""
+
+    @pytest.fixture(autouse=True)
+    def setup_data(self, wrapped_cache):
+        clear_wrapped_cache()
+        self.user = User.register(email="new@test.com", username="newcards")
+        self.me = self.user.identity
+        self.other = User.register(email="new2@test.com", username="newother").identity
+
+    def payload(self, level=2):
+        return build_payload(self.me, YEAR, level, TZ)
+
+    def items(self, level=2):
+        return {i["title"]: i for i in self.payload(level)["items"]}
+
+    def progress(self, item, when):
+        ShelfLogEntry.objects.create(
+            owner=self.me, item=item, shelf_type=ShelfType.PROGRESS, timestamp=when
+        )
+
+    def wish(self, item, when, vis=0, who=None):
+        who = who or self.me
+        ShelfMember(
+            owner=who,
+            item=item,
+            parent=who.shelf_manager.get_shelf(ShelfType.WISHLIST),
+            visibility=vis,
+            created_time=when,
+            position=0,
+        ).save(**QUIET)
+
+    def added(self, cls, title, **fields):
+        """A title this member added to the catalog: the audit log names them."""
+        with set_actor(self.user):
+            return cls.objects.create(title=title, **fields)
+
+    def credit(self, item, name, role="director"):
+        ItemCredit.objects.create(item=item, role=role, name=name)
+
+    def test_started_is_the_first_progress_entry_before_the_finish(self):
+        slow = Edition.objects.create(title="Slow")
+        quick = Edition.objects.create(title="Quick")
+        complete(self.me, slow, at(9, 1))
+        complete(self.me, quick, at(9, 2))
+        self.progress(slow, at(11, 20, year=YEAR - 1))
+        self.progress(slow, at(3, 5))
+        # a progress entry after the finish (begun again) is not the start of this finish
+        self.progress(quick, at(10, 1))
+        items = self.items()
+        assert items["Slow"]["started"] == f"{YEAR - 1}-11-20"
+        assert items["Quick"]["started"] is None
+
+    def test_titles_begun_in_bulk_on_one_day_have_no_start(self):
+        with patch("journal.wrapped.data.BULK_DAY", 2):
+            for k in range(3):
+                item = Edition.objects.create(title=f"Bulk {k}")
+                complete(self.me, item, at(9, 1 + k))
+                self.progress(item, at(2, 2, hour=1 + k))
+            alone = Edition.objects.create(title="Alone")
+            complete(self.me, alone, at(9, 9))
+            self.progress(alone, at(2, 3))
+            items = self.items()
+        assert items["Alone"]["started"] == f"{YEAR}-02-03"
+        assert [items[f"Bulk {k}"]["started"] for k in range(3)] == [None] * 3
+
+    def test_a_start_day_is_bulk_by_every_title_begun_that_day(self):
+        with patch("journal.wrapped.data.BULK_DAY", 2):
+            # an import of titles in progress: only one of them was finished this year
+            for k in range(3):
+                item = Edition.objects.create(title=f"Imported {k}")
+                self.progress(item, at(2, 2, hour=1 + k))
+                if k == 0:
+                    complete(self.me, item, at(9, 1))
+            assert self.items()["Imported 0"]["started"] is None
+
+    def test_language_is_the_first_one_of_a_film_or_a_series(self):
+        show = TVShow.objects.create(title="Show")
+        titles = [
+            Movie.objects.create(title="Cantonese", language=["粤语"]),
+            Movie.objects.create(title="Mandarin", language=["汉语普通话", "en"]),
+            Movie.objects.create(title="Code", language=["cn"]),
+            Movie.objects.create(title="Region", language=["pt-BR"]),
+            Movie.objects.create(title="Silent", language=["zxx"]),
+            Movie.objects.create(title="Words", language=["无对白"]),
+            Movie.objects.create(title="None"),
+            TVSeason.objects.create(title="Season", show=show, language=["ja", "en"]),
+            Edition.objects.create(title="Book", language=["fr"]),
+        ]
+        for k, item in enumerate(titles):
+            complete(self.me, item, at(4, 1 + k))
+        assert {t: i["lang"] for t, i in self.items().items()} == {
+            "Cantonese": "zh",
+            "Mandarin": "zh",
+            "Code": "zh",
+            "Region": "pt",
+            "Silent": None,
+            "Words": None,
+            "None": None,
+            "Show (Season)": "ja",
+            # a book's language is its edition's, so it is not counted
+            "Book": None,
+        }
+
+    def test_saved_counts_this_years_wishlist_at_the_level(self):
+        for k in range(10):
+            self.wish(Edition.objects.create(title=f"W{k}"), at(5, 1 + k))
+        self.wish(Edition.objects.create(title="Secret"), at(6, 1), vis=2)
+        self.wish(Edition.objects.create(title="Old"), at(6, 1, year=YEAR - 1))
+        self.wish(Edition.objects.create(title="Theirs"), at(6, 2), who=self.other)
+        gone = Edition.objects.create(title="Gone")
+        self.wish(gone, at(6, 3))
+        Edition.objects.filter(pk=gone.pk).update(is_deleted=True)
+        public = self.payload(0)["saved"]
+        assert public["n"] == 10
+        # the latest first, and only as many as the card draws
+        assert [i["title"] for i in public["items"]] == [
+            f"W{k}" for k in range(9, 1, -1)
+        ]
+        mine = self.payload(2)["saved"]
+        assert mine["n"] == 11 and mine["items"][0]["title"] == "Secret"
+
+    def test_waiting_carries_the_day_it_was_saved(self):
+        self.wish(Edition.objects.create(title="Long wait"), at(2, 3, year=YEAR - 2))
+        w = self.payload()["waiting"]
+        assert (w["title"], w["since"]) == ("Long wait", f"{YEAR - 2}-02-03")
+
+    def test_brought_counts_titles_the_member_added_and_kept(self):
+        kept = self.added(Edition, "Kept")
+        loved = self.added(Movie, "Loved")
+        show = self.added(TVShow, "Show")
+        season = self.added(TVSeason, "Season 1", show=show)
+        secret = self.added(Edition, "Secret")
+        self.added(Edition, "Never marked")
+        theirs = Edition.objects.create(title="Theirs")
+        complete(self.me, kept, at(3, 1))
+        self.wish(loved, at(3, 2))
+        complete(self.me, show, at(3, 3))
+        complete(self.me, season, at(3, 4))
+        complete(self.me, secret, at(3, 5), vis=2)
+        complete(self.me, theirs, at(3, 6))
+        complete(self.other, loved, at(4, 1))
+        complete(self.other, theirs, at(4, 2))
+        with patch(
+            "journal.wrapped.data.year_range",
+            return_value=(timezone.now() - datetime.timedelta(days=1), timezone.now()),
+        ):
+            public, mine = (
+                build_payload(self.me, YEAR, level, TZ)["brought"] for level in (0, 2)
+            )
+        # a title on any shelf counts; a show and its season are one title; the most marked comes first
+        assert public["n"] == 3 and public["others"] == 1
+        assert [(i["title"], i["marks"]) for i in public["items"]][0] == ("Loved", 1)
+        urls = {i["url"] for i in public["items"]}
+        assert urls == {kept.absolute_url, loved.absolute_url, season.absolute_url}
+        assert mine["n"] == 4
+        # another year's titles are not this year's
+        assert self.payload()["brought"] == {
+            "n": 0,
+            "others": 0,
+            "items": [],
+            "improved": 0,
+            "improved_items": [],
+        }
+
+    def brought_now(self, level=2):
+        """The brought data for a year that holds this moment, as the audit log dates its entries now."""
+        with patch(
+            "journal.wrapped.data.year_range",
+            return_value=(timezone.now() - datetime.timedelta(days=2), timezone.now()),
+        ):
+            return build_payload(self.me, YEAR, level, TZ)["brought"]
+
+    def test_improved_counts_titles_of_others_edited_by_hand(self):
+        def edit(item, **fields):
+            with set_actor(self.user):
+                for k, v in fields.items():
+                    setattr(item, k, v)
+                item.save()
+
+        def act(item, changes, minutes_ago=0):
+            with set_actor(self.user):
+                item.log_action(changes)
+            entry = LogEntry.objects.filter(object_id=item.pk).order_by("-id").first()
+            assert entry is not None and entry.actor == self.user
+            LogEntry.objects.filter(pk=entry.pk).update(
+                timestamp=timezone.now() - datetime.timedelta(minutes=minutes_ago)
+            )
+
+        fixed = Edition.objects.create(title="Fixed by hand")
+        edit(fixed, title="Fixed by hand, better")
+        # a refetch the member started rewrites the fields under their name: not a hand edit
+        fetched = Edition.objects.create(title="Fetched again")
+        act(fetched, {"!refetch": ["https://example.org/1", None]})
+        edit(fetched, title="Fetched again, new text")
+        # a refetch long before a real edit does not hide it
+        both = Movie.objects.create(title="Refetched, then fixed")
+        act(both, {"!refetch": ["https://example.org/2", None]}, minutes_ago=90)
+        edit(both, title="Refetched, then fixed by hand")
+        # a field the site sets, and a title the member added themself
+        linked = Edition.objects.create(title="Linked")
+        act(linked, {"work": ["a", "b"]})
+        mine = self.added(Edition, "Mine")
+        edit(mine, title="Mine, edited")
+        gone = Edition.objects.create(title="Gone")
+        edit(gone, title="Gone, edited")
+        Edition.objects.filter(pk=gone.pk).update(is_deleted=True)
+        # somebody else's edit is theirs
+        theirs = Edition.objects.create(title="Theirs")
+        with set_actor(User.objects.get(username="newother")):
+            theirs.title = "Theirs, edited"
+            theirs.save()
+        brought = self.brought_now()
+        assert brought["improved"] == 2
+        assert {i["title"] for i in brought["improved_items"]} == {
+            "Fixed by hand, better",
+            "Refetched, then fixed by hand",
+        }
+        # the title the member added is added, not improved; it is on no shelf, so it is not counted
+        assert brought["n"] == 0
+
+    def test_a_refetch_just_before_the_year_still_explains_an_edit(self):
+        opens = timezone.now() - datetime.timedelta(hours=1)
+
+        def entry_at(item, when):
+            entry = LogEntry.objects.filter(object_id=item.pk).order_by("-id").first()
+            assert entry is not None
+            LogEntry.objects.filter(pk=entry.pk).update(timestamp=when)
+
+        def edited(title, refetched):
+            item = Edition.objects.create(title=title)
+            with set_actor(self.user):
+                if refetched:
+                    item.log_action({"!refetch": ["https://example.org/x", None]})
+                    entry_at(item, opens - datetime.timedelta(minutes=5))
+                item.title = title + ", edited"
+                item.save()
+            entry_at(item, opens + datetime.timedelta(minutes=5))
+
+        edited("By the fetch", True)
+        edited("By hand", False)
+        with patch(
+            "journal.wrapped.data.year_range",
+            return_value=(opens, timezone.now()),
+        ):
+            brought = build_payload(self.me, YEAR, 2, TZ)["brought"]
+        assert [i["title"] for i in brought["improved_items"]] == ["By hand, edited"]
+
+    def test_titles_added_by_an_import_count_as_added(self):
+        # an import runs under the member's name and adds many titles in one day: they are on the site
+        # because of the member, so the bulk-day rule of the dated cards does not apply
+        with patch("journal.wrapped.data.BULK_DAY", 2):
+            for k in range(3):
+                complete(self.me, self.added(Edition, f"Imported {k}"), at(3, 1 + k))
+            assert self.brought_now()["n"] == 3
+
+    def test_brought_reaches_the_public_only_when_its_card_is_shown(self):
+        deck = make_deck(self.me)
+        deck.data["0"]["brought"] = {"n": 3, "others": 0, "items": [], "improved": 4}
+        deck.data["1"]["brought"] = {"n": 3, "others": 0, "items": [], "improved": 4}
+        deck.save()
+        assert stored_payload(deck, 0, is_owner=True)["brought"]["n"] == 3
+        assert stored_payload(deck, 0)["brought"] is None
+        assert stored_payload(deck, 1)["brought"]["n"] == 3
+        deck.hidden = {"0": {"brought": False}}
+        deck.save()
+        assert stored_payload(deck, 0)["brought"]["n"] == 3
+
+    def claim(self, item, state=VerifiedCreator.State.VERIFIED, owner=None):
+        VerifiedCreator.objects.create(item=item, owner=owner or self.me, state=state)
+
+    def test_own_work_counts_the_people_who_marked_a_verified_title(self):
+        show = Podcast.objects.create(title="My Show")
+        book = Edition.objects.create(title="My Book")
+        pending = Edition.objects.create(title="Not Yet")
+        theirs = Edition.objects.create(title="Theirs")
+        self.claim(show)
+        self.claim(book)
+        self.claim(pending, state=VerifiedCreator.State.PENDING)
+        self.claim(theirs, owner=self.other)
+        for k, when in enumerate([at(1, 5), at(6, 5), at(6, 5, year=YEAR - 1)]):
+            PodcastEpisode.objects.create(
+                title=f"Episode {k}", program=show, pub_date=when
+            )
+        complete(self.other, show, at(2, 1, year=YEAR - 3))
+        complete(self.other, book, at(2, 2))
+        # the member's own mark of their work is not somebody who marked it
+        complete(self.me, book, at(2, 3))
+        work = self.payload(0)["own_work"]
+        assert (work["n"], work["marks"]) == (2, 2)
+        assert [(i["title"], i["marks"], i["episodes"]) for i in work["items"]] == [
+            ("My Show", 1, 2),
+            ("My Book", 1, 0),
+        ]
+        # the same for every audience, and stored with the deck
+        assert self.payload(2)["own_work"] == work
+        deck = make_deck(self.me)
+        assert stored_payload(deck, 0)["own_work"] == work
+
+    def test_own_work_counts_live_episodes_and_not_the_makers_own_episode_mark(self):
+        show = Podcast.objects.create(title="My Show")
+        self.claim(show)
+        live = PodcastEpisode.objects.create(
+            title="Live", program=show, pub_date=at(1, 5)
+        )
+        PodcastEpisode.objects.create(
+            title="Removed", program=show, pub_date=at(2, 5), is_deleted=True
+        )
+        complete(self.other, show, at(3, 1))
+        # the podcast's count takes in the people who marked an episode: the maker is not one of them
+        complete(self.me, live, at(3, 2))
+        (work,) = self.payload()["own_work"]["items"]
+        assert (work["marks"], work["episodes"]) == (1, 1)
+
+    def test_own_work_is_empty_without_a_verified_title(self):
+        assert self.payload()["own_work"] == {"n": 0, "marks": 0, "items": []}
+
+    def liked_list(self, title, when, likes, vis=0, titles=3, boosts=0):
+        """A collection of the member's with its post and the counts that post keeps."""
+        col = Collection(owner=self.me, title=title, visibility=vis, created_time=when)
+        col.save(index_when_save=False, post_when_save=True)
+        assert col.latest_post_id
+        TakahePost.objects.filter(pk=col.latest_post_id).update(
+            stats={"likes": likes, "boosts": boosts, "replies": 2}
+        )
+        for k in range(titles):
+            CollectionMember(
+                owner=self.me,
+                parent=col,
+                item=Edition.objects.create(title=f"{title} {k}"),
+                position=k,
+            ).save(**QUIET)
+        return col
+
+    def test_liked_list_is_the_most_liked_collection_made_this_year(self):
+        self.liked_list("Small", at(2, 1), likes=2)
+        best = self.liked_list("Best", at(3, 1), likes=5, boosts=1, titles=10)
+        self.liked_list("Old", at(3, 1, year=YEAR - 1), likes=50)
+        self.liked_list("Mine only", at(4, 1), likes=30, vis=2)
+        # too few titles to draw: the next one takes its place
+        self.liked_list("Thin", at(5, 1), likes=20, titles=2)
+        public = self.payload(0)["liked_list"]
+        assert (public["title"], public["likes"], public["boosts"]) == ("Best", 5, 1)
+        assert public["replies"] == 2 and public["total"] == 10
+        assert [i["title"] for i in public["items"]] == [f"Best {k}" for k in range(8)]
+        assert public["url"] == best.absolute_url
+        assert set(public) == {
+            "title",
+            "url",
+            "total",
+            "likes",
+            "boosts",
+            "replies",
+            "items",
+        }
+        assert self.payload(2)["liked_list"]["title"] == "Mine only"
+
+    def test_liked_list_is_none_without_a_liked_collection(self):
+        self.liked_list("Quiet", at(2, 1), likes=0)
+        assert self.payload()["liked_list"] is None
+
+    def test_liked_list_reaches_a_visitor_only_while_its_card_is_shown(self):
+        self.liked_list("Best", at(3, 1), likes=5)
+        deck = make_deck(self.me)
+        assert stored_payload(deck, 0)["liked_list"]["title"] == "Best"
+        deck.hidden = {"0": {"list": True}}
+        deck.save()
+        assert stored_payload(deck, 0)["liked_list"] is None
+        assert stored_payload(deck, 0, is_owner=True)["liked_list"]["title"] == "Best"
+
+    def old_friends(self, level=2):
+        return self.payload(level)["old_friends"]
+
+    def test_old_friends_are_creators_met_in_three_different_years(self):
+        def film(title, when, name="Agnes V", vis=0):
+            item = Movie.objects.create(title=title)
+            self.credit(item, name)
+            complete(self.me, item, when, vis)
+            return item
+
+        film("First", at(5, 1, year=YEAR - 6))
+        film("Second", at(5, 1, year=YEAR - 2))
+        film("Second again", at(6, 1, year=YEAR - 2))
+        film("Now", at(2, 1))
+        # two years only, and an actor of many years: neither is an old friend
+        film("Before", at(5, 1, year=YEAR - 1), name="New Name")
+        film("After", at(2, 2), name="New Name")
+        for k, when in enumerate(
+            [at(1, 1, year=YEAR - 3), at(1, 1, year=YEAR - 1), at(2, 3)]
+        ):
+            item = Movie.objects.create(title=f"Acted {k}")
+            self.credit(item, "An Actor", role="actor")
+            complete(self.me, item, when)
+        (friend,) = self.old_friends()
+        assert friend["name"] == "Agnes V" and friend["role"] == "director"
+        assert friend["years"] == [YEAR - 6, YEAR - 2, YEAR]
+        assert friend["works"] == 4
+        assert (
+            friend["first"]["title"] == "First" and friend["first"]["year"] == YEAR - 6
+        )
+        now = Movie.objects.get(title="Now")
+        assert friend["now"] == now.absolute_url
+
+    def test_old_friends_follow_the_level(self):
+        for title, when, vis in (
+            ("A", at(5, 1, year=YEAR - 4), 2),
+            ("B", at(5, 1, year=YEAR - 2), 0),
+            ("C", at(2, 1), 0),
+        ):
+            item = Movie.objects.create(title=title)
+            self.credit(item, "Same Name")
+            complete(self.me, item, when, vis)
+        assert self.old_friends(0) == []
+        assert self.old_friends(2)[0]["years"] == [YEAR - 4, YEAR - 2, YEAR]
+
+    def test_seasons_of_one_show_are_one_work(self):
+        show = TVShow.objects.create(title="Long Show")
+        for k, when in enumerate(
+            [at(5, 1, year=YEAR - 3), at(5, 1, year=YEAR - 1), at(2, 1)]
+        ):
+            season = TVSeason.objects.create(title=f"Season {k + 1}", show=show)
+            self.credit(season, "Show Runner")
+            complete(self.me, season, when)
+        # every season is the same show, begun in one year: no new work this year
+        assert self.old_friends() == []
+
+    def test_old_friends_leave_out_bulk_days(self):
+        with patch("journal.wrapped.data.BULK_DAY", 2):
+            for k in range(3):
+                item = Movie.objects.create(title=f"Import {k}")
+                self.credit(item, "Bulk Name")
+                complete(self.me, item, at(5, 1, hour=1 + k, year=YEAR - 5))
+            for title, when in (("X", at(5, 1, year=YEAR - 2)), ("Y", at(2, 1))):
+                item = Movie.objects.create(title=title)
+                self.credit(item, "Bulk Name")
+                complete(self.me, item, when)
+            assert self.old_friends() == []
+
+    def test_a_title_finished_again_is_not_new_and_keeps_its_first_year(self):
+        def film(title, when):
+            item = Movie.objects.create(title=title)
+            self.credit(item, "Same Name")
+            complete(self.me, item, when)
+            return item
+
+        film("Old", at(5, 1, year=YEAR - 4))
+        again = film("Again", at(2, 1))
+        # its shelf row holds only this year's date; the shelf log keeps the first finish
+        ShelfLogEntry.objects.create(
+            owner=self.me,
+            item=again,
+            shelf_type=ShelfType.COMPLETE,
+            timestamp=at(6, 1, year=YEAR - 2),
+        )
+        # two earlier years, and nothing of theirs new this year
+        assert self.old_friends() == []
+        film("New", at(3, 1))
+        (friend,) = self.old_friends()
+        assert friend["years"] == [YEAR - 4, YEAR - 2, YEAR]
+        assert friend["works"] == 3 and friend["first"]["title"] == "Old"
+
+    def friend_film(self, title, when, name="Same Name"):
+        item = Movie.objects.create(title=title)
+        self.credit(item, name)
+        complete(self.me, item, when)
+        return item
+
+    def test_an_earlier_title_counts_in_the_year_of_its_first_finish(self):
+        seen_twice = self.friend_film("Twice", at(5, 1, year=YEAR - 1))
+        ShelfLogEntry.objects.create(
+            owner=self.me,
+            item=seen_twice,
+            shelf_type=ShelfType.COMPLETE,
+            timestamp=at(5, 1, year=YEAR - 5),
+        )
+        self.friend_film("Later", at(6, 1, year=YEAR - 1))
+        self.friend_film("New", at(3, 1))
+        (friend,) = self.old_friends()
+        assert friend["years"] == [YEAR - 5, YEAR - 1, YEAR]
+        assert friend["first"]["title"] == "Twice"
+
+    def test_a_title_first_finished_this_year_stays_new_after_a_second_finish(self):
+        self.friend_film("Old", at(5, 1, year=YEAR - 4))
+        self.friend_film("Older", at(5, 1, year=YEAR - 2))
+        twice = self.friend_film("Twice this year", at(11, 1))
+        ShelfLogEntry.objects.create(
+            owner=self.me,
+            item=twice,
+            shelf_type=ShelfType.COMPLETE,
+            timestamp=at(2, 1),
+        )
+        (friend,) = self.old_friends()
+        assert friend["years"] == [YEAR - 4, YEAR - 2, YEAR]
+        assert friend["now"] == twice.absolute_url
+
+    def test_seasons_finished_again_keep_the_earliest_first_finish(self):
+        show = TVShow.objects.create(title="Long Show")
+        other = Movie.objects.create(title="A Film")
+        self.credit(other, "Show Runner")
+        complete(self.me, other, at(5, 1, year=YEAR - 2))
+        new = Movie.objects.create(title="New Film")
+        self.credit(new, "Show Runner")
+        complete(self.me, new, at(4, 1))
+        # this year's order has the season with the later first finish first
+        for k, (again, first) in enumerate(
+            [(at(2, 1), YEAR - 3), (at(3, 1), YEAR - 5)]
+        ):
+            season = TVSeason.objects.create(title=f"Season {k + 1}", show=show)
+            self.credit(season, "Show Runner")
+            complete(self.me, season, again)
+            ShelfLogEntry.objects.create(
+                owner=self.me,
+                item=season,
+                shelf_type=ShelfType.COMPLETE,
+                timestamp=at(6, 1, year=first),
+            )
+        (friend,) = self.old_friends()
+        assert friend["years"] == [YEAR - 5, YEAR - 2, YEAR]
+
+    def test_a_first_finish_on_a_bulk_day_dates_nothing(self):
+        with patch("journal.wrapped.data.BULK_DAY", 2):
+            # an import of two titles on one day, and a third of that day finished again later
+            for k in range(2):
+                complete(
+                    self.me,
+                    Edition.objects.create(title=f"Import {k}"),
+                    at(5, 1, hour=1 + k, year=YEAR - 6),
+                )
+            for title, when in (
+                ("Earlier", at(5, 1, year=YEAR - 2)),
+                ("Now", at(2, 1)),
+            ):
+                self.friend_film(title, when)
+            imported = self.friend_film("Imported, seen again", at(7, 1, year=YEAR - 2))
+            ShelfLogEntry.objects.create(
+                owner=self.me,
+                item=imported,
+                shelf_type=ShelfType.COMPLETE,
+                timestamp=at(5, 1, hour=9, year=YEAR - 6),
+            )
+            # without the import day there are two years only
+            assert self.old_friends() == []
+
+    def test_a_bulk_day_this_year_makes_no_old_friend(self):
+        with patch("journal.wrapped.data.BULK_DAY", 2):
+            self.friend_film("Old", at(5, 1, year=YEAR - 4))
+            self.friend_film("Older", at(5, 1, year=YEAR - 2))
+            for k in range(3):
+                self.friend_film(f"Import {k}", at(3, 3, hour=1 + k))
+            assert self.old_friends() == []
+
+    def test_queries_do_not_grow_with_the_new_card_data(self):
+        def run():
+            with (
+                patch(
+                    "journal.wrapped.data.instance_stats",
+                    return_value={"top": None, "counts": [list(range(20))] * 3},
+                ),
+                patch(
+                    "journal.wrapped.data.year_range",
+                    return_value=(at(1, 1), timezone.now()),
+                ),
+                CaptureQueriesContext(connection) as a,
+                CaptureQueriesContext(connections["takahe"]) as b,
+            ):
+                build_payload(self.me, YEAR, 2, TZ)
+            return len(a.captured_queries) + len(b.captured_queries)
+
+        def add(n, offset):
+            for k in range(offset, offset + n):
+                old = Movie.objects.create(title=f"Old {k}")
+                older = Movie.objects.create(title=f"Older {k}")
+                new = self.added(Movie, f"New {k}", language=["fr"])
+                for item in (old, older, new):
+                    self.credit(item, f"Name {k % 3}")
+                complete(self.me, older, at(5, 1 + k, year=YEAR - 3))
+                complete(self.me, old, at(5, 1 + k, year=YEAR - 1))
+                complete(self.me, new, at(2, 1 + k))
+                self.progress(new, at(1, 1 + k))
+                self.wish(Movie.objects.create(title=f"Wish {k}"), at(3, 1 + k))
+
+        add(3, 0)
+        run()
+        small = run()
+        p = build_payload(self.me, YEAR, 2, TZ)
+        assert len(p["old_friends"]) == 3 and p["saved"]["n"] == 3
+        add(12, 3)
+        assert run() == small
+
+
+@pytest.mark.django_db(databases="__all__")
 class TestQueryCount:
     def test_queries_do_not_grow_with_titles(self):
         clear_wrapped_cache()
@@ -1446,12 +2049,12 @@ class TestViews:
         assert b"Shown Book" in r.content and b'id="wr-publish"' in r.content
         assert b'"lang": "en' in r.content and b'"text": {}' in r.content
         assert "year_page" not in page_data(r)
-        # the Edit sheet: the audience, the cards, then the music and the card data, and Delete last
+        # the Edit sheet: the audience, the music, the cards, then the card data, and Delete last
         c = r.content
         assert (
             c.index(b'id="wr-vislabel"')
-            < c.index(b'id="wr-hub"')
             < c.index(b'id="wr-music"')
+            < c.index(b'id="wr-hub"')
             < c.index(b'class="wr-update"')
             < c.index(b'id="wr-delete"')
         )

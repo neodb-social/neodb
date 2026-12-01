@@ -36,8 +36,8 @@
   // the line for the intro card; imports date marks back to 1978 for some members, so the count is years on the site
   function introLine(t) {
     // a year before the member joined (imported marks) has no place in their years on the site
-    if (!t || t.none || t.yearsOnSite < 1) return "";
-    return _("your {nth} year on NeoDB", { nth: ordinal(t.yearsOnSite), n: t.yearsOnSite }) + (t.firstYear < t.joinedYear ? _(", with marks back to {year}", { year: t.firstYear }) : "");
+    if (!t || t.none || t.yearsOnSite < 1) return [];
+    return [_("your {nth} year on NeoDB", { nth: ordinal(t.yearsOnSite), n: t.yearsOnSite })].concat(t.firstYear < t.joinedYear ? [_("your marks go back to {year}", { year: t.firstYear })] : []);
   }
   function eligible(t) {
     if (!t || t.none) return { ok: false, reason: _("no earlier years in the data") };
@@ -83,16 +83,15 @@
   }
 
   // columns, one per year in the window; light tops are bulk days; in a year in progress the earlier years show
-  // the same months solid and the rest of the year as a ghost
+  // the same months only
   function columns(t, ui, opt) {
     const n = t.win.length, x0 = 80, W = 920, top = opt.top, bottom = opt.bottom || 830 + ui.DY, slot = W / n, bw = Math.min(70, slot * 0.62);
-    const max = Math.max(1, ...t.win.map(w => opt.share ? 1 : Math.max(w.val + w.bulk, t.inProgress ? w.full.val + w.full.bulk : 0)));
+    const max = Math.max(1, ...t.win.map(w => opt.share ? 1 : w.val + w.bulk));
     const unit = (bottom - top) / max; let g = "";
     t.win.forEach((w, i) => {
       const x = x0 + i * slot + (slot - bw) / 2, isNow = w.yr === t.Y, op = isNow || !w.first ? 1 : 0.35; let y = bottom, segs = "";
       // a short bar for this year gives each shelf at least 12 px, so a small shelf does not disappear
       const short = !opt.share && isNow && (w.val + w.bulk) * unit < 240;
-      if (!opt.share && t.inProgress && !isNow) { const fh = (w.full.val + w.full.bulk) * unit; if (fh > 0) g += ui.G("fade", 600 + i * 60, `<rect x="${x + 1}" y="${bottom - fh}" width="${bw - 2}" height="${fh - 1}" rx="6" fill="${ui.LINE}" stroke="${ui.MUTED}" stroke-width="2" stroke-dasharray="5 4"/>`); }
       const order = opt.share ? [opt.share.c, ...ui.CATS.filter(c => c !== opt.share.c)] : ui.CATS;
       if (!opt.share && !isNow) { const h = w.val * unit; if (h) { y -= h; segs += `<rect x="${x}" y="${y}" width="${bw}" height="${Math.max(h - 2, 1)}" rx="5" fill="${GREY}"/>`; } }
       else order.forEach(c => { const v = w.cats[c] || 0; if (!v) return; const h = opt.share ? v / w.val * (bottom - top) : short ? Math.max(v * unit, 12) : v * unit; y -= h; const dim = opt.share && c !== opt.share.c; segs += `<rect x="${x}" y="${y}" width="${bw}" height="${Math.max(h - 2, 1)}" rx="4" fill="${ui.CAT_COLOR[c]}"${dim ? ` opacity="0.3"` : ""}/>`; });
@@ -111,9 +110,11 @@
     // record: the stage gives a record card one sweep of light; this one when no compared year was as big
     const yoy = { id: "yoy", name: _("Year over year"), kind: "computed", interest: base, record: base.ok && t.comp.every(w => w.val < t.now.val), bg: () => ui.TINT.blue, body: () => {
       const h = headline(t, ui), avg = Math.round(t.comp.reduce((a, w) => a + w.val, 0) / t.comp.length), cb = t.now.bulk, v = t.now.val + cb;
-      const line = (going ? _n("{n} title so far", "{n} titles so far", v) : _n("{n} title", "{n} titles", v)) + (cb ? _(", {n} of them on one bulk day", { n: cb }) : "") + _("; {n} a year on average since {year}", { n: avg, year: t.ws });
+      // the average joins the count after a semicolon, or stands on its own line where the page language writes it as a sentence
+      const avgT = _("; {n} a year on average since {year}", { n: avg, year: t.ws });
+      const line = (going ? _n("{n} title so far", "{n} titles so far", v) : _n("{n} title in total", "{n} titles in total", v)) + (cb ? _(", {n} of them on one bulk day", { n: cb }) : "") + (/^[;；,，]/.test(avgT) ? avgT : "\n" + avgT);
       const top = ui.cardTop(h.text, line, { eyebrow: _("Year over year") });
-      const items = [{ fill: GREY, label: going ? _("earlier years, {start} to {end}", { start: M[0], end: M[t.upTo] }) : _("earlier years") }, { stripes: ui.CATS.filter(c => t.now.cats[c]).slice(0, 4).map(c => ui.CAT_COLOR[c]), label: _("{year} by shelf", { year: t.Y }) }, t.win.some(w => w.first) ? { fill: GREY, opacity: 0.35, label: _("first year, not compared") } : null, t.win.some(w => w.bulk) ? { fill: BULK_BG, hatch: BULK_INK, label: _("bulk days, left out") } : null, going ? { fill: ui.LINE, stroke: ui.MUTED, dash: true, label: _("the full year") } : null];
+      const items = [{ fill: GREY, label: going ? _("earlier years, {start} to {end}", { start: M[0], end: M[t.upTo] }) : _("earlier years") }, { stripes: ui.CATS.filter(c => t.now.cats[c]).slice(0, 4).map(c => ui.CAT_COLOR[c]), label: _("{year} by shelf", { year: t.Y }) }, t.win.some(w => w.bulk) ? { fill: BULK_BG, hatch: BULK_INK, label: _("bulk days, left out") } : null];
       const up = (ui.legendRows(items) - 1) * 50;
       return top.svg + columns(t, ui, { top: top.y + 90, bottom: 830 + ui.DY - up, mark: h.mark }) + ui.legend(items, 912 + ui.DY - up);
     } };

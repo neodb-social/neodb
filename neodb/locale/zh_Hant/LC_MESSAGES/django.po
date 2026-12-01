@@ -10255,12 +10255,12 @@ msgstr "今年沒有評分，這裡是大家評分最高的作品"
 #: journal/wrapped_text.py:38
 #, no-python-brace-format
 msgid "your {nth} year on NeoDB"
-msgstr "在 NeoDB 的第 {n} 年"
+msgstr "這是你在 NeoDB 的第 {n} 年"
 
 #: journal/wrapped_text.py:39
 #, python-brace-format
-msgid ", with marks back to {year}"
-msgstr "，最早的標記始於 {year} 年"
+msgid "your marks go back to {year}"
+msgstr "你最早的標記從 {year} 年開始"
 
 #: journal/wrapped_text.py:40
 msgid "no earlier years in the data"
@@ -10268,7 +10268,7 @@ msgstr "資料裡沒有更早的年份"
 
 #: journal/wrapped_text.py:41
 msgid "Your biggest year ever"
-msgstr "有史以來標記最多的一年"
+msgstr "標記最多的一年"
 
 #: journal/wrapped_text.py:42
 #, python-brace-format
@@ -10322,7 +10322,7 @@ msgstr "平均評分最高"
 
 #: journal/wrapped_text.py:55
 msgid "Year over year"
-msgstr "逐年對比"
+msgstr "年度趨勢"
 
 #: journal/wrapped_text.py:56
 #, python-brace-format
@@ -10332,7 +10332,7 @@ msgstr "，其中 {n} 部在同一天批次標記"
 #: journal/wrapped_text.py:57
 #, python-brace-format
 msgid "; {n} a year on average since {year}"
-msgstr "；{year} 年以來平均每年 {n} 部"
+msgstr "{year} 年以來，你平均每年標記 {n} 部作品"
 
 #: journal/wrapped_text.py:58
 #, python-brace-format
@@ -10348,17 +10348,9 @@ msgstr "往年"
 msgid "{year} by shelf"
 msgstr "{year} 年，按類別"
 
-#: journal/wrapped_text.py:61
-msgid "first year, not compared"
-msgstr "第一年，不參與比較"
-
 #: journal/wrapped_text.py:62
 msgid "bulk days, left out"
 msgstr "批次標記日，未計入"
-
-#: journal/wrapped_text.py:63
-msgid "the full year"
-msgstr "全年"
 
 #: journal/wrapped_text.py:64
 msgid "Personal bests"
@@ -10419,19 +10411,19 @@ msgid "{shelf} went from {a}% to {b}%"
 msgstr "{shelf}從 {a}% 變為 {b}%"
 
 #: journal/wrapped_text.py:78
-#, python-brace-format
+#, no-python-brace-format
 msgid "of your year so far, against your average since {year}"
-msgstr "今年至今的佔比，對比 {year} 年以來的平均"
+msgstr "今年的佔比，與過去的平均值相比"
 
 #: journal/wrapped_text.py:79
-#, python-brace-format
+#, no-python-brace-format
 msgid "of your year, against your average since {year}"
-msgstr "今年的佔比，對比 {year} 年以來的平均"
+msgstr "今年的佔比，與過去的平均值相比"
 
 #: journal/wrapped_text.py:80
 #, python-brace-format
 msgid "{shelf}, share of each year"
-msgstr "{shelf}，每年的佔比"
+msgstr "每年的{shelf}佔比"
 
 #: journal/wrapped_text.py:81
 msgid "other shelves"
@@ -10466,11 +10458,11 @@ msgstr "年度總結"
 #: journal/wrapped_text.py:88
 #, python-brace-format
 msgid "{name}’s year"
-msgstr "{name} 的標記總結"
+msgstr "{name} 的一年"
 
 #: journal/wrapped_text.py:89
 msgid "Your year in covers"
-msgstr "封面裡的一年"
+msgstr "一年封面"
 
 #: journal/wrapped_text.py:90
 #, python-brace-format
@@ -10506,42 +10498,42 @@ msgstr "{month}只有月平均的 {x} 倍，低於 1.6"
 
 #: journal/wrapped_text.py:97
 #, python-brace-format
-msgid "{n} titles in one month; {month} was the quietest with {quiet}"
-msgstr "一個月 {n} 部作品；最清閒的是{month}，{quiet} 部"
+msgid "{n} titles in one month"
+msgstr "共 {n} 部作品"
 
 #: journal/wrapped_text.py:99
 #, no-python-format, python-brace-format
 msgid "{n} read this year, {pct}% of everything"
-msgstr "今年讀了 {n} 本，佔全部的 {pct}%"
+msgstr "今年讀了 {n} 本，佔全部標記的 {pct}%"
 
 #: journal/wrapped_text.py:101
 #, no-python-format, python-brace-format
 msgid "{n} watched this year, {pct}% of everything"
-msgstr "今年看了 {n} 部，佔全部的 {pct}%"
+msgstr "今年看了 {n} 部，佔全部標記的 {pct}%"
 
 #: journal/wrapped_text.py:103
 #, no-python-format, python-brace-format
 msgid "{n} listened to this year, {pct}% of everything"
-msgstr "今年聽了 {n} 張，佔全部的 {pct}%"
+msgstr "今年聽了 {n} 張，佔全部標記的 {pct}%"
 
 #: journal/wrapped_text.py:105
 #, no-python-format, python-brace-format
 msgid "{n} played this year, {pct}% of everything"
-msgstr "今年玩了 {n} 款，佔全部的 {pct}%"
+msgstr "今年玩了 {n} 款，佔全部標記的 {pct}%"
 
 #: journal/wrapped_text.py:107
 #, no-python-format, python-brace-format
 msgid "{n} followed this year, {pct}% of everything"
-msgstr "今年聽了 {n} 檔，佔全部的 {pct}%"
+msgstr "今年聽了 {n} 檔，佔全部標記的 {pct}%"
 
 #: journal/wrapped_text.py:109
 #, no-python-format, python-brace-format
 msgid "{n} attended this year, {pct}% of everything"
-msgstr "今年看了 {n} 場，佔全部的 {pct}%"
+msgstr "今年看了 {n} 場，佔全部標記的 {pct}%"
 
 #: journal/wrapped_text.py:110
 msgid "Biggest shelf"
-msgstr "頭號類別"
+msgstr "最大類別"
 
 #: journal/wrapped_text.py:112
 #, no-python-format, python-brace-format
@@ -10570,8 +10562,8 @@ msgstr "評分的作品少於三部"
 
 #: journal/wrapped_text.py:118
 #, python-brace-format
-msgid "{n} titles got five stars; here are ten, the ones you wrote about first"
-msgstr "{n} 部作品拿到五星；這裡選十部，寫過短評的優先"
+msgid "{n} titles got five stars"
+msgstr "{n} 部作品拿到五星"
 
 #: journal/wrapped_text.py:119
 #, python-brace-format
@@ -10599,9 +10591,9 @@ msgid "The quiet favourite"
 msgstr "小眾最愛"
 
 #: journal/wrapped_text.py:125
-#, python-brace-format
-msgid "from you, and no other mark on {site}."
-msgstr "來自你；{site} 上沒有其他人標記。"
+#, no-python-brace-format
+msgid "only you marked on {site}"
+msgstr "你是唯一一個標記了這部作品的使用者"
 
 #: journal/wrapped_text.py:126
 #, python-brace-format
@@ -10610,11 +10602,11 @@ msgstr "{site} {value}"
 
 #: journal/wrapped_text.py:128
 msgid "Where you disagreed"
-msgstr "與眾不同的評分"
+msgstr "與眾不同"
 
 #: journal/wrapped_text.py:130
 msgid "Against the grain"
-msgstr "與眾不同"
+msgstr "各有所愛"
 
 #: journal/wrapped_text.py:131
 msgid "The disappointment"
@@ -10649,12 +10641,12 @@ msgstr "有記錄的天數為 {days}，少於 {min}，最長連續 {run}"
 #: journal/wrapped_text.py:138
 #, python-brace-format
 msgid "something logged every day, {start} to {end}"
-msgstr "每天都有記錄，{start}至{end}"
+msgstr "從{start}到{end}，每天都有記錄"
 
 #: journal/wrapped_text.py:139
 #, python-brace-format
 msgid "a title finished every day, {start} to {end}"
-msgstr "每天都完成一部作品，{start}至{end}"
+msgstr "從{start}到{end}，每天都完成一部作品"
 
 #: journal/wrapped_text.py:140
 msgid "Longest streak"
@@ -10698,7 +10690,7 @@ msgstr "一週 {n} 部"
 #: journal/wrapped_text.py:149
 #, python-brace-format
 msgid "the busiest week began {date}; {n} weeks of the year had a title finished"
-msgstr "最勤奮的一週從{date}開始；全年有 {n} 週完成了作品"
+msgstr "最勤奮的是{date}那一週，全年有 {n} 週標記了作品"
 
 #: journal/wrapped_text.py:150
 msgid "titles finished that week"
@@ -10749,22 +10741,22 @@ msgstr "近三年"
 #: journal/wrapped_text.py:164
 #, no-python-format, python-brace-format
 msgid "Only {pct}% came out in the last three years. Half your year was made before {year}."
-msgstr "只有 {pct}% 是近三年的作品。你這一年的作品，一半誕生於 {year} 年以前。"
+msgstr "只有 {pct}% 是近三年的作品。你這一年標記的作品，一半誕生於 {year} 年以前。"
 
 #: journal/wrapped_text.py:166
 #, no-python-format, python-brace-format
 msgid "Half your year was made before {year}, and {pct}% came out in the last three years."
-msgstr "你這一年的作品，一半誕生於 {year} 年以前，{pct}% 是近三年的作品。"
+msgstr "你這一年標記的作品，一半誕生於 {year} 年以前，{pct}% 是近三年的作品。"
 
 #: journal/wrapped_text.py:167
 #, python-brace-format
 msgid "{d}s"
-msgstr "{d}年代"
+msgstr "{d} 年代"
 
 #: journal/wrapped_text.py:168
 #, python-brace-format
-msgid "the decade of {year}"
-msgstr "{year} 年所在的十年"
+msgid "Half your year was made before {year}."
+msgstr "你這一年標記的作品，一半誕生於 {year} 年以前。"
 
 #: journal/wrapped_text.py:169
 msgid "titles by decade of release"
@@ -10776,11 +10768,11 @@ msgstr "沒有人出現在兩部作品裡"
 
 #: journal/wrapped_text.py:172
 msgid "On repeat"
-msgstr "單曲循環"
+msgstr "反覆回味"
 
 #: journal/wrapped_text.py:173
 msgid "People you kept returning to"
-msgstr "反覆回味"
+msgstr "你念念不忘的作者"
 
 #: journal/wrapped_text.py:174
 msgid "fewer than three followed members with visible marks this year"
@@ -10788,7 +10780,7 @@ msgstr "今年有可見標記的關注對象少於三人"
 
 #: journal/wrapped_text.py:175
 msgid "In good company"
-msgstr "有德不孤"
+msgstr "同頻共振"
 
 #: journal/wrapped_text.py:176
 msgid "no title shared with two or more followed members"
@@ -10797,11 +10789,11 @@ msgstr "沒有和兩位以上關注對象共同完成的作品"
 #: journal/wrapped_text.py:177
 #, python-brace-format
 msgid "You and {n}"
-msgstr "你和 {n} 位同好"
+msgstr "{n} 位"
 
 #: journal/wrapped_text.py:178
 msgid "people you follow finished the same title this year"
-msgstr "都是你關注的人，今年完成了同一部作品"
+msgstr "這麼多你關注的人和你標記了同一部作品"
 
 #: journal/wrapped_text.py:179
 msgid "Taste twin"
@@ -10814,7 +10806,7 @@ msgstr "你關注的人中沒有人與你有兩部相同作品"
 #: journal/wrapped_text.py:181
 #, python-brace-format
 msgid "@{handle} shares {n} of your titles this year, more than anyone you follow"
-msgstr "@{handle} 今年與你有 {n} 部相同作品，在你關注的人中最多"
+msgstr "@{handle} 和你標記了 {n} 部相同作品，是你關注的人中和你重合度最高的"
 
 #: journal/wrapped_text.py:182
 msgid "Who got there first"
@@ -10825,30 +10817,21 @@ msgid "too few shared titles with dates"
 msgstr "有日期的共同作品太少"
 
 #: journal/wrapped_text.py:184
-msgid "times someone you follow finished a title after you did"
-msgstr "次，你比關注的人先一步完成同一部作品"
+msgid "someone you follow finished a title after you did"
+msgstr "你比關注的人先一步完成同一部作品"
 
 #: journal/wrapped_text.py:185
 msgid "Most followed"
-msgstr "跟隨最多"
+msgstr "跟隨者眾"
 
 #: journal/wrapped_text.py:186
 #, python-brace-format
 msgid "{n} of them came after you"
-msgstr "其中 {n} 人在你之後"
-
-#: journal/wrapped_text.py:187
-msgid "times you came after someone,"
-msgstr "次，別人先你一步，"
+msgstr "{n} 人在你之後標記"
 
 #: journal/wrapped_text.py:188
 msgid "times you came after someone"
 msgstr "次，別人先你一步"
-
-#: journal/wrapped_text.py:189
-#, python-brace-format
-msgid "most often after {name}"
-msgstr "最常跟在 {name} 之後"
 
 #: journal/wrapped_text.py:190
 msgid "Off the beaten path"
@@ -10866,7 +10849,7 @@ msgstr "只有 {pct}% 的作品標記少於十個"
 #: journal/wrapped_text.py:194
 #, python-brace-format
 msgid "of your year is titles fewer than ten people on {site} have marked"
-msgstr "的作品，在 {site} 上不足十人標記"
+msgstr "你標記的作品，在 {site} 上不足十人標記"
 
 #: journal/wrapped_text.py:195
 msgid "With the crowd, against it"
@@ -10878,7 +10861,7 @@ msgstr "沒有已知評分分佈的已評分作品"
 
 #: journal/wrapped_text.py:197
 msgid "Both sides"
-msgstr "各有所愛"
+msgstr "求同存異"
 
 #: journal/wrapped_text.py:198
 msgid "With the crowd"
@@ -10940,12 +10923,12 @@ msgstr "站點統計還沒有準備好"
 
 #: journal/wrapped_text.py:213
 msgid "finished this title, more than any other"
-msgstr "完成了這部作品，全站之最"
+msgstr "在 {site} 標記了這部作品"
 
 #: journal/wrapped_text.py:214
-#, python-brace-format
+#, no-python-brace-format
 msgid "{site} in {year}"
-msgstr "{year} 年的 {site}"
+msgstr "年度共同記憶"
 
 #: journal/wrapped_text.py:215
 msgid "The most finished"
@@ -10973,8 +10956,8 @@ msgstr "站點排名還沒有準備好"
 
 #: journal/wrapped_text.py:221
 #, python-brace-format
-msgid "of active members on {site} completed fewer titles than you this year"
-msgstr "的 {site} 活躍使用者今年完成的作品比你少"
+msgid "of active members on {site}, by titles completed this year"
+msgstr "今年的作品標記數量在 {site} 活躍使用者中的排名"
 
 #: journal/wrapped_text.py:222
 msgid "the median member"
@@ -10990,11 +10973,11 @@ msgstr "更多"
 
 #: journal/wrapped_text.py:226
 msgid "Versus last year"
-msgstr "與去年相比"
+msgstr "和去年相比"
 
 #: journal/wrapped_text.py:227
 msgid "Year over year takes its place with five or more years of marks"
-msgstr "有五年以上的標記時，由逐年對比代替"
+msgstr "有五年以上的標記時，由年度趨勢代替"
 
 #: journal/wrapped_text.py:228
 msgid "no previous year on record"
@@ -11003,12 +10986,7 @@ msgstr "沒有去年的記錄"
 #: journal/wrapped_text.py:229
 #, python-brace-format
 msgid "{last}: {a}. {year}: {b}."
-msgstr "{last} 年：{a}。{year} 年：{b}。"
-
-#: journal/wrapped_text.py:230
-#, python-brace-format
-msgid "{year}, in each shelf's colour"
-msgstr "{year} 年，各類別的顏色"
+msgstr "{last} 年標記了 {a} 部作品，{year} 年標記了 {b} 部作品。"
 
 #: journal/wrapped_text.py:231
 #, python-brace-format
@@ -11049,7 +11027,7 @@ msgstr "今年沒有從想看中完成的作品"
 #: journal/wrapped_text.py:239
 #, python-brace-format
 msgid "came off your wishlist this year; the longest wait was {wait}"
-msgstr "今年終於從想看變成完成；最久的等了 {wait}"
+msgstr "今年終於從想看變成完成，最久的一部經過了 {wait}。"
 
 #: journal/wrapped_text.py:240
 msgid "Waited longest"
@@ -11064,10 +11042,6 @@ msgstr "{date}加入想看"
 #, python-brace-format
 msgid "finished {date}"
 msgstr "{date}完成"
-
-#: journal/wrapped_text.py:243
-msgid "Unfinished business"
-msgstr "未竟之事"
 
 #: journal/wrapped_text.py:244
 msgid "Finally takes its place; show both if you like"
@@ -11124,7 +11098,7 @@ msgstr "標籤“{tag}”"
 
 #: journal/wrapped_text.py:257
 msgid "The essay"
-msgstr "長評"
+msgstr "評論"
 
 #: journal/wrapped_text.py:258
 #, python-brace-format
@@ -11168,9 +11142,10 @@ msgstr "{n} 字，你最長的短評"
 msgid "Outro"
 msgstr "尾聲"
 
+#. Translators: two lines, split at the bar; the line with {year} is drawn in colour
 #: journal/wrapped_text.py:267
-msgid "See you in"
-msgstr "未完待續"
+msgid "See you in|{year}"
+msgstr "{year}|未完待續"
 
 #: journal/wrapped_text.py:268
 msgid "Could not save the deck; try again"
@@ -11480,7 +11455,7 @@ msgstr[0] "{year} 年以來只有 {n} 年有十部以上作品；趨勢卡片需
 #, python-brace-format
 msgid "{n} title so far"
 msgid_plural "{n} titles so far"
-msgstr[0] "至今 {n} 部作品"
+msgstr[0] "共 {n} 部作品"
 
 #: journal/wrapped_text.py:364
 #, python-brace-format
@@ -11510,13 +11485,13 @@ msgstr[0] "{date}及另外 {days} 個批次標記日的 {n} 部作品未計入"
 #, python-brace-format
 msgid "{titles} across {n} shelf, so far"
 msgid_plural "{titles} across {n} shelves, so far"
-msgstr[0] "{titles}，分佈在 {n} 個類別"
+msgstr[0] "這一年，你標記了 {titles}，涵蓋 {n} 個類別"
 
 #: journal/wrapped_text.py:369
 #, python-brace-format
 msgid "{titles} across {n} shelf"
 msgid_plural "{titles} across {n} shelves"
-msgstr[0] "{titles}，分佈在 {n} 個類別"
+msgstr[0] "這一年，你標記了 {titles}，涵蓋 {n} 個類別"
 
 #: journal/wrapped_text.py:370
 #, python-brace-format
@@ -11525,10 +11500,10 @@ msgid_plural "the busiest month has {n} titles, under {min}"
 msgstr[0] "最勤奮的月份只有 {n} 部作品，少於 {min} 部"
 
 #: journal/wrapped_text.py:371
-#, python-brace-format
-msgid "from you, and only {n} other mark on {site}."
-msgid_plural "from you, and only {n} other marks on {site}."
-msgstr[0] "來自你；{site} 上只有另外 {n} 個標記。"
+#, no-python-brace-format
+msgid "only you and {n} other marked on {site}"
+msgid_plural "only you and {n} others marked on {site}"
+msgstr[0] "只有你和另外 {n} 位使用者標記了這部作品"
 
 #: journal/wrapped_text.py:372
 #, python-brace-format
@@ -11910,7 +11885,7 @@ msgstr "平均評分（滿分 10）"
 
 #: journal/wrapped_text.py:211
 msgid "Kindred member"
-msgstr "同好"
+msgstr "遠方有朋"
 
 #: journal/wrapped_text.py:212
 msgid "no one you do not follow shares five of your titles this year"
@@ -11923,7 +11898,7 @@ msgstr "只有你看得到，除非你對這個可見範圍顯示它"
 #: journal/wrapped_text.py:215
 #, python-brace-format
 msgid "@{handle} is not someone you follow, yet shares {n} of your titles this year"
-msgstr "@{handle} 不在你的關注中，今年卻與你有 {n} 部相同作品"
+msgstr "@{handle} 不在你的關注中，卻與你標記了 {n} 部相同作品"
 
 #: journal/wrapped_text.py:217
 msgid "View profile"
@@ -11977,7 +11952,7 @@ msgstr "{date}第一次完成"
 #: journal/wrapped_text.py:288
 #, python-brace-format
 msgid "finished again this year, the first of them in {year}"
-msgstr "今年再次完成，最早的一部初次完成於 {year} 年"
+msgstr "今年再次標記。最早的標記在 {year} 年。"
 
 #: journal/wrapped_text.py:289
 #, python-brace-format
@@ -12052,7 +12027,7 @@ msgstr "在 %(date)s 之前你可以立即更新，之後卡片將保持不變�
 
 #: journal/wrapped/text.py:317
 msgid "Most reacted"
-msgstr "互動最多"
+msgstr "最多互動"
 
 #: journal/wrapped/text.py:319
 msgid "no likes or boosts on your comments, notes or reviews this year"
@@ -12060,7 +12035,7 @@ msgstr "今年你的短評、筆記和評論沒有收到喜歡或轉播"
 
 #: journal/wrapped/text.py:320
 msgid "it is the same text as The essay"
-msgstr "與“長評”是同一篇文字"
+msgstr "與“評論”是同一篇文字"
 
 #: journal/wrapped/text.py:538
 msgid "{n} like"
@@ -12082,3 +12057,274 @@ msgstr[0] "{n} 則回應"
 msgid "your most reacted text has {n} like or boost, under {min}"
 msgid_plural "your most reacted text has {n} likes and boosts, under {min}"
 msgstr[0] "互動最多的文字只有 {n} 個喜歡和轉播，少於 {min} 個"
+
+#: journal/wrapped/text.py:261
+msgid "What you brought here"
+msgstr "你帶來的作品"
+
+#: journal/wrapped/text.py:260
+#, python-brace-format
+msgid "only {a} added and {b} improved this year, each under {min}"
+msgstr "今年只新增了 {a} 部、完善了 {b} 部，都少於 {min} 部"
+
+#: journal/wrapped/text.py:263
+msgid "starts hidden for the public; show it if you like"
+msgstr "對公開預設隱藏；如果願意，可以顯示"
+
+#: journal/wrapped/text.py:288
+msgid "Still on the list"
+msgstr "仍然想看"
+
+#: journal/wrapped/text.py:289
+msgid "For next year takes its place; show both if you like"
+msgstr "由“留給明年”代替；如果願意，可以都顯示"
+
+#: journal/wrapped/text.py:290
+#, python-brace-format
+msgid "on your wishlist since {date}"
+msgstr "自 {date}起就在你的想看裡"
+
+#: journal/wrapped/text.py:291
+msgid "Long company"
+msgstr "長久相伴"
+
+#: journal/wrapped/text.py:293
+#, python-brace-format
+msgid "no title took between {n} days and two years from its first progress to its finish"
+msgstr "沒有作品從第一次記錄進度到完成用了 {n} 天到兩年"
+
+#: journal/wrapped/text.py:295
+msgid "from the first progress to the finish"
+msgstr "從第一次記錄進度到完成"
+
+#: journal/wrapped/text.py:296
+#, python-brace-format
+msgid "started {date}"
+msgstr "{date}開始"
+
+#: journal/wrapped/text.py:333
+msgid "For next year"
+msgstr "留給明年"
+
+#: journal/wrapped/text.py:334
+#, python-brace-format
+msgid "only {n} saved to the wishlist this year, under {min}"
+msgstr "今年只有 {n} 部加入想看，少於 {min} 部"
+
+#: journal/wrapped/text.py:335
+msgid "saved to your wishlist this year"
+msgstr "今年加入想看"
+
+#: journal/wrapped/text.py:336
+#, python-brace-format
+msgid "For {year}"
+msgstr "留給 {year} 年"
+
+#: journal/wrapped/text.py:337
+msgid "First and last"
+msgstr "開篇與收尾"
+
+#: journal/wrapped/text.py:338
+#, python-brace-format
+msgid "fewer than {n} titles this year"
+msgstr "今年不足 {n} 部作品"
+
+#: journal/wrapped/text.py:339
+msgid "the first or the last day has more than one title"
+msgstr "第一天或最後一天不止一部作品"
+
+#: journal/wrapped/text.py:340
+msgid "The title that opened your year, and the one that closed it"
+msgstr "你這一年標記的第一部和最後一部作品"
+
+#: journal/wrapped/text.py:341
+msgid "The title that opened your year, and the most recent one"
+msgstr "你這一年標記的第一部和最近一部作品"
+
+#: journal/wrapped/text.py:342
+msgid "Opened with"
+msgstr "開篇"
+
+#: journal/wrapped/text.py:343
+msgid "Closed with"
+msgstr "收尾"
+
+#: journal/wrapped/text.py:344
+msgid "Most recent"
+msgstr "最近"
+
+#: journal/wrapped/text.py:345
+msgid "Old friends"
+msgstr "老朋友"
+
+#: journal/wrapped/text.py:346
+#, python-brace-format
+msgid "no creator of this year's titles has titles in {n} different years"
+msgstr "今年作品的創作者中，沒有人的作品出現在 {n} 個不同的年份"
+
+#: journal/wrapped/text.py:347
+#, python-brace-format
+msgid "a title of theirs in {n} different years, since {year}"
+msgstr "從 {year} 年開始，你有 {n} 個年份標記了 ta 的作品"
+
+#: journal/wrapped/text.py:348
+#, python-brace-format
+msgid "First, in {year}"
+msgstr "最初，{year} 年"
+
+#: journal/wrapped/text.py:349
+msgid "This year"
+msgstr "今年"
+
+#: journal/wrapped/text.py:350
+msgid "Languages on screen"
+msgstr "螢幕上的語言"
+
+#: journal/wrapped/text.py:351
+#, python-brace-format
+msgid "fewer than {n} films and series with a known language"
+msgstr "已知語言的電影和劇集不足 {n} 部"
+
+#: journal/wrapped/text.py:352
+#, python-brace-format
+msgid "fewer than {n} languages on screen this year"
+msgstr "今年螢幕上的語言不足 {n} 種"
+
+#: journal/wrapped/text.py:353
+msgid "in the films and series of your year"
+msgstr "出現在你今年看的電影和劇集裡"
+
+#: journal/wrapped/text.py:354
+msgid "this deck's card data was stored before this card existed"
+msgstr "這份卡片資料儲存時還沒有這張卡片"
+
+#: journal/wrapped/text.py:583
+#, python-brace-format
+msgid "{n} title added"
+msgid_plural "{n} titles added"
+msgstr[0] "新增了 {n} 部作品"
+
+#: journal/wrapped/text.py:584
+#, python-brace-format
+msgid "{n} title improved"
+msgid_plural "{n} titles improved"
+msgstr[0] "完善了 {n} 部作品"
+
+#: journal/wrapped/text.py:577
+#, python-brace-format
+msgid "{n} mark from other people since"
+msgid_plural "{n} marks from other people since"
+msgstr[0] "此後其他人標記了 {n} 次"
+
+#: journal/wrapped/text.py:579
+#, python-brace-format
+msgid "{n} language"
+msgid_plural "{n} languages"
+msgstr[0] "{n} 種語言"
+
+#: journal/wrapped/text.py:580
+#, python-brace-format
+msgid "and {n} other language"
+msgid_plural "and {n} other languages"
+msgstr[0] "還有 {n} 種"
+
+#: journal/wrapped/text.py:578
+#, python-brace-format
+msgid "{n} time"
+msgid_plural "{n} times"
+msgstr[0] "{n} 次"
+
+#: journal/wrapped/text.py:263
+#, no-python-format, python-brace-format
+msgid "Top {pct}%"
+msgstr "前 {pct}%"
+
+#: journal/wrapped/text.py:262
+msgid "Your own work"
+msgstr "你的創作"
+
+#: journal/wrapped/text.py:263
+msgid "no title is verified as your work"
+msgstr "沒有經過認證的創作"
+
+#: journal/wrapped/text.py:264
+#, python-brace-format
+msgid "your work has {n} marks, under {min}"
+msgstr "你的創作只有 {n} 個標記，少於 {min} 個"
+
+#: journal/wrapped/text.py:265
+#, python-brace-format
+msgid "have marked your work on {site}"
+msgstr "在 {site} 標記了你的創作"
+
+#: journal/wrapped/text.py:266
+#, python-brace-format
+msgid "on the titles you made, on {site}"
+msgstr "來自 {site} 上你創作的作品"
+
+#: journal/wrapped/text.py:267
+msgid "Thank you for making it."
+msgstr "謝謝你的創作和分享。"
+
+#: journal/wrapped/text.py:268
+msgid "Thank you for making them."
+msgstr "謝謝你的創作和分享。"
+
+#: journal/wrapped/text.py:586
+#, python-brace-format
+msgid "{n} episode this year"
+msgid_plural "{n} episodes this year"
+msgstr[0] "今年更新 {n} 集"
+
+#: journal/wrapped/text.py:261
+#, python-brace-format
+msgid "and {n} improved"
+msgstr "還完善了 {n} 部"
+
+#: journal/wrapped/text.py:262
+#, python-brace-format
+msgid "on {site} this year"
+msgstr "今年，在 {site}"
+
+#: journal/wrapped/text.py:264
+msgid "NeoDB is open source. Contributions like yours keep it free, open and good to use. Thank you."
+msgstr "NeoDB 是開源的社群專案，正是這樣的貢獻讓它保持免費、開放、好用。謝謝你。"
+
+#: journal/wrapped/text.py:405
+#, python-brace-format
+msgid "Hidden cards ({n})"
+msgstr "隱藏的卡片（{n}）"
+
+#: journal/wrapped/text.py:145
+msgid "A taste of your own"
+msgstr "品味獨到之處"
+
+#. Translators: a count beside its name on a bar, as in "18 books"; put {name} first where the name comes first
+#: journal/wrapped/text.py:102
+#, python-brace-format
+msgid "{n} {name}"
+msgstr "{name} {n}"
+
+#: journal/wrapped/text.py:539
+#, python-brace-format
+msgid "{n} title in total"
+msgid_plural "{n} titles in total"
+msgstr[0] "共 {n} 部作品"
+
+#: journal/wrapped/text.py:346
+msgid "Your list"
+msgstr "你的收藏單"
+
+#: journal/wrapped/text.py:347
+msgid "View collection"
+msgstr "檢視收藏單"
+
+#: journal/wrapped/text.py:348
+msgid "no likes or boosts on a collection you made this year"
+msgstr "你今年建立的收藏單沒有收到喜歡或轉播"
+
+#: journal/wrapped/text.py:601
+#, python-brace-format
+msgid "your most liked collection has {n} like or boost, under {min}"
+msgid_plural "your most liked collection has {n} likes and boosts, under {min}"
+msgstr[0] "你最受歡迎的收藏單只有 {n} 個喜歡和轉播，少於 {min} 個"

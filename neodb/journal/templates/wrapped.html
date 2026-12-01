@@ -122,6 +122,19 @@
             </span>
             <p class="dc-fine" id="wr-visnote"></p>
           </div>
+          <div class="wr-music">
+            <label class="wr-vislabel" for="wr-music">{% trans "Background music" %}</label>
+            <div class="wr-musicrow">
+              <select id="wr-music"></select>
+              <button class="dc-btn outline"
+                      type="button"
+                      id="wr-music-try"
+                      aria-label="{% trans 'Play' %}">
+                <i class="fa-solid fa-play"></i>
+              </button>
+            </div>
+            <p class="dc-fine" id="wr-music-credit"></p>
+          </div>
           <div class="wr-toolbar">
             <span class="dc-sub" id="wr-decksub"></span>
             <span class="wr-actions">
@@ -139,19 +152,10 @@
           </div>
           <p class="dc-fine" id="wr-hubsub"></p>
           <div class="hub" id="wr-hub"></div>
-          <div class="wr-music">
-            <label class="wr-vislabel" for="wr-music">{% trans "Background music" %}</label>
-            <div class="wr-musicrow">
-              <select id="wr-music"></select>
-              <button class="dc-btn outline"
-                      type="button"
-                      id="wr-music-try"
-                      aria-label="{% trans 'Play' %}">
-                <i class="fa-solid fa-play"></i>
-              </button>
-            </div>
-            <p class="dc-fine" id="wr-music-credit"></p>
-          </div>
+          <details class="wr-hid" id="wr-hid" hidden>
+            <summary id="wr-hidsum"></summary>
+            <div class="wr-hidrows" id="wr-hidrows"></div>
+          </details>
           {# the cards show the data the last update stored: every day in December, by hand to the end of January #}
           <div class="wr-update">
             <p class="wr-vislabel">{% trans "Card data" %}</p>

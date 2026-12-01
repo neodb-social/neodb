@@ -10173,11 +10173,6 @@ msgstr ""
 msgid "your {nth} year on NeoDB"
 msgstr ""
 
-#: journal/wrapped_text.py:39
-#, python-brace-format
-msgid ", with marks back to {year}"
-msgstr ""
-
 #: journal/wrapped_text.py:40
 msgid "no earlier years in the data"
 msgstr ""
@@ -10264,16 +10259,8 @@ msgstr ""
 msgid "{year} by shelf"
 msgstr ""
 
-#: journal/wrapped_text.py:61
-msgid "first year, not compared"
-msgstr ""
-
 #: journal/wrapped_text.py:62
 msgid "bulk days, left out"
-msgstr ""
-
-#: journal/wrapped_text.py:63
-msgid "the full year"
 msgstr ""
 
 #: journal/wrapped_text.py:64
@@ -10335,12 +10322,12 @@ msgid "{shelf} went from {a}% to {b}%"
 msgstr ""
 
 #: journal/wrapped_text.py:78
-#, python-brace-format
+#, no-python-brace-format
 msgid "of your year so far, against your average since {year}"
 msgstr ""
 
 #: journal/wrapped_text.py:79
-#, python-brace-format
+#, no-python-brace-format
 msgid "of your year, against your average since {year}"
 msgstr ""
 
@@ -10420,11 +10407,6 @@ msgstr ""
 msgid "{month} is only {x} times the monthly mean, under 1.6"
 msgstr ""
 
-#: journal/wrapped_text.py:97
-#, python-brace-format
-msgid "{n} titles in one month; {month} was the quietest with {quiet}"
-msgstr ""
-
 #: journal/wrapped_text.py:99
 #, no-python-format, python-brace-format
 msgid "{n} read this year, {pct}% of everything"
@@ -10484,11 +10466,6 @@ msgstr ""
 msgid "fewer than three rated titles"
 msgstr ""
 
-#: journal/wrapped_text.py:118
-#, python-brace-format
-msgid "{n} titles got five stars; here are ten, the ones you wrote about first"
-msgstr ""
-
 #: journal/wrapped_text.py:119
 #, python-brace-format
 msgid "{n} favourites"
@@ -10512,11 +10489,6 @@ msgstr ""
 
 #: journal/wrapped_text.py:124
 msgid "The quiet favourite"
-msgstr ""
-
-#: journal/wrapped_text.py:125
-#, python-brace-format
-msgid "from you, and no other mark on {site}."
 msgstr ""
 
 #: journal/wrapped_text.py:126
@@ -10677,11 +10649,6 @@ msgstr ""
 msgid "{d}s"
 msgstr ""
 
-#: journal/wrapped_text.py:168
-#, python-brace-format
-msgid "the decade of {year}"
-msgstr ""
-
 #: journal/wrapped_text.py:169
 msgid "titles by decade of release"
 msgstr ""
@@ -10740,10 +10707,6 @@ msgstr ""
 msgid "too few shared titles with dates"
 msgstr ""
 
-#: journal/wrapped_text.py:184
-msgid "times someone you follow finished a title after you did"
-msgstr ""
-
 #: journal/wrapped_text.py:185
 msgid "Most followed"
 msgstr ""
@@ -10753,17 +10716,8 @@ msgstr ""
 msgid "{n} of them came after you"
 msgstr ""
 
-#: journal/wrapped_text.py:187
-msgid "times you came after someone,"
-msgstr ""
-
 #: journal/wrapped_text.py:188
 msgid "times you came after someone"
-msgstr ""
-
-#: journal/wrapped_text.py:189
-#, python-brace-format
-msgid "most often after {name}"
 msgstr ""
 
 #: journal/wrapped_text.py:190
@@ -10859,7 +10813,7 @@ msgid "finished this title, more than any other"
 msgstr ""
 
 #: journal/wrapped_text.py:214
-#, python-brace-format
+#, no-python-brace-format
 msgid "{site} in {year}"
 msgstr ""
 
@@ -10885,11 +10839,6 @@ msgstr ""
 
 #: journal/wrapped_text.py:220
 msgid "the instance percentile is not ready yet"
-msgstr ""
-
-#: journal/wrapped_text.py:221
-#, python-brace-format
-msgid "of active members on {site} completed fewer titles than you this year"
 msgstr ""
 
 #: journal/wrapped_text.py:222
@@ -10919,11 +10868,6 @@ msgstr ""
 #: journal/wrapped_text.py:229
 #, python-brace-format
 msgid "{last}: {a}. {year}: {b}."
-msgstr ""
-
-#: journal/wrapped_text.py:230
-#, python-brace-format
-msgid "{year}, in each shelf's colour"
 msgstr ""
 
 #: journal/wrapped_text.py:231
@@ -10979,10 +10923,6 @@ msgstr ""
 #: journal/wrapped_text.py:242
 #, python-brace-format
 msgid "finished {date}"
-msgstr ""
-
-#: journal/wrapped_text.py:243
-msgid "Unfinished business"
 msgstr ""
 
 #: journal/wrapped_text.py:244
@@ -11082,10 +11022,6 @@ msgstr ""
 
 #: journal/wrapped_text.py:266
 msgid "Outro"
-msgstr ""
-
-#: journal/wrapped_text.py:267
-msgid "See you in"
 msgstr ""
 
 #: journal/wrapped_text.py:268
@@ -11447,13 +11383,6 @@ msgstr[1] ""
 #, python-brace-format
 msgid "the busiest month has {n} title, under {min}"
 msgid_plural "the busiest month has {n} titles, under {min}"
-msgstr[0] ""
-msgstr[1] ""
-
-#: journal/wrapped_text.py:371
-#, python-brace-format
-msgid "from you, and only {n} other mark on {site}."
-msgid_plural "from you, and only {n} other marks on {site}."
 msgstr[0] ""
 msgstr[1] ""
 
@@ -12141,3 +12070,329 @@ msgstr ""
 #: journal/templates/user_post_list.html:36 journal/views/profile.py:321
 msgid "Bookmarks"
 msgstr ""
+
+#: journal/wrapped_text.py:39
+#, python-brace-format
+msgid "your marks go back to {year}"
+msgstr ""
+
+#: journal/wrapped_text.py:97
+#, python-brace-format
+msgid "{n} titles in one month"
+msgstr ""
+
+#: journal/wrapped_text.py:168
+#, python-brace-format
+msgid "Half your year was made before {year}."
+msgstr ""
+
+#. Translators: two lines, split at the bar; the line with {year} is drawn in colour
+#: journal/wrapped_text.py:267
+msgid "See you in|{year}"
+msgstr ""
+
+#: journal/wrapped_text.py:118
+#, python-brace-format
+msgid "{n} titles got five stars"
+msgstr ""
+
+#: journal/wrapped_text.py:125
+#, no-python-brace-format
+msgid "only you marked on {site}"
+msgstr ""
+
+#: journal/wrapped_text.py:184
+msgid "someone you follow finished a title after you did"
+msgstr ""
+
+#: journal/wrapped_text.py:221
+#, python-brace-format
+msgid "of active members on {site}, by titles completed this year"
+msgstr ""
+
+#: journal/wrapped_text.py:371
+#, no-python-brace-format
+msgid "only you and {n} other marked on {site}"
+msgid_plural "only you and {n} others marked on {site}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: journal/wrapped/text.py:261
+msgid "What you brought here"
+msgstr ""
+
+#: journal/wrapped/text.py:260
+#, python-brace-format
+msgid "only {a} added and {b} improved this year, each under {min}"
+msgstr ""
+
+#: journal/wrapped/text.py:263
+msgid "starts hidden for the public; show it if you like"
+msgstr ""
+
+#: journal/wrapped/text.py:288
+msgid "Still on the list"
+msgstr ""
+
+#: journal/wrapped/text.py:289
+msgid "For next year takes its place; show both if you like"
+msgstr ""
+
+#: journal/wrapped/text.py:290
+#, python-brace-format
+msgid "on your wishlist since {date}"
+msgstr ""
+
+#: journal/wrapped/text.py:291
+msgid "Long company"
+msgstr ""
+
+#: journal/wrapped/text.py:293
+#, python-brace-format
+msgid "no title took between {n} days and two years from its first progress to its finish"
+msgstr ""
+
+#: journal/wrapped/text.py:295
+msgid "from the first progress to the finish"
+msgstr ""
+
+#: journal/wrapped/text.py:296
+#, python-brace-format
+msgid "started {date}"
+msgstr ""
+
+#: journal/wrapped/text.py:333
+msgid "For next year"
+msgstr ""
+
+#: journal/wrapped/text.py:334
+#, python-brace-format
+msgid "only {n} saved to the wishlist this year, under {min}"
+msgstr ""
+
+#: journal/wrapped/text.py:335
+msgid "saved to your wishlist this year"
+msgstr ""
+
+#: journal/wrapped/text.py:336
+#, python-brace-format
+msgid "For {year}"
+msgstr ""
+
+#: journal/wrapped/text.py:337
+msgid "First and last"
+msgstr ""
+
+#: journal/wrapped/text.py:338
+#, python-brace-format
+msgid "fewer than {n} titles this year"
+msgstr ""
+
+#: journal/wrapped/text.py:339
+msgid "the first or the last day has more than one title"
+msgstr ""
+
+#: journal/wrapped/text.py:340
+msgid "The title that opened your year, and the one that closed it"
+msgstr ""
+
+#: journal/wrapped/text.py:341
+msgid "The title that opened your year, and the most recent one"
+msgstr ""
+
+#: journal/wrapped/text.py:342
+msgid "Opened with"
+msgstr ""
+
+#: journal/wrapped/text.py:343
+msgid "Closed with"
+msgstr ""
+
+#: journal/wrapped/text.py:344
+msgid "Most recent"
+msgstr ""
+
+#: journal/wrapped/text.py:345
+msgid "Old friends"
+msgstr ""
+
+#: journal/wrapped/text.py:346
+#, python-brace-format
+msgid "no creator of this year's titles has titles in {n} different years"
+msgstr ""
+
+#: journal/wrapped/text.py:347
+#, python-brace-format
+msgid "a title of theirs in {n} different years, since {year}"
+msgstr ""
+
+#: journal/wrapped/text.py:348
+#, python-brace-format
+msgid "First, in {year}"
+msgstr ""
+
+#: journal/wrapped/text.py:349
+msgid "This year"
+msgstr ""
+
+#: journal/wrapped/text.py:350
+msgid "Languages on screen"
+msgstr ""
+
+#: journal/wrapped/text.py:351
+#, python-brace-format
+msgid "fewer than {n} films and series with a known language"
+msgstr ""
+
+#: journal/wrapped/text.py:352
+#, python-brace-format
+msgid "fewer than {n} languages on screen this year"
+msgstr ""
+
+#: journal/wrapped/text.py:353
+msgid "in the films and series of your year"
+msgstr ""
+
+#: journal/wrapped/text.py:354
+msgid "this deck's card data was stored before this card existed"
+msgstr ""
+
+#: journal/wrapped/text.py:583
+#, python-brace-format
+msgid "{n} title added"
+msgid_plural "{n} titles added"
+msgstr[0] ""
+msgstr[1] ""
+
+#: journal/wrapped/text.py:584
+#, python-brace-format
+msgid "{n} title improved"
+msgid_plural "{n} titles improved"
+msgstr[0] ""
+msgstr[1] ""
+
+#: journal/wrapped/text.py:577
+#, python-brace-format
+msgid "{n} mark from other people since"
+msgid_plural "{n} marks from other people since"
+msgstr[0] ""
+msgstr[1] ""
+
+#: journal/wrapped/text.py:579
+#, python-brace-format
+msgid "{n} language"
+msgid_plural "{n} languages"
+msgstr[0] ""
+msgstr[1] ""
+
+#: journal/wrapped/text.py:580
+#, python-brace-format
+msgid "and {n} other language"
+msgid_plural "and {n} other languages"
+msgstr[0] ""
+msgstr[1] ""
+
+#: journal/wrapped/text.py:578
+#, python-brace-format
+msgid "{n} time"
+msgid_plural "{n} times"
+msgstr[0] ""
+msgstr[1] ""
+
+#: journal/wrapped/text.py:263
+#, no-python-format, python-brace-format
+msgid "Top {pct}%"
+msgstr ""
+
+#: journal/wrapped/text.py:262
+msgid "Your own work"
+msgstr ""
+
+#: journal/wrapped/text.py:263
+msgid "no title is verified as your work"
+msgstr ""
+
+#: journal/wrapped/text.py:264
+#, python-brace-format
+msgid "your work has {n} marks, under {min}"
+msgstr ""
+
+#: journal/wrapped/text.py:265
+#, python-brace-format
+msgid "have marked your work on {site}"
+msgstr ""
+
+#: journal/wrapped/text.py:266
+#, python-brace-format
+msgid "on the titles you made, on {site}"
+msgstr ""
+
+#: journal/wrapped/text.py:267
+msgid "Thank you for making it."
+msgstr ""
+
+#: journal/wrapped/text.py:268
+msgid "Thank you for making them."
+msgstr ""
+
+#: journal/wrapped/text.py:586
+#, python-brace-format
+msgid "{n} episode this year"
+msgid_plural "{n} episodes this year"
+msgstr[0] ""
+msgstr[1] ""
+
+#: journal/wrapped/text.py:261
+#, python-brace-format
+msgid "and {n} improved"
+msgstr ""
+
+#: journal/wrapped/text.py:262
+#, python-brace-format
+msgid "on {site} this year"
+msgstr ""
+
+#: journal/wrapped/text.py:264
+msgid "NeoDB is open source. Contributions like yours keep it free, open and good to use. Thank you."
+msgstr ""
+
+#: journal/wrapped/text.py:405
+#, python-brace-format
+msgid "Hidden cards ({n})"
+msgstr ""
+
+#: journal/wrapped/text.py:145
+msgid "A taste of your own"
+msgstr ""
+
+#. Translators: a count beside its name on a bar, as in "18 books"; put {name} first where the name comes first
+#: journal/wrapped/text.py:102
+#, python-brace-format
+msgid "{n} {name}"
+msgstr ""
+
+#: journal/wrapped/text.py:539
+#, python-brace-format
+msgid "{n} title in total"
+msgid_plural "{n} titles in total"
+msgstr[0] ""
+msgstr[1] ""
+
+#: journal/wrapped/text.py:346
+msgid "Your list"
+msgstr ""
+
+#: journal/wrapped/text.py:347
+msgid "View collection"
+msgstr ""
+
+#: journal/wrapped/text.py:348
+msgid "no likes or boosts on a collection you made this year"
+msgstr ""
+
+#: journal/wrapped/text.py:601
+#, python-brace-format
+msgid "your most liked collection has {n} like or boost, under {min}"
+msgid_plural "your most liked collection has {n} likes and boosts, under {min}"
+msgstr[0] ""
+msgstr[1] ""
