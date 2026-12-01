@@ -23,6 +23,7 @@ from django.db.models import (
     Count,
     F,
     Min,
+    Q,
     Window,
 )
 from django.db.models.functions import Lower, RowNumber
@@ -74,6 +75,7 @@ from .base import (
     CREDIT_ROLES,
     _card_item,
     _category_of,
+    _credit_rows,
     _credits,
     _ctype_categories,
     _grades,
@@ -1144,15 +1146,17 @@ def _old_friends(
     ids: list[int],
     items: dict[int, Item],
     when: dict[int, datetime.datetime],
-    credits: dict[int, list[list[str]]],
+    credit_rows: list[ItemCredit],
     earlier: list[tuple[int, datetime.datetime, int]],
     again: dict[int, tuple[int, str]],
 ) -> list[dict[str, Any]]:
     """Creators of this year's titles the member has returned to over the years: those with a title new
     to the member this year and titles first finished in OLD_FRIEND_YEARS or more different years.
 
-    A person is the lower-case name, as on the People card. Every season of a show is one work, so a
-    show followed for years is one year, not many. A title counts in the year of its first finish: its
+    A person is their People entry when a credit links to one, else the lower-case stored name; an
+    earlier title matches by either, so a credit stored in another language (a Douban credit is in
+    Chinese) still finds its person, and the card names them in the page language. Every season of a
+    show is one work, so a show followed for years is one year, not many. A title counts in the year of its first finish: its
     shelf row holds only the latest one, so the shelf log gives the first (``again``, from
     ``_done_before``, for this year's titles). A bulk day is an import whose dates say nothing, in this
     year as in the earlier ones."""
@@ -1170,6 +1174,21 @@ def _old_friends(
 
     today = {i: when[i].astimezone(tz).date() for i in ids}
     per_today = Counter(today.values())
+    # each credit's person: "p:<People id>" when linked, else "n:<lower-case name>"; the stored names of
+    # the linked ones point to their People entry, so an unlinked credit of the same name is that person
+    by_item: dict[int, list[ItemCredit]] = defaultdict(list)
+    alias: dict[str, str] = {}
+    for c in credit_rows:
+        r = CREDIT_ROLES.get(c.role)
+        if not r or r == "actor" or not c.display_name:
+            continue
+        by_item[c.item_id].append(c)
+        if c.person_id:
+            alias[c.name.lower()] = f"p:{c.person_id}"
+    for cs in by_item.values():
+        for c in cs:
+            if not c.person_id:
+                alias.setdefault(c.name.lower(), f"n:{c.name.lower()}")
     mine: dict[str, dict[str, Any]] = {}
     for i in ids:
         if per_today[today[i]] > BULK_DAY:
@@ -1180,11 +1199,16 @@ def _old_friends(
         # first finished in an import: not new this year, and its year says nothing
         if first_done.year < year and bulk(first_done):
             continue
-        for role, name in credits.get(i, []):
-            if role == "actor":
-                continue
+        for c in by_item.get(i, []):
+            key = f"p:{c.person_id}" if c.person_id else alias[c.name.lower()]
             p = mine.setdefault(
-                name.lower(), {"name": name, "role": role, "now": {}, "past": {}}
+                key,
+                {
+                    "name": c.display_name,
+                    "role": CREDIT_ROLES[c.role],
+                    "now": {},
+                    "past": {},
+                },
             )
             w = work(items[i])
             if first_done.year < year:
@@ -1196,12 +1220,17 @@ def _old_friends(
         return []
     past = {i: d for i, d in days.items() if per_day[d] <= BULK_DAY}
     by_key: dict[str, set[int]] = defaultdict(set)
-    for item_id, key in (
+    people = [int(k[2:]) for k in mine if k.startswith("p:")]
+    names = [n for n, k in alias.items() if k in mine]
+    for item_id, person_id, name in (
         ItemCredit.objects.annotate(key=Lower("name"))
-        .filter(item_id__in=list(past), role__in=OLD_FRIEND_ROLES, key__in=list(mine))
-        .values_list("item_id", "key")
+        .filter(item_id__in=list(past), role__in=OLD_FRIEND_ROLES)
+        .filter(Q(person_id__in=people) | Q(key__in=names))
+        .values_list("item_id", "person_id", "key")
     ):
-        by_key[key].add(item_id)
+        key = f"p:{person_id}" if f"p:{person_id}" in mine else alias.get(name)
+        if key in mine:
+            by_key[key].add(item_id)
     matched = {i for found in by_key.values() for i in found}
     # a title finished again later has the later date on its shelf row: the log keeps the first finish
     for item_id, ts in (
@@ -1230,7 +1259,7 @@ def _old_friends(
             found.append(
                 (years, len(first) + len(new), new[0], min(first.values()), key)
             )
-    found.sort(key=lambda f: (-len(f[0]), -f[1], f[4]))
+    found.sort(key=lambda f: (-len(f[0]), -f[1], mine[f[4]]["name"].lower()))
     found = found[:OLD_FRIENDS_MAX]
     firsts = _items_by_id([f[3][1] for f in found])
     return [
@@ -1421,7 +1450,8 @@ def build_payload(
     item_list = [items[i] for i in ids]
     info = Rating.get_info_for_items(item_list)
     counts = Mark.get_mark_count_for_items(item_list)
-    credits = _credits(ids)
+    credit_rows = _credit_rows(ids)
+    credits = _credits(ids, credit_rows)
     ranks = _first_ranks(owner, ids)
     again = _done_before(owner, ids, when, tz)
     started = _started(owner, ids, when, tz)
@@ -1510,7 +1540,7 @@ def build_payload(
             else liked_list
         ).get(level),
         "old_friends": _old_friends(
-            owner, year, tz, ids, items, when, credits, earlier, again
+            owner, year, tz, ids, items, when, credit_rows, earlier, again
         ),
         "collections": _collections(
             owner, level, viewer, hidden, collection_refs, picker

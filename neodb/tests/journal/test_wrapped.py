@@ -29,6 +29,8 @@ from catalog.models import (
     Edition,
     ItemCredit,
     Movie,
+    People,
+    PeopleType,
     Podcast,
     PodcastEpisode,
     TVEpisode,
@@ -1842,6 +1844,56 @@ class TestNewCards:
             for k in range(3):
                 self.friend_film(f"Import {k}", at(3, 3, hour=1 + k))
             assert self.old_friends() == []
+
+    def person(self):
+        return People.objects.create(
+            people_type=PeopleType.PERSON,
+            metadata={
+                "localized_name": [
+                    {"lang": "zh-cn", "text": "西奥·安哲罗普洛斯"},
+                    {"lang": "en", "text": "Theo Angelopoulos"},
+                ]
+            },
+        )
+
+    def test_credits_name_a_linked_person_in_the_page_language(self):
+        # a credit synced from Douban stores the source's Chinese name
+        theo = self.person()
+        film = Movie.objects.create(title="Landscape in the Mist")
+        ItemCredit.objects.create(
+            item=film, role="director", name="西奥·安哲罗普洛斯", person=theo
+        )
+        self.credit(film, "米哈利斯·齐克", role="actor")
+        complete(self.me, film, at(2, 1))
+        with override("en"):
+            credits = self.items()["Landscape in the Mist"]["credits"]
+        # an unlinked credit has only its stored name
+        assert credits == [
+            ["actor", "米哈利斯·齐克"],
+            ["director", "Theo Angelopoulos"],
+        ]
+        with override("zh-hans"):
+            credits = self.items()["Landscape in the Mist"]["credits"]
+        assert ["director", "西奥·安哲罗普洛斯"] in credits
+
+    def test_old_friends_match_a_linked_person_under_any_stored_name(self):
+        theo = self.person()
+        # earlier titles: one credit unlinked in Chinese, one linked under another stored name
+        self.friend_film("Ulysses' Gaze", at(5, 1, year=YEAR - 6), "西奥·安哲罗普洛斯")
+        eternity = Movie.objects.create(title="Eternity and a Day")
+        ItemCredit.objects.create(
+            item=eternity, role="director", name="Theo A.", person=theo
+        )
+        complete(self.me, eternity, at(5, 1, year=YEAR - 2))
+        now = Movie.objects.create(title="Landscape in the Mist")
+        ItemCredit.objects.create(
+            item=now, role="director", name="西奥·安哲罗普洛斯", person=theo
+        )
+        complete(self.me, now, at(2, 1))
+        with override("en"):
+            (friend,) = self.old_friends()
+        assert friend["name"] == "Theo Angelopoulos"
+        assert friend["years"] == [YEAR - 6, YEAR - 2, YEAR] and friend["works"] == 3
 
     def test_queries_do_not_grow_with_the_new_card_data(self):
         def run():
