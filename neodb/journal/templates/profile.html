@@ -66,9 +66,9 @@
                 <header class="dc-mh">
                   <h2>{% trans "Calendar" %}</h2>
                   <span class="action">
-                    {% if year %}
+                    {% if wrapped_url %}
                       <a class="dc-more"
-                         href="{% url 'journal:wrapped' year %}">{{ year }} {% trans "annual summary" %} <i class="fa-solid fa-arrow-right"></i></a>
+                         href="{{ wrapped_url }}">{{ year }} {% trans "annual summary" %} <i class="fa-solid fa-arrow-right"></i></a>
                     {% endif %}
                     <button class="dc-nav dc-scroll"
                             type="button"

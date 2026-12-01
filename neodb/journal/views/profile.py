@@ -1,4 +1,3 @@
-import datetime
 from urllib.parse import quote_plus
 
 from django.contrib.auth.decorators import login_required
@@ -7,6 +6,7 @@ from django.core.exceptions import PermissionDenied
 from django.db.models import Prefetch, QuerySet, prefetch_related_objects
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils.translation import gettext as _
 from django.views.decorators.http import require_http_methods
 
@@ -26,6 +26,7 @@ from ..forms import *
 from ..models import *
 from ..models.common import prefetch_pieces_for_posts
 from ..search import JournalIndex
+from ..wrapped.record import open_year, visitor_deck_year
 
 
 @require_http_methods(["GET"])
@@ -156,15 +157,19 @@ def profile(request: AuthedHttpRequest, user_name):
         liked_collections_queryset = liked_collections_queryset.filter(
             q_piece_visible_to_user(request.user)
         )
-        year = None
+        year = (
+            visitor_deck_year(target, request.identity)
+            if target.local and not anonymous
+            else None
+        )
+        wrapped_url = (
+            reverse("journal:wrapped_page", args=[target.handle, year])
+            if year
+            else None
+        )
     else:
-        today = datetime.date.today()
-        if today.month >= 12:
-            year = today.year
-        elif today.month <= 1:
-            year = today.year - 1
-        else:
-            year = None
+        year = open_year()
+        wrapped_url = reverse("journal:wrapped", args=[year]) if year else None
     liked_collections_count = liked_collections_queryset.count()
     top_tags = target.tag_manager.get_tags(public_only=not me, pinned_only=True)[:10]
     if not top_tags.exists():
@@ -230,6 +235,7 @@ def profile(request: AuthedHttpRequest, user_name):
             "liked_collections_count": liked_collections_count,
             "layout": layout,
             "year": year,
+            "wrapped_url": wrapped_url,
         },
     )
 
