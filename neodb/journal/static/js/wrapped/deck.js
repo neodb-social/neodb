@@ -25,8 +25,11 @@
   const CSRF = (document.querySelector("[name=csrfmiddlewaretoken]") || {}).value || "";
   const $ = id => document.getElementById("wr-" + id), RM = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const n = S.items.length, Y = D.year, base = D.member.url.split("/users/")[0];
-  // the bars each card must clear, set from 2025 production data (data-findings-2026-11-03.md and the round-nine pass rates)
-  const RULE = { SMALL: 25, STREAK: 7, ACTIVE: 10, BUSY_MIN: 5, FAN: 10, GAP: 3, GAP_MARKS: 20, NEW: 0.6, OLD: 0.2, WISH: 3, WAIT: 365, TAGGED: 10, REACTED: 3 };
+  // the bars each card must clear, set from 2025 production data (data-findings-2026-11-03.md and the round-nine pass rates);
+  // those of the cards added in 2026 (from FIRSTLAST on) from 2026 production data
+  const RULE = { SMALL: 25, STREAK: 7, ACTIVE: 10, BUSY_MIN: 5, FAN: 10, GAP: 3, GAP_MARKS: 20, NEW: 0.6, OLD: 0.2, WISH: 3, WAIT: 365, TAGGED: 10, REACTED: 3, FIRSTLAST: 10, COMPANY: 60, COMPANY_MAX: 730, SAVED: 5, BROUGHT: 3, FRIEND_YEARS: 3, LANG_TITLES: 10, LANGS: 3, OWN_MARKS: 3, IMPROVED: 3, LIST: 3 };
+  // a deck stored before a card existed has no data for it; its next update adds it, if the deck still has updates
+  const NODATA = _("this deck's card data was stored before this card existed");
   // a small year keeps to these cards; the others start hidden and can be shown one by one
   const SMALL = n < RULE.SMALL, COMPACT = new Set(["intro", "covers", "top", "outro"]);
   const INK = SVG.ink, MUTED = SVG.muted, PRIMARY = SVG.primary, LINE = SVG.line;
@@ -216,7 +219,7 @@
     return { svg: lines.map((l, k) => T(80, y + k * pitch, l, size, { ...opts, count: null, d: (o.d || 100) + k * 60 })).join(""), y: y + (lines.length - 1) * pitch, size };
   }
   // the muted line or two under a headline; returns the svg and the last baseline
-  function subAt(t, y, d) { const lines = wrapW(t, 36, 400, 920, 2); return { svg: lines.map((l, i) => T(80, y + i * 44, l, 36, { fill: MUTED, cls: "rise", d: (d || 250) + i * 60 })).join(""), y: y + (lines.length - 1) * 44 }; }
+  function subAt(t, y, d) { const lines = String(t).split("\n").flatMap(p => wrapW(p, 36, 400, 920, 2)).slice(0, 3); return { svg: lines.map((l, i) => T(80, y + i * 44, l, 36, { fill: MUTED, cls: "rise", d: (d || 250) + i * 60 })).join(""), y: y + (lines.length - 1) * 44 }; }
   // headline plus its line: the usual top of a card
   function cardTop(title, line, o) {
     const h = head(title, o), s = line ? subAt(line, h.y + (h.size === 144 ? 66 : 58)) : null;
@@ -286,6 +289,11 @@
   const label = t => ({ t: t.toUpperCase(), size: 30, fill: PRIMARY, weight: 700, ls: 3, lines: 1, after: 6 });
   const titleRow = (t, size) => ({ t, size: size || 44, weight: 700, lines: 2 });
   const line = (t, size, fill) => ({ t, size: size || 34, fill: fill || MUTED, lines: 2 });
+  // a count beside its name, as on the shelf bars: the page language says which comes first ("18 books", "书籍 18")
+  const NAME_FIRST = (() => { const o = _("{n} {name}"); return o.indexOf("{name}") < o.indexOf("{n}"); })();
+  const pairT = (x, y, k, name, d) => NAME_FIRST
+    ? T(x, y, name, 34, { fill: MUTED, cls: "fade", d }) + T(x + EST(name, 34) + 10, y, k, 34, { weight: 800, cls: "fade", d })
+    : T(x, y, k, 34, { weight: 800, cls: "fade", d }) + T(x + 10 + EST(k, 34, 800), y, name, 34, { fill: MUTED, cls: "fade", d });
   const featureW = (y, w) => Math.min(w || 360, Math.floor((890 + DY - y) / 1.5));
   function feature(it, y, rows, d, w) {
     w = featureW(y, w);
@@ -308,14 +316,28 @@
     const list = its.slice(0, max), g = 20, w = Math.min(215, (920 - g * (list.length - 1)) / list.length);
     return { svg: list.map((it, i) => coverSvg(it, 80 + i * (w + g), y, w, w * 1.5, "pop", (d || 300) + i * 90, "bottom")).join(""), w, bottom: y + w * 1.5 };
   }
+  // covers four to a row, as large as `maxH` allows: two rows when there are eight, else one row, so no row is left part empty;
+  // returns the svg, the bottom of the last row and how many covers it drew
+  function coverGrid(its, y0, maxH, d) {
+    const list = its.slice(0, its.length >= 8 ? 8 : 4), g = 20, rows = Math.ceil(list.length / 4), w = Math.floor(Math.min((920 - g * 3) / 4, (maxH - g * (rows - 1)) / rows / 1.5)), h = w * 1.5;
+    return { svg: list.map((it, k) => coverSvg(it, 80 + (k % 4) * (w + g), y0 + Math.floor(k / 4) * (h + g), w, h, "pop", (d || 300) + k * 80, "bottom")).join(""), bottom: y0 + rows * h + (rows - 1) * g, n: list.length };
+  }
+  // two covers side by side, each under a small label and over its title
+  function duo(y0, a, la, b, lb) {
+    const h = Math.min(600, 900 + DY - 130 - y0), w = Math.round(h / 1.5);
+    const col = (it, x, lab, d) => T(x, y0 - 24, lab.toUpperCase(), 30, { fill: PRIMARY, weight: 700, ls: 3, cls: "fade", d }) + coverSvg(it, x, y0, w, h, "pop", d + 100, "bottom") + wrapW(it.title, 40, 700, 440, 2).map((l, j) => T(x, y0 + h + 54 + j * 48, l, 40, { weight: 700, cls: "rise", d: d + 200 })).join("");
+    return col(a, 80, la, 300) + col(b, 560, lb, 500);
+  }
   function computed() {
     const cards = [];
     const ok = (cond, reason) => cond ? { ok: true } : { ok: false, reason };
     const introLine = (S.lastMonth < 11 ? _n("{titles} across {n} shelf, so far", "{titles} across {n} shelves, so far", S.cats.length, { titles: _n("{n} title", "{n} titles", n) }) : _n("{titles} across {n} shelf", "{titles} across {n} shelves", S.cats.length, { titles: _n("{n} title", "{n} titles", n) }));
-    cards.push({ id: "intro", name: _("Intro"), kind: "computed", interest: { ok: true }, bg: () => TINT.own, body: () => `${piece("translate(35 -35) scale(0.9)", TINT.piece, PIECE.piece + PIECE.star, 60, -60)}${eyebrow(_("Annual summary"))}${String(Y).split("").map((ch, i) => T(80 + i * 180, 560 + DY / 2, ch, 300, { weight: 800, cls: "rise", d: 100 + i * 120 })).join("")}${T(80, 680 + DY / 2, _("{name}’s year", { name: D.member.name }), 48, { weight: 700, ls: -1, cls: "rise", d: 600 })}${T(80, 740 + DY / 2, introLine, 34, { fill: MUTED, cls: "rise", d: 700 })}${trIntro ? T(80, 790 + DY / 2, trIntro[0].toUpperCase() + trIntro.slice(1), 34, { fill: MUTED, cls: "rise", d: 800 }) : ""}` });
+    // the member's years on the site, then the year's count, then how far back the marks go
+    const cap = s => s[0].toUpperCase() + s.slice(1), introLines = trIntro.length ? [cap(trIntro[0]), introLine, ...trIntro.slice(1).map(cap)] : [introLine];
+    cards.push({ id: "intro", name: _("Intro"), kind: "computed", interest: { ok: true }, bg: () => TINT.own, body: () => `${piece("translate(35 -35) scale(0.9)", TINT.piece, PIECE.piece + PIECE.star, 60, -60)}${eyebrow(_("Annual summary"))}${String(Y).split("").map((ch, i) => T(80 + i * 180, 560 + DY / 2, ch, 300, { weight: 800, cls: "rise", d: 100 + i * 120 })).join("")}${T(80, 680 + DY / 2, _("{name}’s year", { name: D.member.name }), 48, { weight: 700, ls: -1, cls: "rise", d: 600 })}${introLines.map((l, k) => T(80, 740 + DY / 2 + k * 50, l, 34, { fill: MUTED, cls: "rise", d: 700 + k * 100 })).join("")}` });
     // a small year: every cover on one card, in the order finished, as large as the space allows
     cards.push({ id: "covers", name: _("Your year in covers"), kind: "computed", interest: ok(SMALL, _("only in a small year, under {n} titles", { n: RULE.SMALL })), bg: () => TINT.paper, body: () => {
-      const its = S.items, N = its.length, t = cardTop(_n("{n} title", "{n} titles", N), "", { eyebrow: _("Your year in covers"), count: N });
+      const its = S.items, N = its.length, t = cardTop(_("Your year in covers"), _n("{n} title", "{n} titles", N), { eyebrow: String(Y), max: 96 });
       const g = N > 12 ? 14 : 24, AW = 920, top0 = t.y + 60, AH = 900 + DY - top0; let best = null;
       for (let cols = 1; cols <= N; cols++) { const rows = Math.ceil(N / cols), w = Math.min((AW - g * (cols - 1)) / cols, (AH - g * (rows - 1)) / rows / 1.5); if (!best || w > best.w) best = { cols, rows, w }; }
       const { cols, rows, w } = best, h = w * 1.5, x0 = 80 + (AW - (cols * w + (cols - 1) * g)) / 2, y0 = top0 + (AH - (rows * h + (rows - 1) * g)) / 2;
@@ -328,7 +350,7 @@
       S.cats.forEach((c, i) => {
         const k = S.byCat[c].length, w = 40 + (k / bmax) * 540, bw = S.byCat[c].filter(it => BULK.has(it.date)).length / k * w;
         bars += G("growx", 200 + i * 70, `<rect x="80" y="${y}" width="${w}" height="46" rx="12" fill="${CAT_COLOR[c]}"/>${bw ? hatchRect(80 + w - bw, y, bw, 46, 12, "none", "rgba(255,255,255,0.6)") : ""}`)
-          + T(80 + w + 20, y + 34, k, 34, { weight: 800, cls: "fade", d: 500 + i * 70 }) + T(80 + w + 30 + EST(k, 34, 800), y + 34, CAT_NOUN[c], 34, { fill: MUTED, cls: "fade", d: 500 + i * 70 });
+          + pairT(80 + w + 20, y + 34, k, CAT_NOUN[c], 500 + i * 70);
         y += pitch;
       });
       const notes = [bulkN ? { fill: "#b3bfc6", hatch: "rgba(255,255,255,0.6)", label: _("{n} marked in bulk on {date}", { n: bulkN, date: fmtDate(bulkDay) }) } : null, droppedN() ? { fill: "none", stroke: MUTED, label: _("{n} dropped, not counted", { n: droppedN() }) } : null];
@@ -336,7 +358,7 @@
     } });
     const mean = TM.counts.reduce((a, b) => a + b, 0) / Math.max(1, S.lastMonth + 1);
     cards.push({ id: "busiest", name: _("Busiest month"), kind: "computed", interest: ok(TM.counts[TM.busiest] >= RULE.BUSY_MIN && TM.counts[TM.busiest] >= 1.6 * mean, TM.counts[TM.busiest] < RULE.BUSY_MIN ? _n("the busiest month has {n} title, under {min}", "the busiest month has {n} titles, under {min}", TM.counts[TM.busiest], { min: RULE.BUSY_MIN }) : _("{month} is only {x} times the monthly mean, under 1.6", { month: MONTHS_LONG[TM.busiest], x: Math.floor(TM.counts[TM.busiest] / mean * 100) / 100 })), bg: () => TINT.coral, body: () => {
-      const t = cardTop(MONTHS_LONG[TM.busiest], _("{n} titles in one month; {month} was the quietest with {quiet}", { n: TM.counts[TM.busiest], month: MONTHS_LONG[TM.quietest], quiet: TM.counts[TM.quietest] }), { eyebrow: _("Busiest month") });
+      const t = cardTop(MONTHS_LONG[TM.busiest], _("{n} titles in one month", { n: TM.counts[TM.busiest] }), { eyebrow: _("Busiest month") });
       const mmax = Math.max(...TM.counts), bottom = (bulkNote ? 812 : 858) + DY, room = bottom - Math.max(t.y + 80, 560);
       let spark = "";
       TM.counts.forEach((v, m) => { const h = 24 + (v / mmax) * room, x = 80 + m * 78; spark += G("growy", 300 + m * 60, `<rect x="${x}" y="${bottom - h}" width="56" height="${h}" rx="12" fill="${m === TM.busiest ? LOGO.coral : "#e6d9d4"}"/>`) + T(x + 28, bottom + 44, MONTHS_NARROW[m], 34, { fill: m === TM.busiest ? INK : MUTED, weight: m === TM.busiest ? 700 : 400, anchor: "middle" }) + (m === TM.busiest ? T(x + 28, bottom - h - 14, v, 34, { weight: 800, anchor: "middle", cls: "fade", d: 900 }) : ""); });
@@ -357,20 +379,24 @@
     // five stars lists every title that got them, of any shelf; a mixed list of the highest marks gives way to the shelf cards
     const topOk = FS.length < 3 && shelfTops.length ? { ok: false, reason: _("the shelf cards take its place; show it if you like") } : ok(S.rated.length >= 3 || top.length >= 5, _("fewer than three rated titles"));
     cards.push({ id: "top", name: FS.length >= 3 ? _("Five stars") : _("Top shelf"), kind: "computed", interest: topOk, bg: () => TINT.paper, body: () => {
-      const line1 = FS.length >= 3 ? fsMany ? _("{n} titles got five stars; here are ten, the ones you wrote about first", { n: FS.length }) : _("Everything that got five stars this year") : S.topLabel;
+      const line1 = FS.length >= 3 ? fsMany ? _("{n} titles got five stars", { n: FS.length }) : _("Everything that got five stars this year") : S.topLabel;
       const t = cardTop(FS.length >= 3 ? _("{n} favourites", { n: FS.length }) : _("The highest marks"), line1, { eyebrow: FS.length >= 3 ? _("Five stars") : _("Top shelf") });
       // four or fewer get large covers; up to eight keep the wide fan; nine or ten use smaller covers, so the outer covers stay on the card
       const N = top.length, wide = N <= 8, W = N <= 4 ? 280 : wide ? 215 : 190, H = W * 1.5, step = N <= 4 ? 150 : wide ? 95 : 76, cx = 540, rot = i => N > 1 ? -14 + 28 * i / (N - 1) : 0, base = 870 + DY / 2 - H - (wide ? 49 : 63);
       let fan = ""; top.forEach((it, i) => { const k = i - (N - 1) / 2; const x = cx + k * step - W / 2, y = base + Math.abs(k) * 14; fan += `<g transform="translate(${x + W / 2},${y + H}) rotate(${rot(i)}) translate(${-(x + W / 2)},${-(y + H)})">${coverSvg(it, x, y, W, H, "fanin", 300 + i * 90)}</g>`; });
-      return t.svg + fan;
+      // more five stars than the fan holds: their number, small, under the bottom right corner of the last cover
+      const more = FS.length >= 3 ? FS.length - N : 0, kl = (N - 1) / 2, ar = rot(N - 1) * Math.PI / 180, cornerY = base + kl * 14 + H + W / 2 * Math.sin(ar);
+      return t.svg + fan + (more > 0 ? T(1000, cornerY + 46, `+${more}`, 34, { fill: MUTED, weight: 700, anchor: "end", cls: "fade", d: 400 + N * 90 }) : "");
     } });
     shelfTops.forEach(([c, its], k) => {
       cards.push({ id: "best-" + c, name: _("Top {shelf}", { shelf: CAT_NOUN[c] }), kind: "computed", interest: { ok: true }, bg: () => [TINT.blue, TINT.green, TINT.coral][k % 3], body: () => topNBody({ n: its.length, source: { type: "auto", cat: c } }, its) });
     });
     const q = S.quiet;
+    // a title's mark count holds the member's own mark, so the others are one fewer (on Early, the marks after the member's
+    // are the count less the member's place)
     cards.push({ id: "quiet", name: _("Quiet favourite"), kind: "computed", interest: ok(q && q.marks != null && q.marks < 20, q ? _("your favourites all have 20 or more marks here") : _("no top mark to pick from")), bg: () => TINT.coral, body: () => {
       const t = cardTop(q.title, "", { eyebrow: _("The quiet favourite") });
-      return t.svg + feature(q, t.y + 56, [line(who(q)), { stars: q.rating, size: 44 }, { gap: 20 }, line(q.marks ? _n("from you, and only {n} other mark on {site}.", "from you, and only {n} other marks on {site}.", q.marks, { site: S.site }) : _("from you, and no other mark on {site}.", { site: S.site }), 34, INK)], 300, 420);
+      return t.svg + feature(q, t.y + 56, [line(who(q)), { stars: q.rating, size: 44 }, { gap: 20 }, line(q.marks > 1 ? _n("only you and {n} other marked on {site}", "only you and {n} others marked on {site}", q.marks - 1, { site: S.site }) : _("only you marked on {site}", { site: S.site }), 34, INK)], 300, 420);
     } });
     // stricter than the shared stats: 3 points (of 10) from the site average, on a title with 20 or more marks
     // (the mock has mark counts, not rating counts; the production check used ratings)
@@ -398,7 +424,7 @@
       return g;
     }
     cards.push({ id: "disagree", name: _("Where you disagreed"), kind: "computed", interest: ok((dis && dis.gap <= -RULE.GAP) || (sur && sur.gap >= RULE.GAP), _("no rating {gap} points (of 10) from the site average on a title with {n} or more marks", { gap: RULE.GAP, n: RULE.GAP_MARKS })), bg: () => TINT.blue, body: () => {
-      const t = cardTop(_("Against the grain"), "", { eyebrow: _("Where you disagreed") });
+      const t = cardTop(_("A taste of your own"), "", { eyebrow: _("Where you disagreed") });
       const rows = [[dis && dis.gap <= -RULE.GAP ? dis : null, _("The disappointment")], [sur && sur.gap >= RULE.GAP ? sur : null, _("The surprise")]].filter(([g]) => g);
       let b = t.svg;
       if (rows.length === 1) {
@@ -470,13 +496,17 @@
         yrs.forEach((y, i) => { const h = cnt[i] ? 16 + cnt[i] / cmax * room : 6; db += G("growy", 300 + i * 50, `<rect x="${80 + i * w}" y="${bottom - h}" width="${w - 10}" height="${h}" rx="10" fill="${y != null && y >= Y - 2 ? LOGO.blue : "#d5e3ec"}"/>`) + T(80 + i * w + (w - 10) / 2, bottom + 44, y == null ? _("older") : `’${String(y).slice(2)}`, 34, { fill: MUTED, anchor: "middle" }); });
         return t.svg + db + legend([{ fill: LOGO.blue, label: _("the last three years") }, { fill: "#d5e3ec", label: _("earlier years") }], 912 + DY);
       }
-      const lineEra = eraMode === "old" ? _("Only {pct}% came out in the last three years. Half your year was made before {year}.", { pct: rpct, year: S.medianYear }) : _("Half your year was made before {year}, and {pct}% came out in the last three years.", { pct: rpct, year: S.medianYear });
-      t = cardTop(S.medianYear, lineEra, { eyebrow: _("The era you lived in") });
+      const hi = Math.floor(S.medianYear / 10) * 10;
+      const lineEra = !rpct ? _("Half your year was made before {year}.", { year: S.medianYear }) : eraMode === "old" ? _("Only {pct}% came out in the last three years. Half your year was made before {year}.", { pct: rpct, year: S.medianYear }) : _("Half your year was made before {year}, and {pct}% came out in the last three years.", { pct: rpct, year: S.medianYear });
+      t = cardTop(_("{d}s", { d: hi }), lineEra, { eyebrow: _("The era you lived in") });
       const dmax = Math.max(...dl.map(d => d.n)), w = Math.min(140, 930 / dl.length), room = bottom - (t.y + 60);
-      // a label wider than its bar (as in some languages) goes on every other decade, the highlighted one always
-      const hi = Math.floor(S.medianYear / 10) * 10, labs = dl.map(d => _("{d}s", { d: String(d.decade).slice(2) })), lw = Math.max(...labs.map(l => EST(l, 34))), every = lw > w - 6 ? 2 : 1, hk = dl.findIndex(d => d.decade === hi);
-      dl.forEach((d, i) => { const h = 24 + d.n / dmax * room, cx = Math.min(1000 - lw / 2, Math.max(80 + lw / 2, 80 + i * w + (w - 10) / 2)); db += G("growy", 300 + i * 50, `<rect x="${80 + i * w}" y="${bottom - h}" width="${w - 10}" height="${h}" rx="10" fill="${d.decade === hi ? LOGO.blue : "#d5e3ec"}"/>`) + ((i - hk) % every === 0 ? T(cx, bottom + 44, labs[i], 34, { fill: d.decade === hi ? INK : MUTED, anchor: "middle" }) : ""); });
-      return t.svg + db + legend([{ fill: LOGO.blue, label: _("the decade of {year}", { year: S.medianYear }) }, { fill: "#d5e3ec", label: _("titles by decade of release") }], 912 + DY);
+      // a label wider than its bar (a whole decade is) goes on every other decade; the highlighted one is placed first, and a
+      // label that would touch one already placed is left out
+      const labs = dl.map(d => _("{d}s", { d: d.decade })), lw = Math.max(...labs.map(l => EST(l, 34))), every = lw > w - 6 ? 2 : 1, hk = dl.findIndex(d => d.decade === hi);
+      const cxOf = i => Math.min(1000 - lw / 2, Math.max(80 + lw / 2, 80 + i * w + (w - 10) / 2)), placed = new Map();
+      [hk, ...dl.map((d, i) => i).filter(i => i !== hk && (i - hk) % every === 0)].forEach(i => { if (i < 0) return; const cx = cxOf(i); if ([...placed.values()].every(p => Math.abs(p - cx) >= lw + 14)) placed.set(i, cx); });
+      dl.forEach((d, i) => { const h = 24 + d.n / dmax * room; db += G("growy", 300 + i * 50, `<rect x="${80 + i * w}" y="${bottom - h}" width="${w - 10}" height="${h}" rx="10" fill="${d.decade === hi ? LOGO.blue : "#d5e3ec"}"/>`) + (placed.has(i) ? T(placed.get(i), bottom + 44, labs[i], 34, { fill: d.decade === hi ? INK : MUTED, anchor: "middle" }) : ""); });
+      return t.svg + db + legend([{ fill: LOGO.blue, label: _("{d}s", { d: hi }) }, { fill: "#d5e3ec", label: _("titles by decade of release") }], 912 + DY);
     } });
     const ppl = S.creators.concat(S.actors).slice(0, 5);
     cards.push({ id: "people", name: _("People"), kind: "computed", interest: ok(ppl.length >= 1, _("nobody appears on two titles")), bg: () => TINT.green, body: () => {
@@ -510,10 +540,10 @@
     } });
     const f = social.first;
     cards.push({ id: "first", name: _("Who got there first"), kind: "social", interest: need ? { ok: false, reason: need } : ok(f && (f.count + f.after) >= 3, _("too few shared titles with dates")), bg: () => TINT.blue, body: () => {
-      const t = cardTop(String(f.count), _("times someone you follow finished a title after you did"), { eyebrow: _("Who got there first"), count: f.count });
+      const t = cardTop(_n("{n} time", "{n} times", f.count), _("someone you follow finished a title after you did"), { eyebrow: _("Who got there first"), count: f.count });
       let b = t.svg;
       if (f.it) b += feature(f.it, t.y + 50, [label(_("Most followed")), titleRow(f.it.title, 40), line(_("{n} of them came after you", { n: f.itN }))], 400, 220);
-      return b + T(80, 836 + DY, f.after, 72, { weight: 800, ls: -2, cls: "rise", d: 700, count: f.after }) + T(80 + EST(f.after, 72, 800) + 20, 836 + DY, f.leader ? _("times you came after someone,") : _("times you came after someone"), 34, { fill: MUTED, cls: "rise", d: 800 }) + (f.leader ? T(80 + EST(f.after, 72, 800) + 20, 878 + DY, _("most often after {name}", { name: trunc(f.leader.name, 30) }), 34, { fill: MUTED, cls: "rise", d: 850 }) : "");
+      return b + T(80, 836 + DY, f.after, 72, { weight: 800, ls: -2, cls: "rise", d: 700, count: f.after }) + T(80 + EST(f.after, 72, 800) + 20, 836 + DY, _("times you came after someone"), 34, { fill: MUTED, cls: "rise", d: 800 });
     } });
     const o = social.obscure;
     cards.push({ id: "obscure", name: _("Off the beaten path"), kind: "social", interest: ok(o != null && o >= 0.2, o == null ? _("no mark counts") : _("only {pct}% of titles have fewer than ten marks", { pct: Math.round(o * 100) })), bg: () => TINT.paper, body: () => {
@@ -534,18 +564,47 @@
     const e = social.early;
     cards.push({ id: "early", name: _("Early"), kind: "social", interest: ok(!!e, _("no title where you were among the first ten markers, or the data is not public")), bg: () => TINT.coral, body: () => {
       const t = cardTop(_("#{n}", { n: e.first_rank }), _("to mark it on {site}", { site: S.site }), { eyebrow: _("Early") });
-      return t.svg + feature(e, t.y + 56, [titleRow(e.title), line(who(e)), { gap: 20 }, line(_("{n} people have marked it since.", { n: e.marks }), 34, INK)], 300, 420);
+      return t.svg + feature(e, t.y + 56, [titleRow(e.title), line(who(e)), { gap: 20 }, line(_("{n} people have marked it since.", { n: e.marks - e.first_rank }), 34, INK)], 300, 420);
     } });
     const it = social.instanceTop, have = it && S.items.find(i => path(i.url) === path(it.url));
     cards.push({ id: "part", name: _("Part of the year"), kind: "social", interest: ok(!!it, _("the instance totals are not ready yet")), bg: () => TINT.blue, body: () => {
       // the number of people is the message; the title sits beside its cover
-      const k = it.count, t = cardTop(_n("{n} person", "{n} people", k), _("finished this title, more than any other"), { eyebrow: _("{site} in {year}", { site: S.site, year: Y }), count: k });
+      const k = it.count, t = cardTop(_n("{n} person", "{n} people", k), _("finished this title, more than any other", { site: S.site }), { eyebrow: _("{site} in {year}", { site: S.site, year: Y }), count: k });
       return t.svg + feature(have || { cover: it.cover, category: it.category || "movie", title: it.title }, t.y + 56, [label(_("The most finished")), titleRow((have || it).title), have ? line(who(have)) : null, { gap: 20 }, line(have ? _("You were one of them.") : _("Maybe next year."), 34, INK)], 300, 420);
     } });
     const p = social.percentile;
+    // the card names the member's own place (the top share), not how many members did less
     cards.push({ id: "pack", name: _("Ahead of the pack"), kind: "social", interest: ok(p != null && p > 50, p != null ? _("below the median this year, so this card stays quiet") : _("the instance percentile is not ready yet")), bg: () => TINT.green, body: () => {
-      const t = cardTop(`${p}%`, _("of active members on {site} completed fewer titles than you this year", { site: S.site }), { eyebrow: _("Ahead of the pack") }), by = Math.max(t.y + 170, 640 + DY / 2), px = 80 + p * 9.2;
+      if (p == null) throw new Error("no percentile");
+      const t = cardTop(_("Top {pct}%", { pct: Math.max(1, 100 - p) }), _("of active members on {site}, by titles completed this year", { site: S.site }), { eyebrow: _("Ahead of the pack") }), by = Math.max(t.y + 170, 640 + DY / 2), px = 80 + p * 9.2;
       return t.svg + G("growx", 400, `<rect x="80" y="${by}" width="${p * 9.2}" height="48" rx="24" fill="${LOGO.green}"/>`) + `<rect x="80" y="${by}" width="920" height="48" rx="24" fill="none" stroke="${LINE}" stroke-width="2"/><line x1="540" y1="${by - 20}" x2="540" y2="${by + 68}" stroke="${INK}" stroke-width="3" stroke-dasharray="6 6"/>` + T(540, by + 112, _("the median member"), 34, { fill: MUTED, anchor: "middle" }) + (social.median != null ? T(540, by + 158, _n("{n} title", "{n} titles", social.median), 34, { fill: INK, weight: 700, anchor: "middle" }) : "") + G("pop", 700, `<circle cx="${px}" cy="${by + 24}" r="18" fill="#fff" stroke="${INK}" stroke-width="5"/>` + T(px, by - 32, _("you"), 34, { weight: 800, anchor: p > 92 ? "end" : "middle" })) + T(80, by + 112, _("fewer titles"), 34, { fill: MUTED }) + T(1000, by + 112, _("more"), 34, { fill: MUTED, anchor: "end" });
+    } });
+    // What you brought here: titles the member added to the catalog this year and kept on a shelf, and titles of others the
+    // member improved by hand, with a word of thanks. Who added or edited a title is in its history, which only signed-in
+    // members can open, so the card starts hidden for the public (and the server sends them no data)
+    const B = D.brought, bAdd = B ? B.n : 0, bImp = B ? B.improved || 0 : 0;
+    cards.push({ id: "brought", name: _("What you brought here"), kind: "social", interest: !B ? { ok: false, reason: NODATA } : bAdd < RULE.BROUGHT && bImp < RULE.IMPROVED ? { ok: false, reason: _("only {a} added and {b} improved this year, each under {min}", { a: bAdd, b: bImp, min: RULE.BROUGHT }) } : LEVEL === 0 ? { ok: false, reason: _("starts hidden for the public; show it if you like") } : { ok: true }, bg: () => TINT.green, body: () => {
+      // the side that earns the card leads: the titles added when there are enough of them or more of them, else the titles improved
+      const added = bAdd >= RULE.BROUGHT || bAdd >= bImp, its = added ? B.items : B.improved_items || [], marks = added && B.others > 0;
+      const t = cardTop(added ? _n("{n} title added", "{n} titles added", bAdd) : _n("{n} title improved", "{n} titles improved", bImp), added ? (bImp > 0 ? _("and {n} improved", { n: bImp }) : _("on {site} this year", { site: S.site })) : bAdd > 0 ? _("and {n} added", { n: bAdd }) : _("on {site} this year", { site: S.site }), { eyebrow: _("What you brought here"), count: added ? bAdd : bImp });
+      const thanks = wrapW(_("NeoDB is open source. Contributions like yours keep it free, open and good to use. Thank you."), 34, 400, 920, 3);
+      const y0 = t.y + 70, g = its.length ? coverGrid(its, y0, 900 + DY - y0 - (marks ? 64 : 0) - (thanks.length * 44 + 36), 300) : { svg: "", bottom: y0 - 40 }, my = g.bottom + 58, ty = (marks ? my : g.bottom) + 64;
+      return t.svg + g.svg + (marks ? T(80, my, _n("{n} mark from other people since", "{n} marks from other people since", B.others), 36, { weight: 700, cls: "fade", d: 1000 }) : "")
+        + thanks.map((l, k) => T(80, ty + k * 44, l, 34, { fill: MUTED, cls: "fade", d: 1100 + k * 60 })).join("");
+    } });
+    // Your own work: the titles the member is the verified creator of (the profile lists them too), with the people who
+    // marked each, all time, and a podcast's episodes of the year
+    const OW = D.own_work, episodes = it => it.episodes ? _n("{n} episode this year", "{n} episodes this year", it.episodes) : null;
+    cards.push({ id: "creator", name: _("Your own work"), kind: "social", interest: ok(OW && OW.n > 0 && OW.marks >= RULE.OWN_MARKS, !OW ? NODATA : !OW.n ? _("no title is verified as your work") : _("your work has {n} marks, under {min}", { n: OW.marks, min: RULE.OWN_MARKS })), bg: () => TINT.coral, body: () => {
+      const its = OW.items;
+      if (OW.n === 1) {
+        const t = cardTop(_n("{n} person", "{n} people", OW.marks), _("have marked your work on {site}", { site: S.site }), { eyebrow: _("Your own work"), count: OW.marks });
+        return t.svg + feature(its[0], t.y + 56, [titleRow(its[0].title), episodes(its[0]) ? line(episodes(its[0])) : null, { gap: 20 }, line(_("Thank you for making it."), 34, INK)], 300, 420);
+      }
+      // several works: a person who marked two of them counts for each, so the sum is of marks, not of people
+      const t = cardTop(_n("{n} mark", "{n} marks", OW.marks), _("on the titles you made, on {site}", { site: S.site }), { eyebrow: _("Your own work"), count: OW.marks }), y0 = t.y + 70, pitch = Math.min(230, Math.floor((860 + DY - y0) / its.length)), h = pitch - 30, w = Math.round(h / 1.5);
+      return t.svg + its.map((it, k) => { const y = y0 + k * pitch, tx = 80 + w + 36; return coverSvg(it, 80, y, w, h, "pop", 300 + k * 120) + T(tx, y + 52, wrapW(it.title, 40, 700, 1000 - tx, 1)[0], 40, { weight: 700, cls: "rise", d: 350 + k * 120 }) + T(tx, y + 100, [_n("{n} person", "{n} people", it.marks), episodes(it)].filter(Boolean).join(" · "), 34, { fill: MUTED, cls: "rise", d: 400 + k * 120 }); }).join("")
+        + T(80, y0 + its.length * pitch + 30, _("Thank you for making them."), 34, { cls: "fade", d: 900 });
     } });
     return cards;
   }
@@ -557,7 +616,7 @@
       const pitch = Math.min(96, (840 + DY - t.y - 60) / S.cats.length);
       let rows = "";
       S.cats.forEach((c, i) => { const a = ly[c] || 0, b = S.byCat[c].length, mx = Math.max(a, b, 1), y = t.y + 60 + i * pitch; rows += T(80, y + 32, CAT_LABEL[c], 34, { fill: INK }) + G("growx", 300 + i * 60, `<rect x="330" y="${y}" width="${a / mx * 500}" height="20" rx="10" fill="${LINE}"/>`) + G("growx", 400 + i * 60, `<rect x="330" y="${y + 24}" width="${b / mx * 500}" height="20" rx="10" fill="${CAT_COLOR[c]}"/>`) + T(1000, y + 34, `${a} → ${b}`, 34, { fill: b >= a ? INK : MUTED, weight: 700, anchor: "end", cls: "fade", d: 500 + i * 60 }); });
-      return t.svg + rows + legend([{ fill: LINE, label: String(Y - 1) }, { stripes: S.cats.slice(0, 4).map(c => CAT_COLOR[c]), label: _("{year}, in each shelf's colour", { year: Y }) }], 900 + DY);
+      return t.svg + rows + legend([{ fill: LINE, label: String(Y - 1) }, { stripes: S.cats.slice(0, 4).map(c => CAT_COLOR[c]), label: String(Y) }], 900 + DY);
     } });
     // Finally: titles finished this year that were on the wishlist first, with the longest waits
     // (on the site the wishlist date comes from the shelf log, which has no visibility of its own)
@@ -588,9 +647,19 @@
         + rest.map((it, j) => T(80, ly + j * 44, wrapW(it.title, 34, 400, 660, 1)[0], 34, { cls: "fade", d: 600 + j * 60 }) + T(1000, ly + j * 44, _("since {year}", { year: it.first_done.slice(0, 4) }), 34, { fill: MUTED, anchor: "end", cls: "fade", d: 600 + j * 60 })).join("")
         + (more > 0 ? T(80, ly + rest.length * 44, _("and {n} more", { n: more }), 34, { fill: MUTED, cls: "fade", d: 800 }) : "");
     } });
+    // Long company: the title that took longest from its first progress entry to its finish. A title finished before belongs
+    // to Once more, and past two years the gap is a pause, not company (few members log progress on more than one day)
+    const startData = S.items.some(i => "started" in i);
+    const lc = S.items.filter(i => i.started && !i.done_before && !BULK.has(i.date)).map(i => ({ it: i, days: Math.round((new Date(i.date + "T12:00:00") - new Date(i.started + "T12:00:00")) / 864e5) })).filter(x => x.days >= RULE.COMPANY && x.days <= RULE.COMPANY_MAX).sort((a, b) => b.days - a.days)[0] || null;
+    cards.push({ id: "long", name: _("Long company"), kind: "computed", interest: ok(!!lc, !startData ? NODATA : _("no title took between {n} days and two years from its first progress to its finish", { n: RULE.COMPANY })), bg: () => TINT.coral, body: () => {
+      const t = cardTop(_n("{n} day", "{n} days", lc.days), _("from the first progress to the finish"), { eyebrow: _("Long company"), count: lc.days });
+      return t.svg + feature(lc.it, t.y + 56, [titleRow(lc.it.title), line(who(lc.it)), { gap: 20 }, line(_("started {date}", { date: fy(lc.it.started) }), 34, INK), line(_("finished {date}", { date: fy(lc.it.date) }), 34, INK)], 300, 420);
+    } });
+    // For next year: what the member saved to the wishlist this year, the last card before the outro
+    const sv = D.saved, nextOk = !!sv && sv.n >= RULE.SAVED;
     const w = D.waiting;
-    cards.push({ id: "waiting", name: _("Unfinished business"), kind: "computed", interest: finOk ? { ok: false, reason: _("Finally takes its place; show both if you like") } : ok(!!w, _("wishlist history is not public here")), bg: () => TINT.coral, body: () => {
-      const t = cardTop(_n("{n} day", "{n} days", w.days), _("on your wishlist, and counting"), { eyebrow: _("Unfinished business"), count: w.days });
+    cards.push({ id: "waiting", name: _("Still on the list"), kind: "computed", interest: finOk ? { ok: false, reason: _("Finally takes its place; show both if you like") } : nextOk ? { ok: false, reason: _("For next year takes its place; show both if you like") } : ok(!!w, _("wishlist history is not public here")), bg: () => TINT.coral, body: () => {
+      const t = cardTop(_n("{n} day", "{n} days", w.days), w.since ? _("on your wishlist since {date}", { date: fy(w.since) }) : _("on your wishlist, and counting"), { eyebrow: _("Still on the list"), count: w.days });
       return t.svg + feature(w, t.y + 56, [titleRow(w.title), { gap: 20 }, line(_("Maybe {year}.", { year: Y + 1 }), 34, INK)], 300, 420);
     } });
     const byDay = {}; S.items.forEach(i => (byDay[i.date] = byDay[i.date] || []).push(i)); const day = Object.entries(byDay).filter(([d]) => !BULK.has(d)).sort((a, b) => b[1].length - a[1].length)[0];
@@ -630,9 +699,54 @@
       const counts = [[R.likes, _n("{n} like", "{n} likes", R.likes)], [R.boosts, _n("{n} boost", "{n} boosts", R.boosts)], [R.replies, _n("{n} reply", "{n} replies", R.replies)]].filter(c => c[0] > 0).map(c => c[1]).join(" · ");
       return wordsBody({ it: R.item, words: R, caption: _("Most reacted"), meta: counts });
     } });
+    // Your list: the collection made this year whose post got the most likes and boosts, as the server found it for this
+    // audience; counts only, as on Most reacted
+    const L = D.liked_list, ln = L ? L.likes + L.boosts : 0;
+    cards.push({ id: "list", name: _("Your list"), kind: "computed", nav: L ? { url: L.url, label: _("View collection"), icon: "fa-list" } : null, interest: ok(L && ln >= RULE.LIST, L === undefined ? NODATA : !L ? _("no likes or boosts on a collection you made this year") : _n("your most liked collection has {n} like or boost, under {min}", "your most liked collection has {n} likes and boosts, under {min}", ln, { min: RULE.LIST })), bg: () => TINT.coral, body: () => {
+      const counts = [[L.likes, _n("{n} like", "{n} likes", L.likes)], [L.boosts, _n("{n} boost", "{n} boosts", L.boosts)], [L.replies, _n("{n} reply", "{n} replies", L.replies)]].filter(c => c[0] > 0).map(c => c[1]).join(" · ");
+      const t = cardTop(L.title, counts, { eyebrow: _("Your list"), max: 96 }), y0 = t.y + 70, g = coverGrid(L.items, y0, 900 + DY - y0 - 60, 300), more = L.total - g.n;
+      return t.svg + g.svg + (more > 0 ? T(1000, g.bottom + 46, `+${more}`, 34, { fill: MUTED, weight: 700, anchor: "end", cls: "fade", d: 1000 }) : "");
+    } });
+    cards.push({ id: "next", name: _("For next year"), kind: "computed", interest: ok(nextOk, !sv ? NODATA : _("only {n} saved to the wishlist this year, under {min}", { n: sv.n, min: RULE.SAVED })), bg: () => TINT.blue, body: () => {
+      const t = cardTop(_n("{n} title", "{n} titles", sv.n), _("saved to your wishlist this year"), { eyebrow: _("For {year}", { year: Y + 1 }), count: sv.n });
+      const y0 = t.y + 70, g = coverGrid(sv.items, y0, 900 + DY - y0 - 60, 300), more = sv.n - g.n;
+      return t.svg + g.svg + (more > 0 ? T(1000, g.bottom + 46, `+${more}`, 34, { fill: MUTED, weight: 700, anchor: "end", cls: "fade", d: 1000 }) : "");
+    } });
+    // First and last: the title that opened the year and the one that closed it, shown near the end so the deck closes as the
+    // year did. Two finishes on one day have no order (a bulk day least of all), so such a first or last day leaves the card
+    // out: the next day's title is not the first one
+    const fl = (() => { const t = S.items; if (!t.length) return null; const a = t.filter(i => i.date === t[0].date), b = t.filter(i => i.date === t[t.length - 1].date); return a.length === 1 && b.length === 1 && a[0] !== b[0] ? { a: a[0], b: b[0] } : null; })();
+    const yearOver = Y < new Date().getFullYear();
+    cards.push({ id: "firstlast", name: _("First and last"), kind: "computed", interest: ok(n >= RULE.FIRSTLAST && fl, n < RULE.FIRSTLAST ? _("fewer than {n} titles this year", { n: RULE.FIRSTLAST }) : _("the first or the last day has more than one title")), bg: () => TINT.paper, body: () => {
+      const t = cardTop(_("{start} to {end}", { start: fmtDate(fl.a.date), end: fmtDate(fl.b.date) }), yearOver ? _("The title that opened your year, and the one that closed it") : _("The title that opened your year, and the most recent one"), { eyebrow: _("First and last"), max: 96 });
+      return t.svg + duo(t.y + 110, fl.a, _("Opened with"), fl.b, yearOver ? _("Closed with") : _("Most recent"));
+    } });
+    // Old friends: the creator of a title new to the member this year whose titles the member first finished in the most
+    // different years, as the server found them
+    const OF = D.old_friends, of0 = (OF || []).map(f => ({ f, now: S.items.find(i => i.url === f.now) })).find(x => x.f.first && x.now) || null;
+    cards.push({ id: "oldfriends", name: _("Old friends"), kind: "computed", interest: ok(!!of0, !OF ? NODATA : _("no creator of this year's titles has titles in {n} different years", { n: RULE.FRIEND_YEARS })), bg: () => TINT.green, body: () => {
+      const f = of0.f, yrs = f.years, t = cardTop(f.name, _("a title of theirs in {n} different years, since {year}", { n: yrs.length, year: yrs[0] }), { eyebrow: _("Old friends"), max: 96 });
+      // a dot for each year from the first to this one, large where a title of theirs was new to the member
+      const span = Y - yrs[0] + 1, pitch = Math.min(120, (920 - 44) / (span - 1)), r = Math.min(22, pitch * 0.36), ty = t.y + 90, has = new Set(yrs), x0 = 80 + r;
+      let strip = `<line x1="${x0}" y1="${ty}" x2="${x0 + (span - 1) * pitch}" y2="${ty}" stroke="${LINE}" stroke-width="4"/>`;
+      for (let j = 0; j < span; j++) { const on = has.has(yrs[0] + j); strip += G("pop", 300 + j * Math.min(80, 900 / span), `<circle cx="${x0 + j * pitch}" cy="${ty}" r="${on ? r : r * 0.45}" fill="${on ? LOGO.green : "#fff"}" stroke="${on ? LOGO.green : LINE}" stroke-width="3"/>`); }
+      strip += T(80, ty + r + 46, yrs[0], 34, { fill: MUTED }) + T(x0 + (span - 1) * pitch + r, ty + r + 46, Y, 34, { fill: MUTED, anchor: "end" });
+      return t.svg + strip + duo(ty + r + 136, f.first, _("First, in {year}", { year: f.first.year }), of0.now, _("This year"));
+    } });
+    // Languages on screen: the first language of each film and series, named by the browser in the page language
+    const langName = (() => { let dn = null; try { dn = new Intl.DisplayNames([D.lang || document.documentElement.lang || "en"], { type: "language" }); } catch (e) { dn = null; } return c => { try { const s = dn && dn.of(c); return s && s !== c ? s : c.toUpperCase(); } catch (e) { return c.toUpperCase(); } }; })();
+    const langData = S.items.some(i => "lang" in i), screen = S.items.filter(i => i.lang), byLang = {};
+    screen.forEach(i => { (byLang[i.lang] = byLang[i.lang] || []).push(i); });
+    const langs = Object.entries(byLang).map(([c, its]) => ({ c, k: its.length })).sort((a, b) => b.k - a.k || a.c.localeCompare(b.c));
+    cards.push({ id: "langs", name: _("Languages on screen"), kind: "computed", interest: ok(screen.length >= RULE.LANG_TITLES && langs.length >= RULE.LANGS, !langData ? NODATA : screen.length < RULE.LANG_TITLES ? _("fewer than {n} films and series with a known language", { n: RULE.LANG_TITLES }) : _("fewer than {n} languages on screen this year", { n: RULE.LANGS })), bg: () => TINT.blue, body: () => {
+      const rows = langs.slice(0, 6), more = langs.length - rows.length, mx = rows[0].k;
+      const t = cardTop(_n("{n} language", "{n} languages", langs.length), _("in the films and series of your year"), { eyebrow: _("Languages on screen"), count: langs.length }), y0 = t.y + 60, pitch = Math.min(112, Math.floor((840 + DY - y0) / (rows.length + (more > 0 ? 1 : 0))));
+      return t.svg + rows.map((r, k) => { const y = y0 + k * pitch, bw = 40 + r.k / mx * 400; return G("growx", 200 + k * 70, `<rect x="80" y="${y}" width="${bw}" height="46" rx="12" fill="${k ? "#c3d9e8" : LOGO.blue}"/>`) + pairT(80 + bw + 20, y + 34, r.k, langName(r.c), 500 + k * 70); }).join("")
+        + (more > 0 ? T(80, y0 + rows.length * pitch + 34, _n("and {n} other language", "and {n} other languages", more), 34, { fill: MUTED, cls: "fade", d: 900 }) : "");
+    } });
     return cards;
   }
-  function outro() { return { id: "outro", name: _("Outro"), kind: "computed", interest: { ok: true }, footInk: true, bg: () => TINT.own2, body: () => `${piece(`translate(35 ${1115 + DY}) scale(0.9 -0.9)`, TINT.piece2, PIECE.piece, 60, 60)}${T(80, 520 + DY / 2, _("See you in"), 120, { weight: 800, ls: -3.6, cls: "rise", d: 100 })}${T(80, 660 + DY / 2, Y + 1, 120, { fill: PRIMARY, weight: 800, ls: -3.6, cls: "rise", d: 250 })}${T(80, 750 + DY / 2, D.member.url, 34, { fill: MUTED, cls: "fade", d: 400 })}` }; }
+  function outro() { return { id: "outro", name: _("Outro"), kind: "computed", interest: { ok: true }, footInk: true, bg: () => TINT.own2, body: () => `${piece(`translate(35 ${1115 + DY}) scale(0.9 -0.9)`, TINT.piece2, PIECE.piece, 60, 60)}${_("See you in|{year}", { year: Y + 1 }).split("|").slice(0, 2).map((l, k) => T(80, 520 + DY / 2 + k * 140, l, 120, { fill: l.includes(String(Y + 1)) ? PRIMARY : INK, weight: 800, ls: -3.6, cls: "rise", d: 100 + k * 150 })).join("")}${T(80, 750 + DY / 2, D.member.url, 34, { fill: MUTED, cls: "fade", d: 400 })}` }; }
 
   // ---------- made cards: top N as a collection ----------
   // the deck starts from the member's default post visibility; the server keeps the member's choices
@@ -773,7 +887,7 @@
     const by = id => c.find(k => k.id === id);
     const tc = TREND.cards(TR, UI);
     const xb = id => x.find(k => k.id === id);
-    return ordered([by("intro"), by("covers"), by("shelves"), tc.yoy, by("busiest"), by("biggest"), by("top"), ...c.filter(k => k.id.startsWith("best-")), by("quiet"), by("disagree"), by("streak"), by("weeks"), xb("marathonday"), by("era"), tc.taste, by("people"), xb("tags"), ...s, ...madeCards(), xb("versus"), xb("again"), xb("finally"), xb("waiting"), xb("essay"), xb("reacted"), tc.bests, outro()].filter(Boolean));
+    return ordered([by("intro"), by("covers"), by("shelves"), tc.yoy, by("busiest"), by("biggest"), by("top"), ...c.filter(k => k.id.startsWith("best-")), by("quiet"), by("disagree"), by("streak"), by("weeks"), xb("marathonday"), by("era"), xb("langs"), tc.taste, by("people"), xb("oldfriends"), xb("tags"), ...s, ...madeCards(), xb("versus"), xb("again"), xb("long"), xb("finally"), xb("waiting"), xb("essay"), xb("reacted"), xb("list"), tc.bests, xb("firstlast"), xb("next"), outro()].filter(Boolean));
   }
   // one visibility for the whole page; a card is only shown or hidden, and a card the rules reject starts hidden with its reason
   const REOPEN = "wr-reopen";
@@ -810,14 +924,16 @@
     if (OWNER) {
       const hub = $("hub"); hub.classList.toggle("arranging", arranging);
       const mv = (c, k) => FIXED.has(c.id) ? `<span class="pin"><i class="fa-solid fa-thumbtack"></i> ${esc(c.id === "intro" ? _("always first") : _("always last"))}</span>` : `<button type="button" class="outline" data-mv="-1" aria-label="${esc(_("Move {name} earlier", { name: c.name }))}"${k === 0 ? " disabled" : ""}><i class="fa-solid fa-arrow-left"></i></button><button type="button" class="outline" data-mv="1" aria-label="${esc(_("Move {name} later", { name: c.name }))}"${k === mid.length - 1 ? " disabled" : ""}><i class="fa-solid fa-arrow-right"></i></button>`;
-      // every card in deck order: a hidden one is dimmed with its reason, and the eye on a tile hides or shows that card; Arrange moves only the shown ones
+      // the shown cards in deck order as tiles, with an eye that hides the card; the hidden ones as rows in one collapsed group
+      // under the grid, each with its reason and an eye that shows it; Arrange moves only the shown ones
       const eye = c => { const label = c.hidden ? _("Show this card") : _("Hide this card"); return `<button type="button" class="eye" data-eye="${c.id}" title="${esc(label)}" aria-label="${esc(label)}: ${esc(c.name)}"><i class="fa-solid ${c.hidden ? "fa-eye-slash" : "fa-eye"}"></i></button>`; };
-      hub.innerHTML = (arranging ? shown : cards).map(c => arranging
+      hub.innerHTML = shown.map(c => arranging
         ? `<div class="ht" data-id="${c.id}"${FIXED.has(c.id) ? "" : ` draggable="true"`}><div class="go">${c.svg}<span>${esc(c.name)}</span></div><div class="mv">${mv(c, mid.indexOf(c))}</div></div>`
-        : c.hidden
-          ? `<div class="ht off" data-id="${c.id}"><div class="go">${c.svg}<span>${esc(c.name)}</span><small>${esc(c.why)}</small></div>${eye(c)}</div>`
-          : `<div class="ht" data-id="${c.id}"><a href="#${c.id}" class="go" data-i="${shown.indexOf(c)}">${c.svg}<span>${esc(c.name)}</span></a>${eye(c)}</div>`).join("")
+        : `<div class="ht" data-id="${c.id}"><a href="#${c.id}" class="go" data-i="${shown.indexOf(c)}">${c.svg}<span>${esc(c.name)}</span></a>${eye(c)}</div>`).join("")
         + (arranging ? "" : `<button class="make" type="button" id="wr-make"><div class="tile"><i class="fa-solid fa-plus"></i></div><span>${esc(_("Make a card"))}</span></button>`);
+      $("hid").hidden = arranging || !hid.length;
+      $("hidsum").textContent = _("Hidden cards ({n})", { n: hid.length });
+      $("hidrows").innerHTML = hid.map(c => `<div class="hr" data-id="${c.id}"><div class="tx"><strong>${esc(c.name)}</strong><small>${esc(c.why)}</small></div>${eye(c)}</div>`).join("");
       $("hubsub").textContent = arranging ? _("Drag a card to a new place, or use its arrows. The intro stays first and the outro last.") : _("Hide or show a card with its eye, change the order with Arrange, or make your own with the plus.");
       // the switch at the top says who sees the page; the count belongs to the grid below it
       $("visnote").textContent = PAGEVIS[AUD].note;
@@ -841,7 +957,7 @@
     [...deck.children].forEach(el => { const c = shown[+el.dataset.i]; if (OWNER) el.querySelector("[data-share]").onclick = () => openPublish(c.id); el.querySelector("[data-dl]").onclick = () => downloadPng(c); el.querySelector("[data-link]").onclick = () => copyLink(D.page_url + "#" + c.id); });
     [...$("dots").children].forEach(b => b.onclick = () => { start(); go(+b.dataset.i); });
     // the eye keeps the keyboard where it was after the grid is drawn again
-    if (OWNER) [...$("hub").querySelectorAll("[data-eye]")].forEach(b => b.onclick = () => { const id = b.dataset.eye, c = cards.find(x => x.id === id); setHidden(id, !c.hidden); const again = $("hub").querySelector(`[data-eye="${id}"]`); if (again) again.focus(); });
+    if (OWNER) [...$("editdlg").querySelectorAll("[data-eye]")].forEach(b => b.onclick = () => { const id = b.dataset.eye, c = cards.find(x => x.id === id); setHidden(id, !c.hidden); const again = $("editdlg").querySelector(`[data-eye="${id}"]`); if (again && again.offsetParent) again.focus(); else $("hidsum").focus(); });
     state.cards = cards; state.shown = shown;
     // while a job's result is not cached yet (D.warming), its cards are missing, so this list is not saved for visitors
     if (OWNER && !D.warming && JSON.stringify(shown.map(c => c.id)) !== savedShown) saveDeck();

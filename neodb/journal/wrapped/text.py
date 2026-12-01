@@ -43,7 +43,7 @@ TEXT = [
     # Translators: {nth} is an English ordinal such as tenth; use {n}, the number, instead
     # xgettext:no-python-brace-format
     gettext_noop("your {nth} year on NeoDB"),
-    gettext_noop(", with marks back to {year}"),
+    gettext_noop("your marks go back to {year}"),
     gettext_noop("no earlier years in the data"),
     gettext_noop("Your biggest year ever"),
     gettext_noop("Your biggest year in {n} years"),
@@ -65,9 +65,7 @@ TEXT = [
     gettext_noop("earlier years, {start} to {end}"),
     gettext_noop("earlier years"),
     gettext_noop("{year} by shelf"),
-    gettext_noop("first year, not compared"),
     gettext_noop("bulk days, left out"),
-    gettext_noop("the full year"),
     gettext_noop("Personal bests"),
     gettext_noop("no record broken against the years since {year}"),
     gettext_noop("Three records"),
@@ -84,7 +82,9 @@ TEXT = [
     gettext_noop("too few titles to compare"),
     # xgettext:no-python-format
     gettext_noop("{shelf} went from {a}% to {b}%"),
+    # xgettext:no-python-brace-format
     gettext_noop("of your year so far, against your average since {year}"),
+    # xgettext:no-python-brace-format
     gettext_noop("of your year, against your average since {year}"),
     gettext_noop("{shelf}, share of each year"),
     gettext_noop("other shelves"),
@@ -100,12 +100,14 @@ TEXT = [
     gettext_noop("Your year in covers"),
     gettext_noop("only in a small year, under {n} titles"),
     gettext_noop("Shelves"),
+    # Translators: a count beside its name on a bar, as in "18 books"; put {name} first where the name comes first
+    gettext_noop("{n} {name}"),
     gettext_noop("Completed"),
     gettext_noop("{n} marked in bulk on {date}"),
     gettext_noop("{n} dropped, not counted"),
     gettext_noop("Busiest month"),
     gettext_noop("{month} is only {x} times the monthly mean, under 1.6"),
-    gettext_noop("{n} titles in one month; {month} was the quietest with {quiet}"),
+    gettext_noop("{n} titles in one month"),
     # xgettext:no-python-format
     gettext_noop("{n} read this year, {pct}% of everything"),
     # xgettext:no-python-format
@@ -128,22 +130,22 @@ TEXT = [
     gettext_noop("fewer than three rated titles"),
     gettext_noop("the shelf cards take its place; show it if you like"),
     gettext_noop("Top {shelf}"),
-    gettext_noop(
-        "{n} titles got five stars; here are ten, the ones you wrote about first"
-    ),
+    gettext_noop("{n} titles got five stars"),
     gettext_noop("{n} favourites"),
     gettext_noop("The highest marks"),
     gettext_noop("Quiet favourite"),
     gettext_noop("your favourites all have 20 or more marks here"),
     gettext_noop("no top mark to pick from"),
     gettext_noop("The quiet favourite"),
-    gettext_noop("from you, and no other mark on {site}."),
+    # xgettext:no-python-brace-format
+    gettext_noop("only you marked on {site}"),
     gettext_noop("{site} {value}"),
     gettext_noop("Where you disagreed"),
     gettext_noop(
         "no rating {gap} points (of 10) from the site average on a title with {n} or more marks"
     ),
     gettext_noop("Against the grain"),
+    gettext_noop("A taste of your own"),
     gettext_noop("The disappointment"),
     gettext_noop("The surprise"),
     gettext_noop(
@@ -193,7 +195,7 @@ TEXT = [
         "Half your year was made before {year}, and {pct}% came out in the last three years."
     ),
     gettext_noop("{d}s"),
-    gettext_noop("the decade of {year}"),
+    gettext_noop("Half your year was made before {year}."),
     gettext_noop("titles by decade of release"),
     gettext_noop("People"),
     gettext_noop("nobody appears on two titles"),
@@ -218,12 +220,10 @@ TEXT = [
     gettext_noop("View profile"),
     gettext_noop("Who got there first"),
     gettext_noop("too few shared titles with dates"),
-    gettext_noop("times someone you follow finished a title after you did"),
+    gettext_noop("someone you follow finished a title after you did"),
     gettext_noop("Most followed"),
     gettext_noop("{n} of them came after you"),
-    gettext_noop("times you came after someone,"),
     gettext_noop("times you came after someone"),
-    gettext_noop("most often after {name}"),
     gettext_noop("Off the beaten path"),
     gettext_noop("no mark counts"),
     # xgettext:no-python-format
@@ -250,6 +250,7 @@ TEXT = [
     gettext_noop("Part of the year"),
     gettext_noop("the instance totals are not ready yet"),
     gettext_noop("finished this title, more than any other"),
+    # xgettext:no-python-brace-format
     gettext_noop("{site} in {year}"),
     gettext_noop("The most finished"),
     gettext_noop("You were one of them."),
@@ -257,9 +258,25 @@ TEXT = [
     gettext_noop("Ahead of the pack"),
     gettext_noop("below the median this year, so this card stays quiet"),
     gettext_noop("the instance percentile is not ready yet"),
+    gettext_noop("What you brought here"),
+    gettext_noop("only {a} added and {b} improved this year, each under {min}"),
+    gettext_noop("and {n} improved"),
+    gettext_noop("and {n} added"),
+    gettext_noop("on {site} this year"),
     gettext_noop(
-        "of active members on {site} completed fewer titles than you this year"
+        "NeoDB is open source. Contributions like yours keep it free, open and good to use. Thank you."
     ),
+    gettext_noop("starts hidden for the public; show it if you like"),
+    gettext_noop("Your own work"),
+    gettext_noop("no title is verified as your work"),
+    gettext_noop("your work has {n} marks, under {min}"),
+    gettext_noop("have marked your work on {site}"),
+    gettext_noop("on the titles you made, on {site}"),
+    gettext_noop("Thank you for making it."),
+    gettext_noop("Thank you for making them."),
+    # xgettext:no-python-format
+    gettext_noop("Top {pct}%"),
+    gettext_noop("of active members on {site}, by titles completed this year"),
     gettext_noop("the median member"),
     gettext_noop("you"),
     gettext_noop("fewer titles"),
@@ -268,7 +285,6 @@ TEXT = [
     gettext_noop("Year over year takes its place with five or more years of marks"),
     gettext_noop("no previous year on record"),
     gettext_noop("{last}: {a}. {year}: {b}."),
-    gettext_noop("{year}, in each shelf's colour"),
     gettext_noop("{date}, {year}"),
     gettext_noop("{n} years"),
     gettext_noop("over a year"),
@@ -281,7 +297,17 @@ TEXT = [
     gettext_noop("Waited longest"),
     gettext_noop("saved {date}"),
     gettext_noop("finished {date}"),
-    gettext_noop("Unfinished business"),
+    gettext_noop("Still on the list"),
+    gettext_noop("For next year takes its place; show both if you like"),
+    gettext_noop("on your wishlist since {date}"),
+    # a deck stored before the date was kept
+    gettext_noop("on your wishlist, and counting"),
+    gettext_noop("Long company"),
+    gettext_noop(
+        "no title took between {n} days and two years from its first progress to its finish"
+    ),
+    gettext_noop("from the first progress to the finish"),
+    gettext_noop("started {date}"),
     gettext_noop("Once more"),
     gettext_noop("no title finished again this year"),
     gettext_noop("first finished {date}"),
@@ -294,7 +320,6 @@ TEXT = [
     gettext_noop("Update now"),
     gettext_noop("Finally takes its place; show both if you like"),
     gettext_noop("wishlist history is not public here"),
-    gettext_noop("on your wishlist, and counting"),
     gettext_noop("Maybe {year}."),
     gettext_noop("Marathon day"),
     gettext_noop("no day with four or more marks"),
@@ -319,8 +344,34 @@ TEXT = [
     gettext_noop("View post"),
     gettext_noop("no likes or boosts on your comments, notes or reviews this year"),
     gettext_noop("it is the same text as The essay"),
+    gettext_noop("Your list"),
+    gettext_noop("View collection"),
+    gettext_noop("no likes or boosts on a collection you made this year"),
+    gettext_noop("For next year"),
+    gettext_noop("only {n} saved to the wishlist this year, under {min}"),
+    gettext_noop("saved to your wishlist this year"),
+    gettext_noop("For {year}"),
+    gettext_noop("First and last"),
+    gettext_noop("fewer than {n} titles this year"),
+    gettext_noop("the first or the last day has more than one title"),
+    gettext_noop("The title that opened your year, and the one that closed it"),
+    gettext_noop("The title that opened your year, and the most recent one"),
+    gettext_noop("Opened with"),
+    gettext_noop("Closed with"),
+    gettext_noop("Most recent"),
+    gettext_noop("Old friends"),
+    gettext_noop("no creator of this year's titles has titles in {n} different years"),
+    gettext_noop("a title of theirs in {n} different years, since {year}"),
+    gettext_noop("First, in {year}"),
+    gettext_noop("This year"),
+    gettext_noop("Languages on screen"),
+    gettext_noop("fewer than {n} films and series with a known language"),
+    gettext_noop("fewer than {n} languages on screen this year"),
+    gettext_noop("in the films and series of your year"),
+    gettext_noop("this deck's card data was stored before this card existed"),
     gettext_noop("Outro"),
-    gettext_noop("See you in"),
+    # Translators: two lines, split at the bar; the line with {year} is drawn in colour
+    gettext_noop("See you in|{year}"),
     gettext_noop("Could not save the deck; try again"),
     gettext_noop("My pick"),
     gettext_noop(
@@ -358,6 +409,7 @@ TEXT = [
     gettext_noop("Arrange"),
     gettext_noop("Show this card"),
     gettext_noop("Back to the default order"),
+    gettext_noop("Hidden cards ({n})"),
     gettext_noop("titles completed"),
     gettext_noop("days with something logged"),
     gettext_noop("average rating, of 10"),
@@ -488,6 +540,7 @@ PLURALS = [
         n,
     ),
     lambda n: ngettext("{n} title so far", "{n} titles so far", n),
+    lambda n: ngettext("{n} title in total", "{n} titles in total", n),
     lambda n: ngettext("{n} title this year", "{n} titles this year", n),
     lambda n: ngettext("{n} title", "{n} titles", n),
     lambda n: ngettext(
@@ -507,9 +560,10 @@ PLURALS = [
         "the busiest month has {n} titles, under {min}",
         n,
     ),
+    # xgettext:no-python-brace-format
     lambda n: ngettext(
-        "from you, and only {n} other mark on {site}.",
-        "from you, and only {n} other marks on {site}.",
+        "only you and {n} other marked on {site}",
+        "only you and {n} others marked on {site}",
         n,
     ),
     lambda n: ngettext("{n} day", "{n} days", n),
@@ -535,6 +589,20 @@ PLURALS = [
     lambda n: ngettext("{n} like", "{n} likes", n),
     lambda n: ngettext("{n} boost", "{n} boosts", n),
     lambda n: ngettext("{n} reply", "{n} replies", n),
+    lambda n: ngettext("{n} title added", "{n} titles added", n),
+    lambda n: ngettext("{n} title improved", "{n} titles improved", n),
+    lambda n: ngettext(
+        "{n} mark from other people since", "{n} marks from other people since", n
+    ),
+    lambda n: ngettext("{n} time", "{n} times", n),
+    lambda n: ngettext("{n} episode this year", "{n} episodes this year", n),
+    lambda n: ngettext("{n} language", "{n} languages", n),
+    lambda n: ngettext("and {n} other language", "and {n} other languages", n),
+    lambda n: ngettext(
+        "your most liked collection has {n} like or boost, under {min}",
+        "your most liked collection has {n} likes and boosts, under {min}",
+        n,
+    ),
     lambda n: ngettext(
         "your most reacted text has {n} like or boost, under {min}",
         "your most reacted text has {n} likes and boosts, under {min}",

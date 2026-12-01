@@ -8,8 +8,9 @@ Every query is batched: the number of queries does not grow with the number of t
 
 import datetime
 import logging
+import re
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
 from typing import Any
@@ -24,16 +25,29 @@ from django.db.models import (
     Min,
     Window,
 )
-from django.db.models.functions import RowNumber
+from django.db.models.functions import Lower, RowNumber
 from django.urls import reverse
 
 from catalog.models import (
+    Album,
+    Edition,
+    Game,
     Item,
+    ItemCredit,
+    Movie,
+    Performance,
+    PerformanceProduction,
+    Podcast,
     PodcastEpisode,
     TVEpisode,
+    TVSeason,
+    TVShow,
+    VerifiedCreator,
     item_content_types,
+    user_owned_claims_q,
 )
 from common.models import SiteConfig
+from common.models.lang import normalize_language
 from takahe.models import Identity as TakaheIdentity
 from takahe.models import Post as TakahePost
 from takahe.utils import Takahe
@@ -57,6 +71,7 @@ from journal.models import (
 from .base import (
     BULK_DAY,
     CATEGORIES,
+    CREDIT_ROLES,
     _card_item,
     _category_of,
     _credits,
@@ -102,6 +117,84 @@ GONE_POST_STATES = ("deleted", "deleted_fanned_out")
 
 # the Most reacted card reads the texts of its ranking this many at a time
 REACTED_BATCH = 50
+
+
+# the For next year and What you brought here cards draw at most this many covers
+SAVED_ITEMS = 8
+BROUGHT_ITEMS = 8
+# the Your own work card lists at most this many titles
+OWN_WORK_ITEMS = 3
+# the Your list card draws at most this many covers, and needs this many titles to draw
+LIST_ITEMS = 8
+LIST_ITEMS_MIN = 3
+
+
+# What you brought here counts the types a member puts on a shelf: not an episode, a work or a person,
+# which a fetch creates beside the title it was asked for
+BROUGHT_MODELS = (
+    Edition,
+    Movie,
+    TVShow,
+    TVSeason,
+    Album,
+    Game,
+    Podcast,
+    Performance,
+    PerformanceProduction,
+)
+
+
+# What you brought here also counts the titles a member improved by hand. The audit log names the member on
+# every change a fetch they started makes, so a field edit counts only when no such action of theirs on that
+# title came just before it: these keys mark a refetch, a match of a new source, a merge and the like
+EDIT_MARKERS = [
+    "!refetch",
+    "!match",
+    "!unmatch",
+    "!merged",
+    "!merged_from",
+    "!unmerged",
+    "!split",
+    "!recast",
+]
+# fields the site sets itself, not an editor
+EDIT_SYSTEM_FIELDS = ["work", "merged_to_item"]
+EDIT_AFTER_MARKER = datetime.timedelta(minutes=15)
+EDIT_BEFORE_MARKER = datetime.timedelta(minutes=1)
+
+
+# Old friends: a creator needs titles first finished in this many different years, and the card data
+# keeps this many creators
+OLD_FRIEND_YEARS = 3
+OLD_FRIENDS_MAX = 3
+# the credit roles of a creator, as the People card sorts them: every role it knows but the actors
+OLD_FRIEND_ROLES = [r for r, kind in CREDIT_ROLES.items() if kind != "actor"]
+
+
+# Languages on screen: the sources name the Chinese varieties unevenly ("zh" for a Cantonese film, "cn",
+# "粤语", "汉语普通话"), so the card counts them as one language, never as two by mistake
+_ZH_CODES = {"zh", "cmn", "yue", "cn", "nan", "wuu", "hak"}
+_ZH_WORDS = (
+    "汉语",
+    "漢語",
+    "普通话",
+    "普通話",
+    "国语",
+    "國語",
+    "粤语",
+    "粵語",
+    "广州话",
+    "廣州話",
+    "闽南",
+    "閩南",
+    "沪语",
+    "滬語",
+    "潮汕",
+    "客家",
+    "方言",
+)
+# a film without speech, or a value that says only that the language is not known
+_NO_LANGUAGE = {"x", "xx", "zxx", "und", "mul", "mis"}
 
 
 def _first_ranks(owner: APIdentity, ids: list[int]) -> dict[int, int]:
@@ -153,6 +246,55 @@ def _done_before(
         if earlier:
             out[item_id] = (len(earlier), earlier[0].isoformat())
     return out
+
+
+def _started(
+    owner: APIdentity,
+    ids: list[int],
+    when: dict[int, datetime.datetime],
+    tz: ZoneInfo,
+) -> dict[int, str]:
+    """The day each title of the year was begun: its first PROGRESS entry in the shelf log before the
+    finish. Many titles begun on one day are an import, as with finishes, and are left out: every title
+    the member began that day counts, finished this year or not. The entries take the visibility of the
+    member's current mark, as the title does."""
+    first: dict[int, datetime.datetime] = {}
+    for item_id, ts in ShelfLogEntry.objects.filter(
+        owner=owner, item_id__in=ids, shelf_type=ShelfType.PROGRESS
+    ).values_list("item_id", "timestamp"):
+        if ts < when[item_id] and (item_id not in first or ts < first[item_id]):
+            first[item_id] = ts
+    if not first:
+        return {}
+    days = {i: ts.astimezone(tz).date() for i, ts in first.items()}
+    begun: dict[datetime.date, set[int]] = defaultdict(set)
+    margin = datetime.timedelta(days=1)
+    for item_id, ts in ShelfLogEntry.objects.filter(
+        owner=owner,
+        shelf_type=ShelfType.PROGRESS,
+        timestamp__gte=min(first.values()) - margin,
+        timestamp__lte=max(first.values()) + margin,
+    ).values_list("item_id", "timestamp"):
+        begun[ts.astimezone(tz).date()].add(item_id)
+    return {i: d.isoformat() for i, d in days.items() if len(begun[d]) <= BULK_DAY}
+
+
+def _screen_language(item: Item) -> str | None:
+    """The first language of a film or a series, as a base code, or None when it has none the card can
+    name. Only films and series: a book's language is its edition's, a game lists every language it
+    supports, and the other shelves carry none."""
+    if str(item.category) not in ("movie", "tv"):
+        return None
+    langs = getattr(item, "language", None)
+    if not isinstance(langs, list) or not langs:
+        return None
+    v = normalize_language(str(langs[0])) or ""
+    code = v.split("-")[0]
+    if code in _ZH_CODES or any(w in v for w in _ZH_WORDS):
+        return "zh"
+    if code in _NO_LANGUAGE or not re.fullmatch(r"[a-z]{2,3}", code):
+        return None
+    return code
 
 
 def _mark_vis(owner: APIdentity, item_ids: set[int]) -> dict[int, int]:
@@ -208,12 +350,11 @@ def _activity(
     return out
 
 
-def _history(
-    owner: APIdentity, level: int, year: int, tz: ZoneInfo, ctypes: dict[int, str]
-) -> tuple[dict[str, Any] | None, dict[str, int]]:
-    """Per year and month: titles on ordinary days (m), on bulk days (b), by shelf (c), days with
-    a finished title (d), and rated (r), five-star (f) and grade sum (g) by the completion date."""
-    rows = list(
+def _earlier(
+    owner: APIdentity, level: int, year: int, tz: ZoneInfo
+) -> list[tuple[int, datetime.datetime, int]]:
+    """Every title finished before the year at this level: its id, when, and its type."""
+    return list(
         _members()
         .filter(
             owner=owner,
@@ -223,6 +364,19 @@ def _history(
         )
         .values_list("item_id", "created_time", "item__polymorphic_ctype_id")
     )
+
+
+def _history(
+    owner: APIdentity,
+    level: int,
+    year: int,
+    tz: ZoneInfo,
+    ctypes: dict[int, str],
+    rows: list[tuple[int, datetime.datetime, int]],
+) -> tuple[dict[str, Any] | None, dict[str, int]]:
+    """Per year and month: titles on ordinary days (m), on bulk days (b), by shelf (c), days with
+    a finished title (d), and rated (r), five-star (f) and grade sum (g) by the completion date.
+    ``rows``: the titles finished before the year, from ``_earlier``."""
     grades = _grades(owner, [r[0] for r in rows], level)
     per_day: dict[datetime.date, int] = defaultdict(int)
     local = []
@@ -614,6 +768,104 @@ def _reacted(
     return out
 
 
+def _liked_list(
+    owner: APIdentity,
+    levels: Sequence[int],
+    start: datetime.datetime,
+    end: datetime.datetime,
+) -> dict[int, dict[str, Any] | None]:
+    """For each level, the collection the member made in the year whose post got the most likes and boosts
+    there, with the first of its titles. The collections and their posts are read once for all the levels.
+
+    As for Most reacted: a collection counts with its latest post and the counts that post keeps, who
+    reacted is never read, a deleted post does not count, and a collection counts at a level only when both
+    it and its post are visible there. Who features a collection on their profile is not read at all. A
+    collection with fewer than LIST_ITEMS_MIN titles to draw (one built from a search has none) gives way
+    to the next. None for a level where no collection has a like or a boost."""
+    out: dict[int, dict[str, Any] | None] = dict.fromkeys(levels)
+    made = list(
+        Collection.objects.filter(
+            owner=owner,
+            created_time__gte=start,
+            created_time__lt=end,
+            visibility__lte=max(levels),
+        ).values_list("pk", "created_time", "visibility")
+    )
+    if not made:
+        return out
+    latest = dict(
+        PiecePost.objects.filter(piece_id__in=[c[0] for c in made])
+        .order_by("pk")
+        .values_list("piece_id", "post_id")
+    )
+    posts = {
+        pk: (Takahe.visibility_t2n(vis), s or {})
+        for pk, vis, s in TakahePost.objects.filter(pk__in=set(latest.values()))
+        .exclude(state__in=GONE_POST_STATES)
+        .values_list("pk", "visibility", "stats")
+    }
+    ranked = []
+    for pk, ts, vis in made:
+        post = posts.get(latest.get(pk, 0))
+        if post is None:
+            continue
+        likes, boosts = int(post[1].get("likes") or 0), int(post[1].get("boosts") or 0)
+        if likes + boosts:
+            replies = int(post[1].get("replies") or 0)
+            ranked.append(
+                (-likes - boosts, ts, pk, max(vis, post[0]), likes, boosts, replies)
+            )
+    if not ranked:
+        return out
+    ranked.sort()
+    pks = [r[2] for r in ranked]
+    # the rows are read again under the same rule, so a collection made private meanwhile is left out
+    cols = {
+        c.pk: c
+        for c in Collection.objects.filter(
+            owner=owner, pk__in=pks, visibility__lte=max(levels)
+        ).annotate(total=Count("members"))
+    }
+    rows = list(
+        CollectionMember.objects.filter(parent_id__in=pks)
+        .annotate(
+            rn=Window(
+                RowNumber(),
+                partition_by=[F("parent_id")],
+                order_by=[F("position").asc(), F("pk").asc()],
+            )
+        )
+        .filter(rn__lte=LIST_ITEMS)
+        .values_list("parent_id", "item_id")
+    )
+    items = _items_by_id(list({r[1] for r in rows}))
+    covers: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for parent_id, item_id in rows:
+        it = items.get(item_id)
+        if it is not None and not it.is_deleted and str(it.category) in CATEGORIES:
+            covers[parent_id].append(_card_item(it))
+    for level in levels:
+        for _score, _ts, pk, vis, likes, boosts, replies in ranked:
+            c = cols.get(pk)
+            if (
+                c is None
+                or max(vis, c.visibility) > level
+                or len(covers[pk]) < LIST_ITEMS_MIN
+            ):
+                continue
+            out[level] = {
+                "title": c.title,
+                "url": c.absolute_url,
+                "total": getattr(c, "total", 0),
+                "likes": likes,
+                "boosts": boosts,
+                "replies": replies,
+                "items": covers[pk],
+            }
+            break
+    return out
+
+
 def _waiting(
     owner: APIdentity, level: int, end: datetime.datetime, tz: ZoneInfo
 ) -> dict[str, Any] | None:
@@ -635,7 +887,346 @@ def _waiting(
     if it is None or first is None:
         return None
     upto = min(end, datetime.datetime.now(tz=tz))
-    return {**_card_item(it), "days": (upto - first[1]).days}
+    return {
+        **_card_item(it),
+        "days": (upto - first[1]).days,
+        "since": first[1].astimezone(tz).date().isoformat(),
+    }
+
+
+def _saved(
+    owner: APIdentity,
+    level: int,
+    start: datetime.datetime,
+    end: datetime.datetime,
+) -> dict[str, Any]:
+    """Titles put on the wishlist in the year and still there: how many, and the latest of them."""
+    ids = list(
+        _members()
+        .filter(
+            owner=owner,
+            parent__shelf_type=ShelfType.WISHLIST,
+            visibility__lte=level,
+            created_time__gte=start,
+            created_time__lt=end,
+            item__is_deleted=False,
+        )
+        .order_by("-created_time")
+        .values_list("item_id", flat=True)
+    )
+    items = _items_by_id(ids[:SAVED_ITEMS])
+    return {
+        "n": len(ids),
+        "items": [_card_item(items[i]) for i in ids[:SAVED_ITEMS] if i in items],
+    }
+
+
+def _catalog_acts(
+    owner: APIdentity, start: datetime.datetime, end: datetime.datetime
+) -> tuple[set[int], dict[int, datetime.datetime]]:
+    """What the audit log names the member for in the year: the titles they added (by a link, by hand, or
+    by an import, which runs under their name: those titles are on the site because of them too), and the
+    titles they improved by hand, each with the time of its last such edit. A title added this year is
+    not also improved; one the member added in an earlier year and edits now is. The same for every
+    audience, so the stored deck reads it once."""
+    if not owner.user_id:
+        return set(), {}
+    types = item_content_types()
+    sql = """
+        SELECT object_id, timestamp,
+               CASE WHEN action = 0 THEN 'c' WHEN changes ?| %s THEN 'm' ELSE 'f' END
+        FROM auditlog_logentry
+        WHERE actor_id = %s AND action IN (0, 1) AND content_type_id = ANY(%s)
+          AND timestamp >= %s AND timestamp < %s AND object_id IS NOT NULL
+          AND (action = 0 OR changes ?| %s OR CASE WHEN jsonb_typeof(changes) = 'object' THEN EXISTS (
+                SELECT 1 FROM jsonb_object_keys(changes) k
+                WHERE left(k, 1) <> '!' AND k <> ALL(%s)) ELSE false END)
+        ORDER BY object_id, timestamp
+    """
+    with connection.cursor() as cur:
+        cur.execute(
+            sql,
+            [
+                EDIT_MARKERS,
+                owner.user_id,
+                [types[m] for m in BROUGHT_MODELS if m in types],
+                # a marker just before the year still explains an edit just inside it
+                start - EDIT_AFTER_MARKER,
+                end,
+                EDIT_MARKERS,
+                EDIT_SYSTEM_FIELDS,
+            ],
+        )
+        rows = cur.fetchall()
+    acts: dict[int, list[tuple[datetime.datetime, str]]] = defaultdict(list)
+    for object_id, ts, kind in rows:
+        acts[object_id].append((ts, kind))
+    created = {
+        object_id
+        for object_id, entries in acts.items()
+        if any(kind == "c" and ts >= start for ts, kind in entries)
+    }
+    improved: dict[int, datetime.datetime] = {}
+    for object_id, entries in acts.items():
+        if object_id in created:
+            continue
+        markers = [ts for ts, kind in entries if kind == "m"]
+        by_hand = [
+            ts
+            for ts, kind in entries
+            if kind == "f"
+            and ts >= start
+            and not any(
+                m - EDIT_BEFORE_MARKER <= ts <= m + EDIT_AFTER_MARKER for m in markers
+            )
+        ]
+        if by_hand:
+            improved[object_id] = max(by_hand)
+    return created, improved
+
+
+def _brought(
+    owner: APIdentity,
+    level: int,
+    created: set[int],
+    improved: dict[int, datetime.datetime],
+) -> dict[str, Any]:
+    """Titles the member added to the catalog in the year (``created``) and keeps on a shelf at this
+    level, with the marks other people gave them since, and the titles the member improved by hand
+    (``improved``), the latest first. A title nobody is named for, or one the member added and never
+    marked, does not count."""
+    out: dict[str, Any] = {
+        "n": 0,
+        "others": 0,
+        "items": [],
+        "improved": 0,
+        "improved_items": [],
+    }
+    if improved:
+        alive = set(
+            Item.objects.filter(
+                pk__in=improved, is_deleted=False, merged_to_item__isnull=True
+            ).values_list("pk", flat=True)
+        )
+        latest = sorted(alive, key=lambda i: improved[i], reverse=True)
+        shown = _items_by_id(latest[:BROUGHT_ITEMS])
+        out["improved"] = len(alive)
+        out["improved_items"] = [
+            _card_item(shown[i]) for i in latest[:BROUGHT_ITEMS] if i in shown
+        ]
+    if not created:
+        return out
+    kept = list(
+        _members()
+        .filter(owner=owner, item_id__in=created, visibility__lte=level)
+        .values_list("item_id", flat=True)
+    )
+    live = [
+        it
+        for it in _items_by_id(kept).values()
+        if not it.is_deleted
+        and it.merged_to_item_id is None
+        and str(it.category) in CATEGORIES
+    ]
+    # a show and its season from one fetch are one title: the season, which is what the member marked
+    shows = {it.show_id for it in live if isinstance(it, TVSeason)}
+    live = [it for it in live if it.pk not in shows]
+    counts = Mark.get_mark_count_for_items(live)
+    # the count holds the member's own mark
+    others = {it.pk: max(0, counts.get(it.pk, 0) - 1) for it in live}
+    live.sort(key=lambda it: (-others[it.pk], it.pk))
+    out["n"] = len(live)
+    out["others"] = sum(others.values())
+    out["items"] = [
+        {**_card_item(it), "marks": others[it.pk]} for it in live[:BROUGHT_ITEMS]
+    ]
+    return out
+
+
+def _own_work(
+    owner: APIdentity, start: datetime.datetime, end: datetime.datetime
+) -> dict[str, Any]:
+    """The titles the member is the verified creator of, as the profile lists them: how many people marked
+    each, all time, and for a podcast the episodes it published in the year. A claim is the member's when
+    its owner is their identity here or their linked Mastodon account. The same for every audience."""
+    out: dict[str, Any] = {"n": 0, "marks": 0, "items": []}
+    claims = VerifiedCreator.objects.filter(state=VerifiedCreator.State.VERIFIED)
+    claims = (
+        claims.filter(user_owned_claims_q(owner.user))
+        if owner.user
+        else claims.filter(owner=owner)
+    )
+    works = [
+        it
+        for it in _items_by_id(
+            list(set(claims.values_list("item_id", flat=True)))
+        ).values()
+        if not it.is_deleted
+        and it.merged_to_item_id is None
+        and str(it.category) in CATEGORIES
+    ]
+    if not works:
+        return out
+    ids = [it.pk for it in works]
+    counts = Mark.get_mark_count_for_items(works)
+    # the count holds the member's own mark of their work, when they made one
+    own = set(
+        _members()
+        .filter(owner=owner, item_id__in=ids)
+        .values_list("item_id", flat=True)
+    )
+    # the count of a podcast or a season takes in the people who marked an episode, by the same rules
+    marked = _members().filter(owner=owner).values("item_id")
+    own |= set(
+        PodcastEpisode.objects.filter(
+            program_id__in=ids,
+            pk__in=marked,
+            is_deleted=False,
+            merged_to_item__isnull=True,
+        ).values_list("program_id", flat=True)
+    )
+    own |= set(
+        TVEpisode.objects.filter(season_id__in=ids, pk__in=marked).values_list(
+            "season_id", flat=True
+        )
+    )
+    people = {i: max(0, counts.get(i, 0) - (1 if i in own else 0)) for i in ids}
+    episodes = dict(
+        PodcastEpisode.objects.filter(
+            program_id__in=ids,
+            pub_date__gte=start,
+            pub_date__lt=end,
+            is_deleted=False,
+            merged_to_item__isnull=True,
+        )
+        .values("program_id")
+        .annotate(n=Count("pk"))
+        .values_list("program_id", "n")
+    )
+    works.sort(key=lambda it: (-people[it.pk], it.pk))
+    return {
+        "n": len(works),
+        "marks": sum(people.values()),
+        "items": [
+            {
+                **_card_item(it),
+                "marks": people[it.pk],
+                "episodes": episodes.get(it.pk, 0),
+            }
+            for it in works[:OWN_WORK_ITEMS]
+        ],
+    }
+
+
+def _old_friends(
+    owner: APIdentity,
+    year: int,
+    tz: ZoneInfo,
+    ids: list[int],
+    items: dict[int, Item],
+    when: dict[int, datetime.datetime],
+    credits: dict[int, list[list[str]]],
+    earlier: list[tuple[int, datetime.datetime, int]],
+    again: dict[int, tuple[int, str]],
+) -> list[dict[str, Any]]:
+    """Creators of this year's titles the member has returned to over the years: those with a title new
+    to the member this year and titles first finished in OLD_FRIEND_YEARS or more different years.
+
+    A person is the lower-case name, as on the People card. Every season of a show is one work, so a
+    show followed for years is one year, not many. A title counts in the year of its first finish: its
+    shelf row holds only the latest one, so the shelf log gives the first (``again``, from
+    ``_done_before``, for this year's titles). A bulk day is an import whose dates say nothing, in this
+    year as in the earlier ones."""
+
+    def work(it: Item) -> int:
+        return it.show_id if isinstance(it, TVSeason) and it.show_id else it.pk
+
+    days = {item_id: ts.astimezone(tz).date() for item_id, ts, _ in earlier}
+    per_day = Counter(days.values())
+
+    def bulk(day: datetime.date) -> bool:
+        """Whether a first finish read from the shelf log falls on a bulk day: the title's shelf row has
+        moved to its later finish, so the day counts one more than its rows."""
+        return per_day[day] + 1 > BULK_DAY
+
+    today = {i: when[i].astimezone(tz).date() for i in ids}
+    per_today = Counter(today.values())
+    mine: dict[str, dict[str, Any]] = {}
+    for i in ids:
+        if per_today[today[i]] > BULK_DAY:
+            continue
+        first_done = (
+            datetime.date.fromisoformat(again[i][1]) if i in again else today[i]
+        )
+        # first finished in an import: not new this year, and its year says nothing
+        if first_done.year < year and bulk(first_done):
+            continue
+        for role, name in credits.get(i, []):
+            if role == "actor":
+                continue
+            p = mine.setdefault(
+                name.lower(), {"name": name, "role": role, "now": {}, "past": {}}
+            )
+            w = work(items[i])
+            if first_done.year < year:
+                # the earliest of a show's seasons, whichever comes first in this year's order
+                p["past"][w] = min(p["past"].get(w, (first_done, i)), (first_done, i))
+            else:
+                p["now"].setdefault(w, i)
+    if not mine:
+        return []
+    past = {i: d for i, d in days.items() if per_day[d] <= BULK_DAY}
+    by_key: dict[str, set[int]] = defaultdict(set)
+    for item_id, key in (
+        ItemCredit.objects.annotate(key=Lower("name"))
+        .filter(item_id__in=list(past), role__in=OLD_FRIEND_ROLES, key__in=list(mine))
+        .values_list("item_id", "key")
+    ):
+        by_key[key].add(item_id)
+    matched = {i for found in by_key.values() for i in found}
+    # a title finished again later has the later date on its shelf row: the log keeps the first finish
+    for item_id, ts in (
+        ShelfLogEntry.objects.filter(
+            owner=owner, item_id__in=matched, shelf_type=ShelfType.COMPLETE
+        )
+        .exclude(metadata__has_key="progress_value")
+        .values_list("item_id", "timestamp")
+    ):
+        day = ts.astimezone(tz).date()
+        if day < past[item_id] and not bulk(day):
+            past[item_id] = day
+    show_of = dict(TVSeason.objects.filter(pk__in=matched).values_list("pk", "show_id"))
+    # (years, number of works, this year's title, the first finish of all: its day and its title)
+    found: list[tuple[list[int], int, int, tuple[datetime.date, int], str]] = []
+    for key, person in mine.items():
+        # each earlier work at its first finish
+        first: dict[int, tuple[datetime.date, int]] = dict(person["past"])
+        for item_id in by_key.get(key, ()):
+            w = show_of.get(item_id) or item_id
+            if w not in first or (past[item_id], item_id) < first[w]:
+                first[w] = (past[item_id], item_id)
+        new = [i for w, i in person["now"].items() if w not in first]
+        years = sorted({d.year for d, _ in first.values()} | {year})
+        if new and len(years) >= OLD_FRIEND_YEARS:
+            found.append(
+                (years, len(first) + len(new), new[0], min(first.values()), key)
+            )
+    found.sort(key=lambda f: (-len(f[0]), -f[1], f[4]))
+    found = found[:OLD_FRIENDS_MAX]
+    firsts = _items_by_id([f[3][1] for f in found])
+    return [
+        {
+            "name": mine[key]["name"],
+            "role": mine[key]["role"],
+            "years": years,
+            "works": works,
+            "now": items[now].absolute_url,
+            "first": {**_card_item(firsts[first_id]), "year": day.year}
+            if first_id in firsts
+            else None,
+        }
+        for years, works, now, (day, first_id), key in found
+    ]
 
 
 def _kindred(
@@ -770,11 +1361,17 @@ def build_payload(
     hidden: AbstractSet[int] | None = None,
     instance: tuple[Any, Any] | None = None,
     reacted: dict[int, dict[str, Any] | None] | None = None,
+    catalog_acts: tuple[set[int], dict[int, datetime.datetime]] | None = None,
+    own_work: dict[str, Any] | None = None,
+    liked_list: dict[int, dict[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
     """``hidden``: the members to leave out of the social cards; by default those ``viewer`` must not see.
     The stored data passes none, as it serves every visitor and each page applies its own visitor.
     ``instance``: the year's instance totals and kindred matches, when the caller already read them.
-    ``reacted``: the Most reacted text of each level, when the caller already read them."""
+    ``reacted``: the Most reacted text of each level, when the caller already read them.
+    ``catalog_acts``: the titles the member added to the catalog or improved in the year, when the caller already read them.
+    ``own_work``: the titles the member is the verified creator of, when the caller already read them.
+    ``liked_list``: the most liked collection of each level, when the caller already read them."""
     start, end = year_range(year, tz)
     ctypes = _ctype_categories()
     ids, items, when = _year_titles(owner, level, start, end)
@@ -808,6 +1405,7 @@ def build_payload(
     credits = _credits(ids)
     ranks = _first_ranks(owner, ids)
     again = _done_before(owner, ids, when, tz)
+    started = _started(owner, ids, when, tz)
     out_items = []
     paths: dict[int, str] = {}
     for n, i in enumerate(ids):
@@ -839,9 +1437,14 @@ def build_payload(
                 # finished before, on other days: how many times, and the first of them
                 "done_before": again[i][0] if i in again else 0,
                 "first_done": again[i][1] if i in again else None,
+                # the day of the first progress entry, for Long company
+                "started": started.get(i),
+                # the first language of a film or a series, for Languages on screen
+                "lang": _screen_language(it),
             }
         )
-    history, last_year = _history(owner, level, year, tz, ctypes)
+    earlier = _earlier(owner, level, year, tz)
+    history, last_year = _history(owner, level, year, tz, ctypes, earlier)
     waiting = _waiting(owner, level, end, tz)
     stats, matches = instance or (instance_stats(year), None)
     if not include_kindred:
@@ -859,6 +1462,19 @@ def build_payload(
         "history": history,
         "last_year": last_year or None,
         "waiting": waiting,
+        "saved": _saved(owner, level, start, end),
+        "brought": _brought(
+            owner, level, *(catalog_acts or _catalog_acts(owner, start, end))
+        ),
+        "own_work": _own_work(owner, start, end) if own_work is None else own_work,
+        "liked_list": (
+            _liked_list(owner, [level], start, end)
+            if liked_list is None
+            else liked_list
+        ).get(level),
+        "old_friends": _old_friends(
+            owner, year, tz, ids, items, when, credits, earlier, again
+        ),
         "collections": _collections(
             owner, level, viewer, hidden, collection_refs, picker
         ),

@@ -31,7 +31,10 @@ from .aggregates import (
     year_aggregates,
 )
 from .data import (
+    _catalog_acts,
+    _own_work,
     _collections,
+    _liked_list,
     _reacted,
     build_payload,
 )
@@ -191,6 +194,9 @@ def snapshot(
     with translation.override(lang):
         # the year's texts and their posts, read once for all the audiences
         reacted = _reacted(owner, AUDIENCES, *year_range(year, tz), tz)
+        catalog_acts = _catalog_acts(owner, *year_range(year, tz))
+        own_work = _own_work(owner, *year_range(year, tz))
+        liked_list = _liked_list(owner, AUDIENCES, *year_range(year, tz))
         for level in AUDIENCES:
             p = build_payload(
                 owner,
@@ -203,6 +209,9 @@ def snapshot(
                 hidden=frozenset(),
                 instance=instance,
                 reacted=reacted,
+                catalog_acts=catalog_acts,
+                own_work=own_work,
+                liked_list=liked_list,
             )
             p.pop("collections", None)
             p["made_data"] = made_data(owner, made or [], level, tz)
@@ -257,6 +266,12 @@ def stored_payload(
     # the Most reacted text reaches a visitor only while its card may be shown to their audience
     if not is_owner and not deck.may_show(level, "reacted", True):
         p["reacted"] = None
+    if not is_owner and not deck.may_show(level, "list", True):
+        p["liked_list"] = None
+    # who added a title is in its history, which only signed-in members can open: the public audience gets
+    # What you brought here only when the owner shows that card to it
+    if not is_owner and not deck.may_show(level, "brought", level > 0):
+        p["brought"] = None
     friends = (p.get("friends") or []) if friends_allowed(deck, level, is_owner) else []
     kin = p.get("kindred") if kindred_allowed(deck, level, is_owner) else None
     # other people as they are now, as the stored data names them: not those this visitor must not see, nor
