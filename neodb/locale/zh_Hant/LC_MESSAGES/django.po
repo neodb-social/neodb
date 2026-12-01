@@ -11617,6 +11617,10 @@ msgstr "{month}，{titles}"
 msgid "Show this card"
 msgstr "顯示這張卡片"
 
+#: journal/templates/wrapped.html:363
+msgid "Visible cards by audience"
+msgstr "各可見範圍的卡片數"
+
 #: journal/templates/wrapped.html:107 journal/templates/wrapped.html:108
 #: journal/templates/wrapped.html:226 journal/templates/wrapped.html:227
 msgid "Who can see these cards"
@@ -11830,6 +11834,14 @@ msgid "Image copied"
 msgstr "圖片已複製"
 
 #: journal/wrapped_text.py:433
+msgid "Public and followers-only views have no cards."
+msgstr "公開和僅關注者可見的範圍內都沒有卡片。"
+
+#: journal/wrapped_text.py:434
+msgid "Only signed-in followers can see shared cards."
+msgstr "只有已登入的關注者可以看到分享的卡片。"
+
+#: journal/wrapped_text.py:433
 msgid "Public and Followers see no cards, so only you can open this page now."
 msgstr "公開和關注者都看不到任何卡片，所以現在只有你能開啟這個頁面。"
 
@@ -11972,7 +11984,7 @@ msgstr "卡片資料"
 #: journal/templates/wrapped.html:188
 #, python-format
 msgid "Refreshed %(time)s. The cards show your marks and the site's numbers as they were then."
-msgstr "刷新於 %(time)s。卡片顯示的是那時你的標記和站內數據。"
+msgstr "刷新於 %(time)s。卡片顯示的是那時你的標記和站內資料。"
 
 #: journal/templates/wrapped.html:195
 msgid "Refresh now"
@@ -12025,6 +12037,41 @@ msgstr "卡片資料在 12 月每天刷新；在 %(date)s 之前你也可以立�
 msgid "You can refresh them now, until %(date)s; after that they stay as they are."
 msgstr "在 %(date)s 之前你可以立即刷新，之後卡片將保持不變。"
 
+#: journal/templates/wrapped.html:79
+#, python-format
+msgid "Your %(year)s cards are ready."
+msgstr "你的 %(year)s 年度卡片已生成。"
+
+#: journal/templates/wrapped.html:81
+msgid "Open my cards"
+msgstr "查看我的卡片"
+
+#: journal/templates/wrapped.html:235
+msgid "Delete these cards and every change you made to them? This cannot be undone."
+msgstr "要刪除這些卡片和你對它們的所有修改嗎？此操作無法撤銷。"
+
+#: journal/templates/wrapped.html:242 journal/wrapped/text.py:468
+msgid "Delete the deck"
+msgstr "刪除卡片組"
+
+#: journal/templates/wrapped.html:245
+#, python-format
+msgid "This deletes the cards and every change you made to them. Posts you published stay. You can make new cards until %(date)s."
+msgstr "這會刪除卡片和你對它們的所有修改，已發佈的貼文會保留。在 %(date)s 之前你可以重新生成卡片。"
+
+#: journal/templates/wrapped.html:247
+#, python-format
+msgid "This deletes the cards and every change you made to them. Posts you published stay. The %(year)s cards cannot be made again."
+msgstr "這會刪除卡片和你對它們的所有修改，已發佈的貼文會保留。%(year)s 年度卡片將無法再次生成。"
+
+#: journal/templates/wrapped.html:86 journal/templates/wrapped.html:206
+msgid "As an admin, you can make and refresh these cards at any time, for testing."
+msgstr "作為管理員，你可以隨時生成和刷新這些卡片，以便測試。"
+
+#: journal/templates/wrapped.html:251
+msgid "This deletes the cards and every change you made to them. Posts you published stay."
+msgstr "這會刪除卡片和你對它們的所有修改，已發佈的貼文會保留。"
+
 #: journal/wrapped/text.py:343
 msgid "Most reacted"
 msgstr "最多互動"
@@ -12057,6 +12104,19 @@ msgstr[0] "{n} 則回應"
 msgid "your most reacted text has {n} like or boost, under {min}"
 msgid_plural "your most reacted text has {n} likes and boosts, under {min}"
 msgstr[0] "互動最多的文字只有 {n} 個喜歡和轉播，少於 {min} 個"
+
+#: journal/templates/wrapped_year.html:33
+#, python-format
+msgid "Making your %(year)s cards. This can take a minute, and you can leave this page: the cards are made either way."
+msgstr "正在生成你的 %(year)s 年度卡片。這可能需要一分鐘；你可以離開此頁面，卡片仍會生成。"
+
+#: journal/templates/wrapped_year.html:39
+msgid "Your cards could not be made. Try again."
+msgstr "卡片生成失敗，請重試。"
+
+#: journal/wrapped/text.py:318
+msgid "Refreshing the card data"
+msgstr "正在刷新卡片資料"
 
 #: journal/wrapped/text.py:261
 msgid "What you brought here"
@@ -12317,7 +12377,7 @@ msgstr "你的收藏單"
 
 #: journal/wrapped/text.py:348
 msgid "View collection"
-msgstr "檢視收藏單"
+msgstr "查看收藏單"
 
 #: journal/wrapped/text.py:349
 msgid "no likes or boosts on a collection you made this year"
