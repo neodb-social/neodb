@@ -141,6 +141,8 @@ def test_related_with_jsonld_on_post_and_delivery(identity: Identity, config_sys
     for document in (post.to_ap(), post.to_create_ap(), post.to_update_ap(), outbox):
         wire = canonicalise(document, include_security=True)
         expanded = jsonld.expand(wire)[0]
+        # ActivityStreams consumers can use the JSON-LD 1.0 processor.
+        assert jsonld.expand(wire, {"processingMode": "json-ld-1.0"}) == [expanded]
         if document is outbox:
             obj = expanded[as_ns + "items"][0]["@list"][0]
         else:

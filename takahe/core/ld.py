@@ -10,7 +10,7 @@ from dateutil import parser
 from pyld import jsonld
 
 from core.exceptions import ActivityPubFormatError
-from core.neodb_context import POST_TERMS
+from core.neodb_context import JOURNAL_TERMS, POST_TERMS
 
 logger = logging.getLogger(__name__)
 
@@ -730,7 +730,10 @@ TRUSTED_INBOUND_CONTEXT = [
     schemas["*/schemas/litepub-0.1.jsonld"]["document"]["@context"][2],
     {
         **DEFAULT_EXTENSION_TERMS,
+        # On inbound relays read NeoDB terms inside journal pieces only;
+        # the "value" on a profile field still belongs to schema.org.
         **POST_TERMS,
+        "relatedWith": {**POST_TERMS["relatedWith"], "@context": JOURNAL_TERMS},
         # sent both as a tag: URI string and as an IRI
         "conversation": "ostatus:conversation",
         "@vocab": None,
@@ -776,7 +779,9 @@ def canonicalise(
         context.append("https://www.w3.org/ns/activitystreams")
         context.append(dict(DEFAULT_EXTENSION_TERMS))
         if outbound and _has_neodb_pieces(json_data):
-            context.append(POST_TERMS)
+            # Property-scoped contexts are JSON-LD 1.1 only. An AS2
+            # consumer in 1.0 mode must be able to read the whole post.
+            context.append({**JOURNAL_TERMS, **POST_TERMS})
 
     if include_security:
         context.append("https://w3id.org/security/v1")

@@ -3,8 +3,6 @@
 ACTIVITYSTREAMS = "https://www.w3.org/ns/activitystreams"
 NEODB = "https://neodb.social/ns#"
 
-# Scope journal terms to relatedWith. For example, a rating's "value"
-# and a profile field's "value" belong to different vocabularies.
 JOURNAL_TERMS = {
     "neodb": NEODB,
     **{
@@ -49,7 +47,6 @@ POST_TERMS = {
     "relatedWith": {
         "@id": "neodb:relatedWith",
         "@container": "@set",
-        "@context": JOURNAL_TERMS,
     },
     # Catalog references also appear as tags alongside ordinary AS tags.
     **{
