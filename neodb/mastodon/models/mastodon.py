@@ -733,9 +733,7 @@ class MastodonApplication(models.Model):
     def refresh(self):
         # Another worker may already have repaired the credentials we verified.
         with transaction.atomic():
-            rejected = MastodonApplication.objects.select_for_update(
-                skip_locked=True
-            ).filter(
+            rejected = MastodonApplication.objects.select_for_update().filter(
                 pk=self.pk,
                 client_id=self.client_id,
                 client_secret=self.client_secret,
