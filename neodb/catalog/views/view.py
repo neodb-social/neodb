@@ -1,6 +1,7 @@
 from datetime import datetime
 from functools import partial
 from typing import Callable, Sequence
+from urllib.request import parse_http_list
 
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
@@ -14,7 +15,8 @@ from django.db.models import (
     prefetch_related_objects,
 )
 from django.db.models.functions import RowNumber
-from django.http import Http404, HttpResponse, JsonResponse
+from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
+from django.http.request import MediaType
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template import TemplateDoesNotExist
 from django.template.loader import get_template, render_to_string
@@ -28,6 +30,7 @@ from django.utils.translation import gettext as _
 from django.views.decorators.cache import cache_page
 from django.views.decorators.clickjacking import xframe_options_exempt
 from django.views.decorators.http import require_http_methods
+from django.views.decorators.vary import vary_on_headers
 
 from common.models import SiteConfig
 from common.validators import get_safe_redirect_url
@@ -134,7 +137,44 @@ def embed(request, item_path, item_uuid):
     )
 
 
+def _catalog_json_media_type(request: HttpRequest) -> str | None:
+    activity_json = "application/activity+json"
+    profile = "https://www.w3.org/ns/activitystreams"
+    ld_json = f'application/ld+json; profile="{profile}"'
+    accept = request.headers.get("Accept", "")
+    ranges = [(MediaType(value), value) for value in parse_http_list(accept)]
+    if not any(
+        media.main_type == "application"
+        and (
+            media.sub_type == "activity+json"
+            or (media.sub_type == "ld+json" and media.params.get("profile") == profile)
+        )
+        for media, _ in ranges
+    ):
+        # Existing link scrapers and catalog importers rely on this choice.
+        return activity_json if accept.endswith("json") else None
+
+    # A specific q=0 overrides a wildcard. Django drops q=0 ranges before
+    # ranking, so exclude refused representations before asking for its choice.
+    ranges.sort(key=lambda pair: (pair[0].specificity, pair[0].quality), reverse=True)
+    offered = []
+    for content_type in ("text/html", activity_json, ld_json):
+        representation = MediaType(content_type)
+        match = next(
+            (media for media, raw in ranges if representation.match(raw)), None
+        )
+        if (
+            match
+            and match.quality
+            and (content_type == "text/html" or match.specificity >= 2)
+        ):
+            offered.append(content_type)
+    preferred = request.get_preferred_type(offered)
+    return None if preferred == "text/html" else preferred
+
+
 @require_http_methods(["GET", "HEAD"])
+@vary_on_headers("Accept")
 @user_identity_required
 def retrieve(request, item_path, item_uuid):
     # item = get_object_or_404(Item, uid=get_uuid_or_404(item_uuid))
@@ -149,8 +189,8 @@ def retrieve(request, item_path, item_uuid):
         return redirect(item.merged_to_item.url)
     if not skipcheck and item.is_deleted:
         raise Http404(_("Item no longer exists"))
-    if request.headers.get("Accept", "").endswith("json"):
-        return JsonResponse(item.ap_object, content_type="application/activity+json")
+    if media_type := _catalog_json_media_type(request):
+        return JsonResponse(item.ap_object, content_type=media_type)
     if request.method == "HEAD":
         return HttpResponse()
     # Prefetch parent item, external resources, and credits to avoid N+1 in templates.
