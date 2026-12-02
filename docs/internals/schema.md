@@ -74,8 +74,9 @@ Each type below includes the common fields unless stated otherwise.
 | `language` | string[] |
 | `publisher` | string[] |
 | ~~`pub_house`~~ **deprecated** | ~~string?~~ **deprecated** |
-| `pub_year` | integer? |
-| `pub_month` | integer? |
+| `release_date` | string? (`YYYY`, `YYYY-MM`, or `YYYY-MM-DD`) |
+| ~~`pub_year`~~ **deprecated** | ~~integer?~~ **deprecated** |
+| ~~`pub_month`~~ **deprecated** | ~~integer?~~ **deprecated** |
 | `format` | string? |
 | ~~`binding`~~ **deprecated** | ~~string?~~ **deprecated** |
 | `price` | string? |
@@ -84,6 +85,14 @@ Each type below includes the common fields unless stated otherwise.
 | `imprint` | string? |
 | `contents` | string? |
 | `isbn` | string? |
+
+Federation and backup imports continue to accept `pub_year` and `pub_month`.
+Responses include both integers alongside `release_date`. An older peer can
+echo the year and month of a known full date without erasing its day.
+
+For rolling deployments, update local web processes and workers before running
+catalog migration 0029. It queues a batched backfill. Rows with a month and
+no valid year retain their legacy metadata for review.
 
 ### Movie (`category: movie`)
 

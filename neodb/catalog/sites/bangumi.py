@@ -20,7 +20,7 @@ from catalog.models import (
 from catalog.models.game import GameReleaseType
 from catalog.models.utils import detect_isbn_asin
 from catalog.search import ExternalSearchResultItem, record_search_failure
-from common.models import normalize_price
+from common.models import normalize_price, parse_partial_date
 from common.models.lang import detect_language, normalize_languages
 
 _logger = logging.getLogger(__name__)
@@ -43,8 +43,6 @@ class Bangumi(AbstractSite):
         cls, o: dict[str, Any], fetch_resources: bool = False
     ) -> tuple[ItemCategory, dict[str, Any]]:
         dt = o.get("date")
-        pub_year = None
-        pub_month = None
         release_date = None
         release_type = None
         related_resources = []
@@ -73,10 +71,7 @@ class Bangumi(AbstractSite):
                                 "url": cls.id_to_url(s["id"]),
                             }
                         )
-                if dt:
-                    d = dt.split("-")
-                    pub_year = d[0]
-                    pub_month = d[1]
+                release_date = parse_partial_date(dt)
             case 2 | 6:
                 is_season = o["platform"] in {
                     "TV",
@@ -117,8 +112,6 @@ class Bangumi(AbstractSite):
         return category, {
             "preferred_model": model,
             "related_resources": related_resources,
-            "pub_year": pub_year,
-            "pub_month": pub_month,
             "release_date": release_date,
             "release_type": release_type,
         }

@@ -10,6 +10,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from catalog.common import *
 from catalog.models import *
 from catalog.models.utils import resource_cover_path
+from common.models.partial_date import partial_date_from_parts
 
 _logger = logging.getLogger(__name__)
 
@@ -138,7 +139,7 @@ class BibliotekDK_Edition(BibliotekDKSite):
             "localized_title": [{"lang": language, "text": title}],
             "author": authors,
             "language": language,
-            "pub_year": pub_year,
+            "release_date": partial_date_from_parts(pub_year),
             "publisher": [pub_house] if pub_house else [],
             "isbn": isbn,
             "localized_description": (

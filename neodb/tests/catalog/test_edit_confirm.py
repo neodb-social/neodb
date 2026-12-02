@@ -61,6 +61,31 @@ def _podcast_form_data(title: str, host: list[str] | None = None) -> dict:
 
 @pytest.mark.django_db(databases="__all__")
 class TestEditPreview:
+    def test_edition_date_edit_and_clear(self):
+        client = Client()
+        _login(client)
+        edition = Edition.objects.create(metadata={"pub_year": 2020, "pub_month": 5})
+        url = f"{edition.url}/edit"
+        data = {
+            "author": '["Jane"]',
+            "localized_title": '[{"lang":"en","text":"Book"}]',
+            "localized_subtitle": "[]",
+            "localized_description": "[]",
+            "publisher": "[]",
+            "release_date": "2021-02-29",
+            "sure": "1",
+        }
+
+        assert client.post(url, data).status_code == 400
+        edition.refresh_from_db()
+        assert edition.release_date == "2020-05"
+        for value in ("2024-02-29", ""):
+            data["release_date"] = value
+            assert client.post(url, data).status_code == 302
+            edition.refresh_from_db()
+            assert edition.release_date == (value or None)
+            assert "pub_year" not in (edition.metadata or {})
+
     def test_preview_shows_diff_and_saves_nothing(self):
         item = _podcast()
         client = Client()

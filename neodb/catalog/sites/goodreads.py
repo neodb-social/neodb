@@ -1,12 +1,11 @@
 import json
 import logging
 import re
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import cast
 from urllib.parse import quote_plus
 
 import httpx
-from django.utils.timezone import make_aware
 from lxml import html
 from lxml.html import HtmlElement
 
@@ -19,6 +18,7 @@ from catalog.models import (
     SiteName,
     Work,
 )
+from catalog.models.book import edition_publication_date
 from catalog.models.utils import binding_to_format, detect_isbn_asin
 from catalog.search import ExternalSearchResultItem, record_search_failure
 from common.models import detect_language
@@ -134,9 +134,8 @@ class Goodreads(AbstractSite):
         pub_house = details.get("publisher")
         data["publisher"] = [pub_house] if pub_house else []
         if details.get("publicationTime"):
-            dt = make_aware(datetime.fromtimestamp(details["publicationTime"] / 1000))
-            data["pub_year"] = dt.year
-            data["pub_month"] = dt.month
+            dt = datetime.fromtimestamp(details["publicationTime"] / 1000, UTC)
+            data["release_date"] = dt.date().isoformat()
         lang_name = (details.get("language") or {}).get("name")
         if lang_name:
             data["language"] = [lang_name]
@@ -192,7 +191,8 @@ class Goodreads(AbstractSite):
                     if site:
                         res = site.get_resource_ready()
                         if res:
-                            subtitle = f"{res.metadata.get('pub_year')} {', '.join(res.metadata.get('author', []))} {', '.join(res.metadata.get('translator', []))}"
+                            published = edition_publication_date(res.metadata)
+                            subtitle = f"{published or ''} {', '.join(res.metadata.get('author', []))} {', '.join(res.metadata.get('translator', []))}"
                             results.append(
                                 ExternalSearchResultItem(
                                     ItemCategory.Book,

@@ -144,6 +144,8 @@ class JSONFieldMixin(_TypedDescriptor[_ST, _GT]):
     object; read and write these fields through the model instance instead.
     """
 
+    json_descriptor_class = JSONFieldDescriptor
+
     def __init__(self, *args, **kwargs):
         self.json_field_name = kwargs.pop("json_field_name", "metadata")
         self.attached_model: type[Model] | None = None
@@ -173,7 +175,7 @@ class JSONFieldMixin(_TypedDescriptor[_ST, _GT]):
         cls._meta.add_field(self, private=True)
 
         if not getattr(cls, self.attname, None):
-            descriptor = JSONFieldDescriptor(self)
+            descriptor = self.json_descriptor_class(self)
             setattr(cls, self.attname, descriptor)
 
         if self.choices is not None:

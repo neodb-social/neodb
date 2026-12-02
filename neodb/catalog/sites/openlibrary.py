@@ -1,7 +1,6 @@
 import logging
 import re
 import threading
-from datetime import datetime
 from email.utils import parseaddr
 from urllib.parse import quote_plus
 
@@ -13,8 +12,12 @@ from catalog.common.rate_limit import RedisRateLimiter
 from catalog.models import *
 from catalog.models.utils import detect_isbn_asin, isbn_10_to_13
 from catalog.search import *
-from common.models import SiteConfig, detect_language
+from common.models import SiteConfig, detect_language, parse_partial_date
 from common.models.lang import normalize_language
+from common.models.partial_date import (
+    parse_english_partial_date,
+    partial_date_from_parts,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +69,15 @@ def _openlibrary_api_headers() -> dict[str, str]:
         "User-Agent": _openlibrary_user_agent(),
         "Accept": "application/json",
     }
+
+
+def _parse_openlibrary_date(date_str: str) -> str | None:
+    """Parse OpenLibrary date strings into ISO format where possible.
+
+    Handles variants like '13 September 1916', 'September 1916', '1916',
+    and already-ISO values.
+    """
+    return parse_english_partial_date(date_str) or (date_str or "").strip() or None
 
 
 class OpenLibraryDownloader(BasicDownloader):
@@ -173,16 +185,15 @@ class OpenLibrary(AbstractSite):
                     )
         publishers = book_data.get("publishers", [])
         pub_house = publishers[0] if publishers else None
-        pub_year = None
-        pub_month = None
-        if "publish_date" in book_data:
-            pub_date = book_data["publish_date"]
-            date_match = re.search(r"(\d{4})", pub_date)
-            if date_match:
-                pub_year = int(date_match.group(1))
-            month_match = re.search(r"(\d{1,2})[/-](\d{4})", pub_date)
-            if month_match:
-                pub_month = int(month_match.group(1))
+        published = book_data.get("publish_date") or ""
+        release_date = parse_partial_date(published) or parse_english_partial_date(
+            published
+        )
+        if not release_date:
+            # Free text sometimes supplies only a year or a numeric month/year.
+            match = re.search(r"(?:(\d{1,2})[/-])?(\d{4})", published)
+            if match:
+                release_date = partial_date_from_parts(match[2], match[1])
         pages = book_data.get("number_of_pages")
         other_info = {}
         brief = ""
@@ -248,8 +259,7 @@ class OpenLibrary(AbstractSite):
             "translator": None,
             "language": language,
             "publisher": [pub_house] if pub_house else [],
-            "pub_year": pub_year,
-            "pub_month": pub_month,
+            "release_date": release_date,
             "binding": None,
             "pages": pages,
             "isbn": isbn,
@@ -497,32 +507,6 @@ class OpenLibrary_Author(AbstractSite):
         return f"https://openlibrary.org/authors/{id_value}"
 
     @staticmethod
-    def _parse_date(date_str: str) -> str | None:
-        """Parse OpenLibrary date strings into ISO format where possible.
-
-        Handles variants like '13 September 1916', 'September 1916', '1916',
-        and already-ISO values.
-        """
-        if not date_str:
-            return None
-        s = date_str.strip()
-        if not s:
-            return None
-        for fmt, out in (
-            ("%d %B %Y", "%Y-%m-%d"),
-            ("%B %d, %Y", "%Y-%m-%d"),
-            ("%B %Y", "%Y-%m"),
-            ("%Y-%m-%d", "%Y-%m-%d"),
-            ("%Y-%m", "%Y-%m"),
-            ("%Y", "%Y"),
-        ):
-            try:
-                return datetime.strptime(s, fmt).strftime(out)
-            except ValueError:
-                continue
-        return s
-
-    @staticmethod
     def _text_value(value) -> str:
         if isinstance(value, dict):
             return str(value.get("value") or "").strip()
@@ -551,8 +535,8 @@ class OpenLibrary_Author(AbstractSite):
         bio = self._text_value(data.get("bio"))
         localized_bio = [{"lang": detect_language(bio), "text": bio}] if bio else []
 
-        birth_date = self._parse_date(data.get("birth_date", ""))
-        death_date = self._parse_date(data.get("death_date", ""))
+        birth_date = _parse_openlibrary_date(data.get("birth_date", ""))
+        death_date = _parse_openlibrary_date(data.get("death_date", ""))
 
         cover_image_url = None
         photos = data.get("photos") or []

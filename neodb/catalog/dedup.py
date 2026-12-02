@@ -35,6 +35,8 @@ from catalog.models import (
     TVShow,
 )
 
+from catalog.models.book import edition_publication_date
+
 logger = logging.getLogger(__name__)
 
 # ids that tie items loosely: shared by many releases, or edited by anyone
@@ -261,11 +263,13 @@ def load_items(pks: list[int], models: dict[int, type[Item]]) -> dict[int, ItemI
                     titles.append(title)
                 model = models.get(ct)
                 path = model.url_path if model else "item"
+                if model is Edition:
+                    rd = edition_publication_date({"release_date": rd, "pub_year": py})
                 infos[pk] = ItemInfo(
                     pk=pk,
                     ct=ct,
                     titles=titles,
-                    year=_year(py, rd, od, yr),
+                    year=_year(rd, od, yr),
                     book_format=book_format(fmt, binding) if model is Edition else None,
                     protected=prot,
                     url=f"/{path}/{b62_encode(uid.int).zfill(22)}",

@@ -133,7 +133,7 @@ class TestScrape:
         assert "Naruto" not in m["other_title"]
         assert m["author"] == ["Kishimoto Masashi"]
         assert m["publisher"] == ["Shueisha"]
-        assert m["pub_year"] == 1999
+        assert m["release_date"] == "1999"
         assert m["language"] == ["ja"]
         assert "Shounen" in m["genre"]
         assert m["brief"].startswith("From Viz:")
@@ -150,7 +150,7 @@ class TestScrape:
         site.get_resource_ready()
         assert site.resource is not None
         m = site.resource.metadata
-        assert m["pub_year"] == 2002
+        assert m["release_date"] == "2002"
         assert "language" not in m
         assert "orig_title" not in m
         assert m["other_title"] == ["ナルト (Novel)"]

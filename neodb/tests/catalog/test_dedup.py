@@ -29,9 +29,7 @@ _n = 0
 def _item(model, title, year=None, **extra):
     meta = {}
     if year:
-        meta["pub_year" if model is Edition else "release_date"] = (
-            year if model is Edition else f"{year}-01-01"
-        )
+        meta["release_date"] = str(year) if model is Edition else f"{year}-01-01"
     return model.objects.create(
         localized_title=[{"lang": "en", "text": title}], **meta, **extra
     )
@@ -143,6 +141,15 @@ class TestReport:
         assert _pair(rows, m, s)["tier"] == "C"  # type: ignore[index]
         assert _pair(rows, show, season) is None
         assert _pair(rows, a1, a2)["tier"] == "X"  # type: ignore[index]
+
+    def test_year_comparison_during_backfill(self):
+        legacy = _item(Edition, "Book", metadata={"pub_year": 72})
+        current = _item(Edition, "Book", release_date="0073-04")
+        _res(legacy, IdType.Goodreads, "72")
+        _res(current, IdType.DoubanBook, goodreads="72")
+        row = _pair(_rows(), legacy, current)
+        assert row and "years differ" in row["reason"]
+        assert {row["source_year"], row["target_year"]} == {"72", "73"}
 
     def test_marked_both_is_b2(self):
         gr = _item(Edition, "The Hobbit", 2001)

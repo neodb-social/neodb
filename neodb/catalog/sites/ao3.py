@@ -6,6 +6,7 @@ from catalog.common import (
     SiteManager,
 )
 from catalog.models import Edition, IdType, SiteName
+from common.models import parse_partial_date
 
 
 @SiteManager.register
@@ -37,13 +38,6 @@ class ArchiveOfOurOwn(AbstractSite):
         language = [s.strip() for s in content.xpath("//dd[@class='language']/text()")]
 
         published = content.xpath("string(//dd[@class='published']/text())")
-        if published:
-            pub_date = published.split("-")
-            pub_year = int(pub_date[0])
-            pub_month = int(pub_date[1])
-        else:
-            pub_year = None
-            pub_month = None
         data = {
             "localized_title": [{"lang": "en", "text": title.strip()}],
             "localized_description": (
@@ -51,8 +45,7 @@ class ArchiveOfOurOwn(AbstractSite):
             ),
             "author": authors,
             "language": language,
-            "pub_year": pub_year,
-            "pub_month": pub_month,
+            "release_date": parse_partial_date(published),
             "format": Edition.BookFormat.WEB,
             # "words": words,
         }

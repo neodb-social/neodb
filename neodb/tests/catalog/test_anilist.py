@@ -181,8 +181,7 @@ class TestAniListManga:
         m = site.resource.metadata
         assert m["preferred_model"] == "Edition"
         assert m["author"] == ["Masashi Kishimoto"]
-        assert m["pub_year"] == 1999
-        assert m["pub_month"] == 9
+        assert m["release_date"] == "1999-09-21"
         assert m["orig_title"] == "NARUTO -ナルト-"
         # Edition permits exactly one localized title; the rest go to other_title
         assert len(m["localized_title"]) == 1

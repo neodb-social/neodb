@@ -72,7 +72,7 @@ class TestWorldCat:
         assert metadata["localized_title"][0]["lang"] == "en"
 
         # Verify publication year
-        assert metadata["pub_year"] == 2011
+        assert metadata["release_date"] == "2011"
 
         # Verify language
         assert "language" in metadata

@@ -632,7 +632,7 @@ class Item(PolymorphicModel):
         for k in to_item.METADATA_COPY_LIST:
             v = getattr(self, k)
             if v:
-                if not getattr(to_item, k):
+                if to_item._should_replace_metadata(k, v):
                     setattr(to_item, k, v)
                     updated = True
                 elif k in self.METADATA_MERGE_LIST:
@@ -1495,6 +1495,9 @@ class Item(PolymorphicModel):
         r |= self._demote_wikidata_descriptions(resources)
         return r
 
+    def _should_replace_metadata(self, key, incoming, overwrite=False) -> bool:
+        return overwrite or not getattr(self, key)
+
     def merge_data_from_external_resource(
         self, p: "ExternalResource", ignore_existing_content: bool = False
     ):
@@ -1503,7 +1506,7 @@ class Item(PolymorphicModel):
         for k in self.METADATA_COPY_LIST:
             v = p.metadata.get(k)
             if v:
-                if not getattr(self, k) or ignore_existing_content:
+                if self._should_replace_metadata(k, v, ignore_existing_content):
                     setattr(self, k, v)
                 elif k in self.METADATA_MERGE_LIST:
                     setattr(self, k, uniq(getattr(self, k, []) + (v or [])))

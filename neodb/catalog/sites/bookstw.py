@@ -1,7 +1,7 @@
 from catalog.common import *
 from catalog.models import *
 from catalog.models.utils import *
-from common.models import normalize_price
+from common.models import normalize_price, parse_partial_date
 
 
 class BooksTWDownloader(ScrapDownloader):
@@ -84,20 +84,9 @@ class BooksTW(AbstractSite):
         )
 
         pub_date = content.xpath("string(//div/ul/li[contains(text(),'出版日期：')])")
-        pub_date = re.match(
-            r"(\d+)/(\d+)/(\d+)\s*$",
-            (
-                pub_date.strip().split("：", 1)[1].strip().split(" ", 1)[0]
-                if pub_date
-                else ""
-            ),
+        release_date = parse_partial_date(
+            pub_date.partition("：")[2].strip().split(" ", 1)[0]
         )
-        if pub_date:
-            pub_year = int(pub_date[1])
-            pub_month = int(pub_date[2])
-        else:
-            pub_year = None
-            pub_month = None
 
         spec = content.xpath("string(//div/ul/li[contains(text(),'規格：')])")
         spec = spec.strip().split("：", 1)[1].strip().split("/") if spec else []
@@ -141,8 +130,7 @@ class BooksTW(AbstractSite):
             "translator": translators,
             "language": language,
             "publisher": [pub_house] if pub_house else [],
-            "pub_year": pub_year,
-            "pub_month": pub_month,
+            "release_date": release_date,
             "binding": binding,
             "format": binding_to_format(str(binding)) if binding else None,
             "price": price,

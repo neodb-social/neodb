@@ -20,7 +20,7 @@
       {% for b in item.editions.all %}
         <div>
           <a href="{{ b.url }}">{{ b.display_title }}</a>
-          <small>({{ b.publisher_name }} {{ b.pub_year | default:'' }})</small>
+          <small>({{ b.publisher_name }} {{ b.release_date|default:'' }})</small>
         </div>
       {% endfor %}
     </details>

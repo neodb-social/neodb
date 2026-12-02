@@ -34,6 +34,7 @@ from catalog.models.utils import detect_isbn_asin, isbn_13_to_10
 from catalog.search import ExternalSearchResultItem, record_search_failure
 from common.models import normalize_price
 from common.models.lang import normalize_language
+from common.models.partial_date import partial_date_from_parts
 
 _logger = logging.getLogger(__name__)
 
@@ -427,7 +428,7 @@ class BnF(AbstractSite):
             "translator": translators,
             "language": record.languages,
             "publisher": [record.publisher] if record.publisher else [],
-            "pub_year": record.pub_year,
+            "release_date": partial_date_from_parts(record.pub_year),
             "binding": binding,
             "format": record.format,
             "pages": record.pages,

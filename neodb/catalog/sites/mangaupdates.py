@@ -23,6 +23,7 @@ from catalog.common.rate_limit import RedisRateLimiter
 from catalog.models import Edition, IdType, ItemCategory, SiteName
 from catalog.search import ExternalSearchResultItem, record_search_failure
 from common.models.lang import detect_language, normalize_languages
+from common.models.partial_date import partial_date_from_parts
 
 logger = logging.getLogger(__name__)
 
@@ -197,7 +198,7 @@ class MangaUpdates(AbstractSite):
                 for p in series.get("publishers") or []
                 if p.get("type") == "Original" and p.get("publisher_name")
             ],
-            "pub_year": _year(series),
+            "release_date": partial_date_from_parts(_year(series)),
             "language": normalize_languages([language]) if language else None,
             "genre": [g["genre"] for g in series.get("genres") or [] if g.get("genre")],
             "localized_description": (

@@ -204,8 +204,7 @@ class TestScrape:
         assert m["other_title"] == ["NARUTO―ナルト―"]
         assert m["orig_title"] == "NARUTO―ナルト―"
         assert m["author"] == ["Masashi Kishimoto"]
-        assert m["pub_year"] == 1999
-        assert m["pub_month"] == 9
+        assert m["release_date"] == "1999-09-21"
         assert isinstance(site.resource.item, Edition)
 
     @use_local_response

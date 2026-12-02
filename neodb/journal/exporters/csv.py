@@ -5,7 +5,7 @@ import tempfile
 
 from django.conf import settings
 
-from catalog.models import Item, ItemCategory
+from catalog.models import Edition, Item, ItemCategory
 from common.storage import generate_media_key, media_file_writer
 from journal.models import Note, Review, ShelfMember, q_item_in_category
 from users.models import Task
@@ -70,6 +70,8 @@ class CsvExporter(Task):
         ]:
             if hasattr(item, a) and getattr(item, a):
                 s.append(f"{a}:{getattr(item, a)}")
+        if isinstance(item, Edition) and item.release_date:
+            s.append(f"release_date:{item.release_date}")
         for a in ["author", "artist", "director", "host"]:
             if hasattr(item, a) and getattr(item, a):
                 s.append(f"{a}:{'/'.join(getattr(item, a))}")
