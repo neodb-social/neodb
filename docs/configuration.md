@@ -33,7 +33,7 @@ The Mastodon login setting in Site Settings > Access also covers Misskey. It is 
 
 Misskey accounts use the same crossposting and relationship sync preferences. Accounts linked with profile-only access can grant the additional permissions under Account > Fediverse > Refresh Misskey permissions. Editing a crossposted Misskey note replaces the original and gives the edited note a new URL.
 
-NeoDB keeps pending Misskey deletions in the database and retries them automatically. If the server has revoked write access, refresh the linked account’s permissions so pending deletions can finish.
+NeoDB keeps pending Misskey deletions in persistent Redis and retries them automatically. If the server has revoked write access, refresh the linked account’s permissions so pending deletions can finish.
 
 Before creating the first admin, configure `NEODB_EMAIL_URL` and `NEODB_EMAIL_FROM` in `.env` so the account can receive its login code. After an admin is available, email delivery can be managed in Site Settings > Access. A database value takes priority over the bootstrap `.env` value. Supported email URL formats include:
 

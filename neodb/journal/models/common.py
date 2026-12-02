@@ -30,6 +30,7 @@ from catalog.models import (
 )
 from common.sentry import count as sentry_count
 from common.utils import dump_schema
+from mastodon import withdrawals
 from mastodon.models.bluesky_oauth import OAuthError, OAuthRejectedError
 from takahe.utils import Takahe
 from users.middlewares import activate_language_for_user
@@ -659,6 +660,15 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         metadata = (
             self.metadata.copy() if hasattr(self, "metadata") and self.metadata else {}
         )
+        note_id = (
+            metadata.get("mastodon_id")
+            or (metadata.get("shared_link") or "").rsplit("/", 1)[-1]
+        )
+        if note_id and self.owner.user_id:
+            account = self.owner.user.mastodon
+            if account and account.is_misskey:
+                withdrawals.schedule(account.pk, note_id, self.pk)
+                metadata.pop("mastodon_id", None)
         # record keys are derived here while the piece still exists so the
         # async job can clean up the PDS without stored state.
         # not gated on metadata: records may exist even when no skeet was
@@ -675,7 +685,7 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
             if self.owner.user_id and self.owner.user.bluesky
             else []
         )
-        if metadata or record_refs:
+        if metadata.get("mastodon_id") or metadata.get("bluesky_id") or record_refs:
             django_rq.get_queue("mastodon").enqueue(
                 self._delete_crossposts,
                 self.owner.user_id,
@@ -1083,13 +1093,17 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         # non-public version is kept when the piece turns public, as it may
         # already have replies
         if self.owner.user.preference.mastodon_repost_mode == 1 or self.visibility != 0:
+            if mastodon.is_misskey:
+                params["piece_id"] = self.pk
             if update_mode == 1 and not mastodon.is_misskey:
                 toot_id = self.metadata.pop("mastodon_id", None)
                 if toot_id:
                     self.metadata.pop("mastodon_url", None)
                     mastodon.delete_post(toot_id)
             elif update_mode == 2:
-                params.pop("update_id", None)
+                old_id = params.pop("update_id", None)
+                if old_id and mastodon.is_misskey:
+                    withdrawals.retain(mastodon.pk, old_id, self.pk)
             published = self.crosspost_to_mastodon(params)
             if mastodon.is_misskey:
                 if published:
@@ -1104,7 +1118,6 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
                 ):
                     # A rejected edit must still withdraw a copy whose audience
                     # can now be too broad, including changed direct recipients.
-                    mastodon.delete_post(params["update_id"])
                     for key in ("mastodon_id", "mastodon_url", "mastodon_visibility"):
                         self.metadata.pop(key, None)
             return published

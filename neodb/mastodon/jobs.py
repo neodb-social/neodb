@@ -5,8 +5,9 @@ from django.db.models import Q
 from django.utils import timezone
 
 from common.models import BaseJob, JobManager
+from mastodon import withdrawals
 from mastodon.models import MastodonApplication, detect_server_info
-from mastodon.models.mastodon import MisskeyNoteDeletion, supports_misskey_oauth
+from mastodon.models.mastodon import supports_misskey_oauth
 
 logger = logging.getLogger(__name__)
 
@@ -100,8 +101,4 @@ class RetryMisskeyNoteDeletions(BaseJob):
         return timedelta(minutes=5)
 
     def run(self):
-        due = MisskeyNoteDeletion.objects.filter(retry_at__lte=timezone.now()).order_by(
-            "retry_at"
-        )
-        for pk in list(due.values_list("pk", flat=True)[:100]):
-            MisskeyNoteDeletion.attempt(pk)
+        withdrawals.retry_due()

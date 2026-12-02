@@ -7,7 +7,6 @@ import re
 import secrets
 import string
 import typing
-from datetime import timedelta
 from enum import StrEnum
 from urllib.parse import quote, urlencode, urlparse
 
@@ -29,6 +28,7 @@ from django.utils.translation import gettext_lazy as _
 from common.models import SiteConfig, jsondata
 from common.sentry import count as sentry_count
 from common.validators import is_valid_url
+from mastodon import withdrawals
 from mastodon.http import delete, get, post, put
 from mastodon.misskey import MisskeyClient, misskey_scope
 from takahe.utils import Takahe
@@ -1231,7 +1231,9 @@ class MastodonAccount(SocialAccount):
 
     def delete_post(self, post_id: str):
         if self.is_misskey:
-            MisskeyNoteDeletion.schedule(self, post_id)
+            transaction.on_commit(
+                functools.partial(withdrawals.schedule, self.pk, post_id)
+            )
             return
         delete_toot(self._api_domain, self.access_token, post_id)
 
@@ -1254,6 +1256,8 @@ class MastodonAccount(SocialAccount):
         attachments: list = [],
         obj: "Item | Content | None" = None,
         rating: int | None = None,
+        *,
+        piece_id: int | None = None,
     ) -> dict:
         v = get_toot_visibility(visibility, self.user)
         text = (
@@ -1263,6 +1267,10 @@ class MastodonAccount(SocialAccount):
         )
         if self.is_misskey:
             assert self.user is not None
+            if update_id and piece_id is not None:
+                # Prepare the old ID before the remote write. The worker checks
+                # the committed piece even if the publishing process stops.
+                withdrawals.schedule(self.pk, update_id, piece_id)
             note = self._misskey.publish(
                 text,
                 v,
@@ -1273,8 +1281,11 @@ class MastodonAccount(SocialAccount):
                 local_only=self.user.preference.post_public_mode == 4
                 and visibility == 0,
             )
-            if update_id:
-                MisskeyNoteDeletion.schedule(self, update_id)
+            if piece_id is not None:
+                # A DB rollback can also orphan a freshly created remote note.
+                withdrawals.schedule(self.pk, note["id"], piece_id)
+            elif update_id:
+                self.delete_post(update_id)
             return note
         response = post_toot2(
             self._api_domain,
@@ -1317,47 +1328,3 @@ class MastodonAccount(SocialAccount):
 
     def get_reauthorize_url(self):
         return reverse("mastodon:login") + "?domain=" + self.domain
-
-
-class MisskeyNoteDeletion(models.Model):
-    """A remote note to withdraw, even after the piece itself has been deleted."""
-
-    account = models.ForeignKey(SocialAccount, on_delete=models.CASCADE)
-    note_id = models.CharField(max_length=255)
-    retry_at = models.DateTimeField(default=timezone.now, db_index=True)
-
-    class Meta:
-        constraints = [
-            models.UniqueConstraint(
-                fields=["account", "note_id"], name="unique_misskey_note_deletion"
-            )
-        ]
-
-    @classmethod
-    def schedule(cls, account, note_id):
-        pending, _ = cls.objects.get_or_create(account=account, note_id=note_id)
-        # When replacing a note, commit its new ID and the old ID together.
-        # The periodic job also picks this up if the worker stops after commit.
-        transaction.on_commit(functools.partial(cls.attempt, pending.pk), robust=True)
-
-    @classmethod
-    @transaction.atomic
-    def attempt(cls, pk):
-        pending = cls.objects.select_for_update(skip_locked=True).filter(pk=pk).first()
-        if pending is None:
-            return
-        account = pending.account
-        assert isinstance(account, MastodonAccount)
-        try:
-            account._misskey.delete_note(pending.note_id)
-        except (PermissionDenied, RequestAborted) as exc:
-            logger.warning(
-                "Misskey deletion of %s on %s pending: %s",
-                pending.note_id,
-                account.domain,
-                exc,
-            )
-            pending.retry_at = timezone.now() + timedelta(minutes=15)
-            pending.save(update_fields=["retry_at"])
-        else:
-            pending.delete()

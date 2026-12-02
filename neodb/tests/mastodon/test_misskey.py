@@ -1,15 +1,19 @@
 import base64
 import hashlib
+import json
+from uuid import uuid4
 from urllib.parse import parse_qs, urlsplit
 from unittest.mock import Mock
 
+import django_rq
 import pytest
 import requests
 from django.core.exceptions import PermissionDenied
 from django.urls import reverse
-from django.utils import timezone
+from django.db import transaction
 
 from common.models import SiteConfig
+from mastodon import withdrawals
 from mastodon.models import MastodonAccount, MastodonApplication, Platform
 from mastodon.models import mastodon as api
 from users.models import User
@@ -228,7 +232,17 @@ def test_fallback_when_instance_api_exists_but_app_registration_is_unavailable(
 
 
 @pytest.fixture
-def linked_misskey():
+def withdrawal_queue(monkeypatch):
+    # Django tests can share Redis with workers. Give each test its own set.
+    key = f"test:misskey:withdrawals:{uuid4()}"
+    monkeypatch.setattr(withdrawals, "PENDING_KEY", key)
+    redis = django_rq.get_connection("mastodon")
+    yield redis
+    redis.delete(key)
+
+
+@pytest.fixture
+def linked_misskey(withdrawal_queue):
     MastodonApplication.objects.create(
         domain_name=DOMAIN, api_domain=DOMAIN, is_misskey=True
     )
@@ -447,7 +461,11 @@ def test_sync_with_only_follow_permissions(linked_misskey, native_api, monkeypat
 @pytest.mark.django_db(databases="__all__")
 @pytest.mark.parametrize("narrowed", [False, True])
 def test_failed_create_withdraws_only_obsolete_audience(
-    linked_misskey, native_api, django_capture_on_commit_callbacks, narrowed
+    linked_misskey,
+    native_api,
+    django_capture_on_commit_callbacks,
+    narrowed,
+    withdrawal_queue,
 ):
     from catalog.models import Edition
     from journal.models import Comment, CrosspostRetry
@@ -473,16 +491,13 @@ def test_failed_create_withdraws_only_obsolete_audience(
     )
     if narrowed:
         assert "mastodon_id" not in comment.metadata
-        pending = api.MisskeyNoteDeletion.objects.get(
-            account=linked_misskey, note_id="old"
-        )
-        api.MisskeyNoteDeletion.objects.filter(pk=pending.pk).update(
-            retry_at=timezone.now()
-        )
+        [pending] = withdrawal_queue.zrange(withdrawals.PENDING_KEY, 0, -1)
+        assert json.loads(pending) == [linked_misskey.pk, "old", comment.pk]
+        withdrawal_queue.zadd(withdrawals.PENDING_KEY, {pending: 0})
         native_api.side_effect = [response(204, None)]
         RetryMisskeyNoteDeletions().run()
         assert native_api.call_args.kwargs["json"] == {"noteId": "old"}
-        assert not api.MisskeyNoteDeletion.objects.exists()
+        assert not withdrawal_queue.zcard(withdrawals.PENDING_KEY)
     else:
         assert comment.metadata["mastodon_id"] == "old"
         assert native_api.call_count == 1
@@ -490,7 +505,7 @@ def test_failed_create_withdraws_only_obsolete_audience(
 
 @pytest.mark.django_db(databases="__all__")
 def test_lost_delete_response_retries_only_the_old_id(
-    linked_misskey, native_api, django_capture_on_commit_callbacks
+    linked_misskey, native_api, django_capture_on_commit_callbacks, withdrawal_queue
 ):
     from catalog.models import Edition
     from journal.models import Comment
@@ -512,10 +527,10 @@ def test_lost_delete_response_retries_only_the_old_id(
         comment._sync_to_social_accounts(0, ["mastodon"])
     comment.refresh_from_db()
     assert comment.metadata["mastodon_id"] == "new"
-    pending = api.MisskeyNoteDeletion.objects.get(account=linked_misskey, note_id="old")
-    pending.attempt(pending.pk)
-    pending.attempt(pending.pk)
-    assert not api.MisskeyNoteDeletion.objects.exists()
+    [pending] = withdrawal_queue.zrange(withdrawals.PENDING_KEY, 0, -1)
+    withdrawals.attempt(pending)
+    withdrawals.attempt(pending)
+    assert not withdrawal_queue.zcard(withdrawals.PENDING_KEY)
     for call in native_api.call_args_list[1:]:
         assert call.args[0] == ORIGIN + "/api/notes/delete"
         assert call.kwargs["json"] == {"noteId": "old"}
@@ -560,7 +575,9 @@ def test_short_delete_rate_limit(
 
 
 @pytest.mark.django_db(transaction=True, databases="__all__")
-def test_overlapping_misskey_edits_retire_each_prior_note(linked_misskey, native_api):
+def test_overlapping_misskey_edits_retire_each_prior_note(
+    linked_misskey, native_api, withdrawal_queue
+):
     from concurrent.futures import ThreadPoolExecutor
     from contextlib import nullcontext
     from threading import Event
@@ -618,11 +635,13 @@ def test_overlapping_misskey_edits_retire_each_prior_note(linked_misskey, native
     comment.refresh_from_db()
     assert comment.metadata["mastodon_id"] == "2"
     assert sorted(deleted) == ["1", "old"]
-    assert not api.MisskeyNoteDeletion.objects.exists()
+    assert not withdrawal_queue.zcard(withdrawals.PENDING_KEY)
 
 
 @pytest.mark.django_db(databases="__all__")
-def test_deleting_stale_piece_withdraws_latest_note(linked_misskey, monkeypatch):
+def test_deleting_stale_piece_withdraws_latest_note(
+    linked_misskey, native_api, django_capture_on_commit_callbacks
+):
     from catalog.models import Edition
     from journal.models import Comment
 
@@ -633,10 +652,120 @@ def test_deleting_stale_piece_withdraws_latest_note(linked_misskey, monkeypatch)
         metadata={"mastodon_id": "old"},
     )
     Comment.objects.filter(pk=comment.pk).update(metadata={"mastodon_id": "latest"})
-    queue = Mock()
-    monkeypatch.setattr("journal.models.common.django_rq.get_queue", lambda name: queue)
-    comment.delete()
-    assert any(
-        len(call.args) >= 3 and call.args[2] == {"mastodon_id": "latest"}
-        for call in queue.enqueue.call_args_list
+    native_api.return_value = response(204, None)
+    with django_capture_on_commit_callbacks(execute=True):
+        comment.delete()
+    native_api.assert_called_once()
+    assert native_api.call_args.kwargs["json"] == {"noteId": "latest"}
+
+
+@pytest.mark.django_db(databases="__all__")
+@pytest.mark.parametrize("commit_edit", [True, False])
+def test_redis_recovers_edit_without_commit_callback(
+    linked_misskey, native_api, withdrawal_queue, commit_edit
+):
+    from catalog.models import Edition
+    from journal.models import Comment
+
+    piece = Comment.objects.create(
+        owner=linked_misskey.user.identity,
+        item=Edition.objects.create(title="Recovery"),
+        text="edited",
+        visibility=1,
+        metadata={"mastodon_id": "old"},
     )
+
+    def publish(url, **kwargs):
+        assert url.endswith("/notes/create")
+        [pending] = withdrawal_queue.zrange(withdrawals.PENDING_KEY, 0, -1)
+        assert json.loads(pending) == [linked_misskey.pk, "old", piece.pk]
+        return response(200, {"createdNote": {"id": "new"}})
+
+    native_api.side_effect = publish
+    with transaction.atomic():
+        piece._sync_to_social_accounts(0, ["mastodon"])
+        transaction.set_rollback(not commit_edit)
+
+    # No on_commit callback runs inside the enclosing Django test transaction.
+    # The periodic worker gets just the Redis entries and the surviving DB state.
+    native_api.side_effect = None
+    native_api.return_value = response(204, None)
+    withdrawals.retry_due()
+    piece.refresh_from_db()
+    assert piece.metadata["mastodon_id"] == ("new" if commit_edit else "old")
+    assert native_api.call_count == 2
+    assert native_api.call_args.kwargs["json"]["noteId"] == (
+        "old" if commit_edit else "new"
+    )
+    assert not withdrawal_queue.zcard(withdrawals.PENDING_KEY)
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_rolled_back_piece_deletion_preserves_note(
+    linked_misskey, native_api, withdrawal_queue
+):
+    from catalog.models import Edition
+    from journal.models import Comment
+
+    piece = Comment.objects.create(
+        owner=linked_misskey.user.identity,
+        item=Edition.objects.create(title="Keep"),
+        text="keep",
+        metadata={"mastodon_id": "old"},
+    )
+    with transaction.atomic():
+        piece.delete()
+        transaction.set_rollback(True)
+    assert withdrawal_queue.zcard(withdrawals.PENDING_KEY) == 1
+    withdrawals.retry_due()
+    native_api.assert_not_called()
+    assert not withdrawal_queue.zcard(withdrawals.PENDING_KEY)
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_create_only_preserves_previous_note_during_recovery(
+    linked_misskey, native_api, withdrawal_queue
+):
+    from catalog.models import Edition
+    from journal.models import Comment
+
+    piece = Comment.objects.create(
+        owner=linked_misskey.user.identity,
+        item=Edition.objects.create(title="Again"),
+        text="first",
+        visibility=1,
+    )
+    native_api.side_effect = [
+        response(200, {"createdNote": {"id": "first"}}),
+        response(200, {"createdNote": {"id": "second"}}),
+    ]
+    piece._sync_to_social_accounts(0, ["mastodon"])
+    piece._sync_to_social_accounts(2, ["mastodon"])
+    withdrawals.retry_due()
+    assert native_api.call_count == 2
+    assert not withdrawal_queue.zcard(withdrawals.PENDING_KEY)
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_redis_failure_before_replacement_keeps_original(
+    linked_misskey, native_api, monkeypatch
+):
+    from redis.exceptions import ConnectionError
+    from catalog.models import Edition
+    from journal.models import Comment
+
+    piece = Comment.objects.create(
+        owner=linked_misskey.user.identity,
+        item=Edition.objects.create(title="Offline"),
+        text="edit",
+        visibility=1,
+        metadata={"mastodon_id": "old"},
+    )
+    monkeypatch.setattr(
+        withdrawals.django_rq, "get_connection", Mock(side_effect=ConnectionError())
+    )
+    with pytest.raises(ConnectionError):
+        piece._sync_to_social_accounts(0, ["mastodon"])
+    piece.refresh_from_db()
+    assert piece.metadata["mastodon_id"] == "old"
+    native_api.assert_not_called()
