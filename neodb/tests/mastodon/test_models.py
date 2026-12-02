@@ -423,6 +423,7 @@ def test_site_check_replaces_only_rejected_client(version, token_response, repla
             "mastodon.jobs.detect_server_info",
             return_value=(site.domain_name, site.domain_name, version),
         ),
+        patch("mastodon.models.mastodon.is_valid_url", return_value=True),
         patch.object(site, "detect_configurations"),
         patch.object(site, "save"),
         patch(
@@ -450,6 +451,33 @@ def test_site_check_replaces_only_rejected_client(version, token_response, repla
         create.assert_not_called()
         assert site.client_id == "original"
         post.assert_called_once()
+
+
+def test_site_check_skips_verification_after_failed_discovery():
+    site = MastodonApplication(domain_name="social.example", server_version="5.0.0")
+    with (
+        patch.object(MastodonApplication.objects, "exclude") as sites,
+        patch(
+            "mastodon.jobs.detect_server_info", side_effect=ValueError("unreachable")
+        ),
+        patch.object(site, "save") as save,
+        patch.object(site, "verify") as verify,
+    ):
+        sites.return_value.filter.return_value = [site]
+        MastodonSiteCheck().run()
+    save.assert_called_once()
+    verify.assert_not_called()
+
+
+def test_verify_client_checks_token_destination():
+    site = MastodonApplication(domain_name="social.example", api_domain="api.example")
+    with (
+        patch("mastodon.models.mastodon.is_valid_url", return_value=False) as validate,
+        patch("mastodon.models.mastodon.post") as post,
+    ):
+        assert site.verify() is None
+    validate.assert_called_once_with("https://api.example/oauth/token")
+    post.assert_not_called()
 
 
 @pytest.mark.django_db(databases="__all__")

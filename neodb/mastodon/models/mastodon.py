@@ -502,6 +502,9 @@ def verify_client(mast_app) -> bool | None:
     }
     headers = {"User-Agent": USER_AGENT}
     url = "https://" + (mast_app.api_domain or mast_app.domain_name) + API_OBTAIN_TOKEN
+    if not is_valid_url(url):
+        logger.warning(f"Blocked client token request to {url}")
+        return None
     try:
         response = post(url, data=payload, headers=headers)
     except Exception as e:

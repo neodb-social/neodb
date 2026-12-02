@@ -52,6 +52,7 @@ class MastodonSiteCheck(BaseJob):
                     )
                     site.disabled = True
                     count_disabled += 1
+                continue
             finally:
                 site.save(
                     update_fields=[
