@@ -32,7 +32,7 @@ from catalog.models import (
     TVSeason,
 )
 from catalog.search import ExternalSearchResultItem, record_search_failure
-from common.models import SiteConfig
+from common.models import SiteConfig, parse_partial_date
 from common.models.lang import detect_language
 from journal.models.renderers import html_to_text
 
@@ -361,7 +361,6 @@ class MyAnimeListManga(MyAnimeList):
         # latin one and keep the rest as other_title.
         primary = alt.get("en") or node.get("title") or alt.get("ja")
         others = [t for t in titles if t != primary]
-        year, month = _year_month(node.get("start_date"))
         return {
             "preferred_model": "Edition",
             "localized_title": (
@@ -377,6 +376,5 @@ class MyAnimeListManga(MyAnimeList):
             "other_title": others or None,
             "orig_title": alt.get("ja"),
             "author": _author_names(node),
-            "pub_year": year,
-            "pub_month": month,
+            "release_date": parse_partial_date(node.get("start_date")),
         }

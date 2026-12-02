@@ -387,3 +387,106 @@ class TestUnifyMetadataMigration:
         a.refresh_from_db()
         g.refresh_from_db()
         assert (dict(m.metadata), dict(a.metadata), dict(g.metadata)) == before
+
+
+@pytest.mark.parametrize(
+    ("value", "valid"),
+    [
+        ("", True),
+        ("0001", True),
+        ("0987-01", True),
+        ("2999-12-31", True),
+        ("2000-02-29", True),
+        ("2024-02-29", True),
+        ("0000", False),
+        ("3000", False),
+        ("2024-2", False),
+        ("2024/02/01", False),
+        ("2024-00", False),
+        ("2024-04-31", False),
+        ("1900-02-29", False),
+        ("2025-02-29", False),
+        (" 2020", False),
+    ],
+)
+def test_edition_date_form(value, valid):
+    from catalog.forms import CatalogForms
+
+    form_cls = CatalogForms["Edition"]
+    form = form_cls({"release_date": value})
+    assert ("release_date" not in form.errors) == valid
+    assert form["release_date"].field.widget.input_type == "text"
+    assert "YYYY-MM-DD" in str(form["release_date"].help_text)
+    assert "pattern=" in str(form["release_date"])
+    assert "pub_year" not in form.fields and "pub_month" not in form.fields
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_edition_old_peer_round_trip():
+    from catalog.models import ExternalResource
+    from catalog.sites.fedi import FediverseInstance
+
+    edition = Edition.objects.create(release_date="2020-05-17")
+    payload = edition.ap_object
+    assert (payload["release_date"], payload["pub_year"], payload["pub_month"]) == (
+        "2020-05-17",
+        2020,
+        5,
+    )
+    del payload["release_date"]
+    peer = FediverseInstance()
+    content = peer.content_from_json(payload, detect_redirection=False)
+    resource = ExternalResource(metadata=content.metadata)
+    edition.merge_data_from_external_resource(resource, ignore_existing_content=True)
+    edition.refresh_from_db()
+    assert edition.release_date == "2020-05-17"
+    assert edition.to_indexable_doc()["date"] == [20200517]
+    assert edition.to_schema_org()["datePublished"] == "2020-05-17"
+
+    resource.metadata = {"pub_year": "2020", "pub_month": 6}
+    edition.merge_data_from_external_resource(resource, ignore_existing_content=True)
+    assert edition.release_date == "2020-06"
+    resource.metadata = {"release_date": "2020-06-15"}
+    edition.merge_data_from_external_resource(resource)
+    assert edition.release_date == "2020-06-15"
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_edition_date_backfill_and_clear():
+    from catalog.common.migrations import backfill_edition_dates_20261201
+    from catalog.forms import CatalogForms
+
+    edition = Edition.objects.create(
+        metadata={"pub_year": 72, "pub_month": "5", "pages": 42}
+    )
+    month_only = Edition.objects.create(metadata={"pub_month": 3})
+    preferred = Edition.objects.create(
+        metadata={"release_date": "1999-04-05", "pub_year": 2000}
+    )
+    assert (
+        CatalogForms["Edition"](instance=edition)["release_date"].value() == "0072-05"
+    )
+    assert edition.to_indexable_doc()["date"] == [720500]
+    for _ in range(2):
+        backfill_edition_dates_20261201(batch_size=1)
+        edition.refresh_from_db()
+        preferred.refresh_from_db()
+        month_only.refresh_from_db()
+        assert edition.metadata == {"release_date": "0072-05", "pages": 42}
+        assert preferred.metadata == {"release_date": "1999-04-05"}
+        assert month_only.metadata == {"pub_month": 3}
+    legacy = Edition(metadata={"pub_year": 1999, "pub_month": 12})
+    legacy.release_date = None
+    assert legacy.release_date is None
+    assert legacy.pub_year is None and legacy.pub_month is None
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_siblings_sort_by_release_date():
+    from catalog.models import Work
+
+    reference = Edition.objects.create()
+    earlier = Edition.objects.create(release_date="2020-05")
+    later = Edition.objects.create(release_date="2020-09-17")
+    Work.objects.create().editions.add(reference, earlier, later)
+    assert list(reference.sibling_items) == [later, earlier]

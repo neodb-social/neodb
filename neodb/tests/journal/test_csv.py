@@ -26,14 +26,14 @@ class TestCsvExportImport:
             primary_lookup_id_type=IdType.ISBN,
             primary_lookup_id_value="9780553283686",
             author=["Dan Simmons"],
-            pub_year=1989,
+            release_date="1989-05-26",
         )
         self.book2 = Edition.objects.create(
             localized_title=[{"lang": "en", "text": "Dune"}],
             primary_lookup_id_type=IdType.ISBN,
             primary_lookup_id_value="9780441172719",
             author=["Frank Herbert"],
-            pub_year=1965,
+            release_date="1965",
         )
         self.movie1 = Movie.objects.create(
             localized_title=[{"lang": "en", "text": "Inception"}],
@@ -172,6 +172,16 @@ class TestCsvExportImport:
             with zipfile.ZipFile(export_path, "r") as zip_ref:
                 zip_ref.extractall(extract_dir)
                 logger.debug(f"unzipped to {extract_dir}")
+
+                with open(os.path.join(extract_dir, "book_mark.csv")) as book_marks:
+                    hyperion = next(
+                        row
+                        for row in csv.DictReader(book_marks)
+                        if row["title"] == "Hyperion"
+                    )
+                    assert {"release_date:1989-05-26", "pub_year:1989"} <= set(
+                        hyperion["info"].split()
+                    )
 
                 # Expected row counts (data rows, excluding header)
                 expected_data_rows = {

@@ -2,12 +2,12 @@ import json
 import logging
 import re
 
-
 from catalog.common import *
 from catalog.models import *
 from catalog.models.utils import detect_isbn_asin, isbn_10_to_13
-from common.models import detect_language
+from common.models import detect_language, parse_partial_date
 from common.models.lang import normalize_language
+from common.models.partial_date import partial_date_from_parts
 
 logger = logging.getLogger(__name__)
 
@@ -131,7 +131,6 @@ class WorldCat(AbstractSite):
 
         # Extract publication info (prioritize edition data)
         pub_year = None
-        pub_month = None
         pub_house = None
 
         date_published = None
@@ -218,8 +217,8 @@ class WorldCat(AbstractSite):
             "author": authors,
             "language": [lang] if lang else [],
             "publisher": [pub_house] if pub_house else [],
-            "pub_year": pub_year,
-            "pub_month": pub_month,
+            "release_date": parse_partial_date(date_published)
+            or partial_date_from_parts(pub_year),
             "pages": pages,
             "isbn": isbn,
             "localized_description": [{"lang": lang, "text": description}]

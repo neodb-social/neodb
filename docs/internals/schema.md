@@ -74,8 +74,9 @@ Each type below includes the common fields unless stated otherwise.
 | `language` | string[] |
 | `publisher` | string[] |
 | ~~`pub_house`~~ **deprecated** | ~~string?~~ **deprecated** |
-| `pub_year` | integer? |
-| `pub_month` | integer? |
+| `release_date` | string? (`YYYY`, `YYYY-MM`, or `YYYY-MM-DD`) |
+| ~~`pub_year`~~ **deprecated** | ~~integer?~~ **deprecated** |
+| ~~`pub_month`~~ **deprecated** | ~~integer?~~ **deprecated** |
 | `format` | string? |
 | ~~`binding`~~ **deprecated** | ~~string?~~ **deprecated** |
 | `price` | string? |

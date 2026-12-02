@@ -9,7 +9,7 @@ from catalog.common import *
 from catalog.models import *
 from catalog.models.utils import isbn_10_to_13
 from catalog.search import *
-from common.models import SiteConfig, detect_language
+from common.models import SiteConfig, detect_language, parse_partial_date
 
 logger = logging.getLogger(__name__)
 
@@ -83,12 +83,6 @@ class GoogleBooks(AbstractSite):
         other = {}
         title = b["volumeInfo"]["title"]
         subtitle = b["volumeInfo"].get("subtitle")
-        pub_year = None
-        pub_month = None
-        if "publishedDate" in b["volumeInfo"]:
-            pub_date = b["volumeInfo"]["publishedDate"].split("-")
-            pub_year = pub_date[0]
-            pub_month = pub_date[1] if len(pub_date) > 1 else None
         pub_house = b["volumeInfo"].get("publisher")
         language = (
             b["volumeInfo"]["language"].lower() if "language" in b["volumeInfo"] else []
@@ -142,8 +136,7 @@ class GoogleBooks(AbstractSite):
             "translator": None,
             "language": language,
             "publisher": [pub_house] if pub_house else [],
-            "pub_year": pub_year,
-            "pub_month": pub_month,
+            "release_date": parse_partial_date(b["volumeInfo"].get("publishedDate")),
             "binding": None,
             "pages": pages,
             "isbn": isbn,

@@ -71,14 +71,14 @@ class TestNdjsonExportImport:
             primary_lookup_id_type=IdType.ISBN,
             primary_lookup_id_value="9780553283686",
             author=["Dan Simmons"],
-            pub_year=1989,
+            release_date="1989",
         )
         self.book2 = Edition.objects.create(
             localized_title=[{"lang": "en", "text": "Dune"}],
             primary_lookup_id_type=IdType.ISBN,
             primary_lookup_id_value="9780441172719",
             author=["Frank Herbert"],
-            pub_year=1965,
+            release_date="1965",
         )
         self.movie1 = Movie.objects.create(
             localized_title=[{"lang": "en", "text": "Inception"}],
@@ -1371,6 +1371,22 @@ class TestNdjsonExportImport:
         again = self._parse_catalog(tmp_path, entry)
         assert again.items[entry["id"]] == item
         assert Movie.objects.count() == before + 1
+
+    def test_ndjson_catalog_restores_old_edition_date(self, tmp_path):
+        entry = {
+            "id": "https://gone-rebuild.invalid/book/legacy",
+            "type": "Edition",
+            "title": "An Old Edition",
+            "localized_title": [{"lang": "en", "text": "An Old Edition"}],
+            "author": ["Someone"],
+            "pub_year": 1989,
+            "pub_month": 5,
+        }
+        item = self._parse_catalog(tmp_path, entry).items[entry["id"]]
+        assert isinstance(item, Edition)
+        assert item.release_date == "1989-05"
+        assert "pub_year" not in (item.metadata or {})
+        assert item.ap_object["pub_month"] == 5
 
     def test_ndjson_catalog_rebuild_matches_existing_item_by_id(self, tmp_path):
         """The bundled ids dedup against this catalog instead of duplicating.

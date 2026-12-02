@@ -50,6 +50,54 @@ def parse_partial_date(
     return f"{year}-{int(month):02d}-{int(day):02d}"
 
 
+def parse_english_partial_date(value: str | None) -> str | None:
+    """Parse ISO or English publication dates without filling missing parts."""
+    if not value:
+        return None
+    value = re.sub(r"\b([0-9]{1,2})(?:st|nd|rd|th)\b", r"\1", value.strip())
+    for fmt, precision in (
+        ("%d %B %Y", 10),
+        ("%B %d, %Y", 10),
+        ("%B %d %Y", 10),
+        ("%B %Y", 7),
+        ("%Y-%m-%d", 10),
+        ("%Y-%m", 7),
+        ("%Y", 4),
+    ):
+        try:
+            return datetime.strptime(value, fmt).date().isoformat()[:precision]
+        except ValueError:
+            continue
+    return None
+
+
+def partial_date_from_parts(year, month=None, day=None) -> str | None:
+    """Build a date from source components, keeping the longest valid prefix."""
+
+    def number(value, maximum):
+        if isinstance(value, (str, int)) and re.fullmatch(r"[0-9]{1,4}", str(value)):
+            n = int(value)
+            if 1 <= n <= maximum:
+                return n
+        return None
+
+    y = number(year, 2999)
+    if y is None:
+        return None
+    result = f"{y:04d}"
+    m = number(month, 12)
+    if m is None:
+        return result
+    result += f"-{m:02d}"
+    d = number(day, 31)
+    if d is not None:
+        try:
+            return date(y, m, d).isoformat()
+        except ValueError:
+            pass
+    return result
+
+
 def year_of_partial_date(value: str | None) -> int | None:
     """Return the year of a partial date string, or None."""
     d = parse_partial_date(value)

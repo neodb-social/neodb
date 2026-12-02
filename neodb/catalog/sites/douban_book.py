@@ -3,6 +3,7 @@ from catalog.models import *
 from catalog.models.utils import *
 from common.models import normalize_price
 from common.models.lang import detect_language
+from common.models.partial_date import partial_date_from_parts
 
 from .douban import (
     RE_NUMBERS,
@@ -79,27 +80,12 @@ class DoubanBook(AbstractSite):
         )
         pub_date = pub_date_elem[0].strip() if pub_date_elem else ""
         year_month_day = RE_NUMBERS.findall(pub_date)
-        if len(year_month_day) in (2, 3):
-            pub_year = int(year_month_day[0])
-            pub_month = int(year_month_day[1])
-        elif len(year_month_day) == 1:
-            pub_year = int(year_month_day[0])
-            pub_month = None
-        else:
-            pub_year = None
-            pub_month = None
-        if pub_year and pub_month and pub_year < pub_month:
-            pub_year, pub_month = pub_month, pub_year
-        pub_year = (
-            None
-            if pub_year is not None and pub_year not in range(0, 3000)
-            else pub_year
-        )
-        pub_month = (
-            None
-            if pub_month is not None and pub_month not in range(1, 13)
-            else pub_month
-        )
+        release_date = None
+        if 1 <= len(year_month_day) <= 3:
+            parts = [int(part) for part in year_month_day]
+            if len(parts) >= 2 and parts[0] < parts[1]:
+                parts[0], parts[1] = parts[1], parts[0]
+            release_date = partial_date_from_parts(*parts)
 
         binding_elem = self.query_list(
             content, "//div[@id='info']//span[text()='装帧:']/following::text()"
@@ -247,8 +233,7 @@ class DoubanBook(AbstractSite):
             "translator": translators,
             "language": language,
             "publisher": [pub_house] if pub_house else [],
-            "pub_year": pub_year,
-            "pub_month": pub_month,
+            "release_date": release_date,
             "binding": binding,
             "format": binding_to_format(binding),
             "price": price,

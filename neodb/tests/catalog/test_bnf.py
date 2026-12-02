@@ -116,7 +116,7 @@ class TestBnFScrape:
         # Jacques-Alain Miller established the text (relator 340), no author
         assert md["translator"] == []
         assert md["publisher"] == ["Éd. du Seuil"]
-        assert md["pub_year"] == 2007
+        assert md["release_date"] == "2007"
         assert md["pages"] == 185
         assert md["language"] == ["fr"]
         assert md["format"] == Edition.BookFormat.HARDCOVER
@@ -149,7 +149,7 @@ class TestBnFScrape:
         # a 2026 record: no 200$f, no relator code, no date in field 100
         md = _metadata("cb48831849c")
         assert md["author"] == ["Kamel Daoud"]
-        assert md["pub_year"] == 2026
+        assert md["release_date"] == "2026"
         assert md["pages"] == 519
         assert md["binding"] == "broché"
         assert md["price"] == "EUR 10"
@@ -180,7 +180,7 @@ class TestBnFScrape:
         md = site.resource.metadata
         assert md["title"] == "L'étranger"
         assert md["author"] == ["Albert Camus"]
-        assert md["pub_year"] == 1942
+        assert md["release_date"] == "1942"
         assert md["pages"] == 159
         assert md["isbn"] is None
         # 856 links the Gallica scan, not a cover

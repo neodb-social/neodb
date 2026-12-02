@@ -26,7 +26,7 @@ from lxml import etree
 from catalog.common import *
 from catalog.models import *
 from catalog.models.utils import *
-from common.models import normalize_price
+from common.models import normalize_price, parse_partial_date
 from common.models.lang import normalize_language
 from common.models.misc import uniq
 from journal.models.renderers import html_to_text
@@ -114,14 +114,9 @@ class Readmoo(AbstractSite):
 
         publisher = _str(content, "//a[@itemprop='publisher']")
 
-        pub_date = re.match(
-            r"^(\d{4})[/-](\d{1,2})",
-            _str(content, "//meta[@itemprop='datePublished']/@content"),
+        release_date = parse_partial_date(
+            _str(content, "//meta[@itemprop='datePublished']/@content")
         )
-        pub_year = int(pub_date[1]) if pub_date else None
-        pub_month = int(pub_date[2]) if pub_date else None
-        if pub_month and not 1 <= pub_month <= 12:
-            pub_month = None
 
         language = normalize_language(_str(content, "//span[@itemprop='inLanguage']"))
 
@@ -202,8 +197,7 @@ class Readmoo(AbstractSite):
             "translator": translators,
             "language": [language] if language else [],
             "publisher": [publisher] if publisher else [],
-            "pub_year": pub_year,
-            "pub_month": pub_month,
+            "release_date": release_date,
             "binding": binding or None,
             # Readmoo is an ebook store; every title is an ebook regardless of
             # whether the file is reflowable or fixed layout

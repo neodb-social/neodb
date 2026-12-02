@@ -342,7 +342,7 @@ class TestGoodreads:
         assert pd.metadata["brief"] == "A guidebook for novice consultants"
         assert pd.metadata["author"] == ["Alan Weiss"]
         assert pd.metadata["language"] == ["English"]
-        assert pd.metadata["pub_year"] == 2003
+        assert pd.metadata["release_date"] == "2003-12-19"
         assert pd.lookup_ids[IdType.ISBN] == "9780471479697"
         assert pd.metadata["required_resources"] == [
             {
@@ -483,8 +483,7 @@ class TestBooksTW:
         assert site.resource.metadata.get("translator") == ["吳莉君"]
         assert site.resource.metadata.get("language") == ["繁體中文"]
         assert site.resource.metadata.get("publisher") == ["臉譜"]
-        assert site.resource.metadata.get("pub_year") == 2023
-        assert site.resource.metadata.get("pub_month") == 2
+        assert site.resource.metadata.get("release_date") == "2023-02-02"
         assert site.resource.metadata.get("binding") == "平裝"
         assert site.resource.metadata.get("pages") == 792
         assert site.resource.metadata.get("price") == "TWD 1050"
@@ -536,8 +535,7 @@ class TestReadmoo:
         assert site.resource.metadata.get("author") == ["馬拉拉．優薩福扎伊"]
         assert site.resource.metadata.get("translator") == ["張芷盈"]
         assert site.resource.metadata.get("publisher") == ["天下雜誌出版"]
-        assert site.resource.metadata.get("pub_year") == 2026
-        assert site.resource.metadata.get("pub_month") == 7
+        assert site.resource.metadata.get("release_date") == "2026-07-02"
         assert site.resource.metadata.get("language") == ["zh-tw"]
         assert site.resource.metadata.get("binding") == "流動版面 EPUB"
         # 紙本書定價, not the promotional 電子書售價 of NT$ 323
@@ -609,8 +607,7 @@ class TestReadmoo:
         assert site.resource.metadata.get("binding") == "固定版面 EPUB"
         # fixed layout titles report 頁數 instead of 字數
         assert site.resource.metadata.get("pages") == 288
-        assert site.resource.metadata.get("pub_year") is None
-        assert site.resource.metadata.get("pub_month") is None
+        assert site.resource.metadata.get("release_date") is None
         assert site.resource.item is not None
         assert site.resource.item.isbn == "9789865636623"
         assert site.resource.item.format == "ebook"
@@ -631,8 +628,7 @@ class TestReadmoo:
         assert site.resource.metadata.get("price") == "TWD 356"
         assert site.resource.metadata.get("author") == ["歐陽方"]
         assert site.resource.metadata.get("publisher") == ["博學出版社"]
-        assert site.resource.metadata.get("pub_year") == 2024
-        assert site.resource.metadata.get("pub_month") == 7
+        assert site.resource.metadata.get("release_date") == "2024-07-01"
         assert site.resource.metadata.get("pages") == 40
         assert site.resource.item is not None
         assert site.resource.item.isbn == "9789887646259"
@@ -656,8 +652,7 @@ class TestReadmoo:
         assert site.resource.metadata.get("price") == "TWD 360"
         assert site.resource.metadata.get("author") == ["康軒學習雜誌編輯部"]
         assert site.resource.metadata.get("publisher") == ["康軒文教"]
-        assert site.resource.metadata.get("pub_year") == 2023
-        assert site.resource.metadata.get("pub_month") == 1
+        assert site.resource.metadata.get("release_date") == "2023-01-15"
         assert site.resource.metadata.get("pages") == 64
         assert site.resource.item is not None
         assert isinstance(site.resource.item, Edition)
@@ -862,6 +857,32 @@ class TestStoryGraph:
         assert p1.ID_TYPE == t_type
         assert p1.id_value == t_id
 
+    @pytest.mark.parametrize(
+        ("published", "expected"),
+        [
+            ("May 2020", "2020-05"),
+            ("17th May 2020", "2020-05-17"),
+            ("2020", "2020"),
+        ],
+    )
+    def test_edition_date(self, published, expected, monkeypatch):
+        from lxml import html
+
+        from catalog.sites.storygraph import StoryGraph, StoryGraphDownloader
+
+        page = html.fromstring(f"""
+            <main><div class="book-title-author-and-series"><h3>A book</h3></div>
+            <span class="toggle-edition-info-link">first pub 1900</span>
+            <div class="edition-info"><p><span>Edition Pub Date:</span> {published}</p></div></main>
+        """)
+        monkeypatch.setattr(
+            StoryGraphDownloader,
+            "download",
+            lambda self: SimpleNamespace(html=lambda: page),
+        )
+        result = StoryGraph(id_value="test").scrape()
+        assert result.metadata["release_date"] == expected
+
     @use_local_response
     def test_scrape(self):
         t_url = (
@@ -881,7 +902,8 @@ class TestStoryGraph:
         assert site.resource.item.display_title == "Hagakure: The Book of the Samurai"
         assert "Yamamoto Tsunetomo" in site.resource.item.author
         assert site.resource.item.pages == 179
-        assert site.resource.item.pub_year == 1716
+        # The work was first published in 1716. This paperback has no edition date.
+        assert site.resource.item.release_date is None
         assert site.resource.item.translator == ["William Scott Wilson"]
         assert (
             site.resource.metadata.get("cover_image_url")

@@ -3,10 +3,10 @@ import re
 from catalog.common import *
 from catalog.models import Edition, IdType, SiteName
 from common.models import detect_language
+from common.models.partial_date import parse_english_partial_date
 from journal.models.renderers import html_to_text
 
 _RE_PAGES = re.compile(r"(\d+)\s+pages?")
-_RE_PUB_YEAR = re.compile(r"first pub(?:lished)?\s+(\d{4})", re.IGNORECASE)
 
 
 class StoryGraphDownloader(ScrapDownloader):
@@ -75,9 +75,8 @@ class StoryGraph(AbstractSite):
                 else:
                     authors.append(name)
 
-        # Pages and first-published year from toggle-edition-info-link spans
+        # Page count from the edition summary
         pages: int | None = None
-        pub_year: int | None = None
         for span in h.xpath('.//span[contains(@class,"toggle-edition-info-link")]'):
             span_text = span.text_content().strip()
             if pages is None:
@@ -87,13 +86,11 @@ class StoryGraph(AbstractSite):
                         pages = int(m.group(1))
                     except ValueError:
                         pass
-            if pub_year is None:
-                m = _RE_PUB_YEAR.search(span_text)
-                if m:
-                    try:
-                        pub_year = int(m.group(1))
-                    except ValueError:
-                        pass
+
+        published = h.xpath(
+            'normalize-space((//div[contains(@class,"edition-info")]'
+            '//span[normalize-space()="Edition Pub Date:"]/following-sibling::text())[1])'
+        )
 
         # Description from the jQuery .html() script (full text) or visible truncated p
         brief = ""
@@ -148,7 +145,7 @@ class StoryGraph(AbstractSite):
             "localized_title": [{"lang": lang, "text": title}],
             "author": authors,
             "pages": pages,
-            "pub_year": pub_year,
+            "release_date": parse_english_partial_date(published),
             "brief": brief,
             "localized_description": [{"lang": lang, "text": brief}] if brief else [],
             "cover_image_url": cover_url,

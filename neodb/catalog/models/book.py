@@ -19,16 +19,20 @@ work data seems asymmetric (a book links to a work, but may not listed in that w
 
 import ast
 import logging
+import re
 from functools import cached_property
 from typing import TYPE_CHECKING
 
-from django.core.validators import MaxValueValidator, MinValueValidator
+from django.core.validators import RegexValidator
 from django.db import models
+from django.db.models.fields.json import KT
 from django.utils.translation import gettext_lazy as _
 from ninja import Field
 
-from common.models import normalize_price, uniq
+from common.models import normalize_price, partial_date_to_int, uniq
+from common.models.jsondata import JSONFieldDescriptor
 from common.models.misc import int_
+from common.models.partial_date import partial_date_from_parts
 
 from .common import (
     LIST_OF_ONE_PLUS_STR_SCHEMA,
@@ -85,6 +89,61 @@ def _coerce_legacy_string_list(value) -> list[str]:
     return [str(value)]
 
 
+# Shared by HTML pattern and server validation. A partial date accepts any
+# month, while a supplied day must exist in the proleptic Gregorian calendar.
+_PUBLICATION_YEAR = r"(?!0000)[0-2][0-9]{3}"
+_MONTH = r"(?:0[1-9]|1[0-2])"
+_DAY_1_TO_28 = r"(?:0[1-9]|1[0-9]|2[0-8])"
+_DIVISIBLE_BY_FOUR = r"(?:0[48]|[2468][048]|[13579][26])"
+_LEAP_YEAR = rf"(?=[0-2])(?:[0-9]{{2}}{_DIVISIBLE_BY_FOUR}|{_DIVISIBLE_BY_FOUR}00)"
+PUBLICATION_DATE_PATTERN = (
+    rf"(?:{_PUBLICATION_YEAR}(?:-{_MONTH}(?:-{_DAY_1_TO_28})?"
+    r"|-(?:01|0[3-9]|1[0-2])-(?:29|30)"
+    r"|-(?:01|03|05|07|08|10|12)-31)?"
+    rf"|{_LEAP_YEAR}-02-29)"
+)
+_PUBLICATION_DATE_RE = re.compile(rf"\A{PUBLICATION_DATE_PATTERN}\Z")
+validate_publication_date = RegexValidator(
+    _PUBLICATION_DATE_RE,
+    _("Invalid date, expecting YYYY, YYYY-MM or YYYY-MM-DD."),
+)
+
+
+def edition_publication_date(metadata: dict) -> str | None:
+    value = metadata.get("release_date")
+    if isinstance(value, str) and _PUBLICATION_DATE_RE.fullmatch(value):
+        return value
+    return partial_date_from_parts(metadata.get("pub_year"), metadata.get("pub_month"))
+
+
+class PublicationDateDescriptor(JSONFieldDescriptor):
+    # Once local editions are backfilled, the storage fallback can be retired.
+    # Keep pub_year/pub_month in federation payloads and accept them in old backups.
+    def __get__(self, instance, cls=None):
+        if instance is None:
+            return self
+        return edition_publication_date(instance.metadata or {})
+
+    def __set__(self, instance, value):
+        if value is not None and value != "":
+            validate_publication_date(value)
+            value = str(value)
+        super().__set__(instance, value or None)
+        # A user clearing a legacy date must also clear its read fallback.
+        instance.metadata.pop("pub_year", None)
+        instance.metadata.pop("pub_month", None)
+
+
+class PublicationDateField(jsondata.CharField):
+    json_descriptor_class = PublicationDateDescriptor
+
+    def formfield(self, **kwargs):
+        field = super().formfield(strip=False, **kwargs)
+        field.widget.attrs["pattern"] = PUBLICATION_DATE_PATTERN
+        field.validators.append(validate_publication_date)
+        return field
+
+
 class EditionInSchema(ItemInSchema):
     subtitle: str | None = Field(default=None, alias="display_subtitle")
     orig_title: str | None = None
@@ -96,8 +155,9 @@ class EditionInSchema(ItemInSchema):
         default=None,
         deprecated="Use `publisher` (list) instead.",
     )
-    pub_year: int | None = None
-    pub_month: int | None = None
+    release_date: str | None = None
+    pub_year: int | None = Field(None, deprecated="Use release_date instead.")
+    pub_month: int | None = Field(None, deprecated="Use release_date instead.")
     format: str | None = None
     binding: str | None = Field(
         None, deprecated="Free text; use `format` (BookFormat) instead."
@@ -196,6 +256,13 @@ class Edition(Item):
         # local DB rows that predate the field type change.
         # - `pub_house` (str/list) -> `publisher` (list[str])
         # - `imprint` list/`"['Foo']"` corruption -> scalar str
+        date = edition_publication_date(metadata)
+        if date:
+            metadata.pop("pub_year", None)
+            metadata.pop("pub_month", None)
+            metadata["release_date"] = date
+        else:
+            metadata.pop("release_date", None)
         pub_house = metadata.pop("pub_house", None)
         if pub_house and not metadata.get("publisher"):
             metadata["publisher"] = _coerce_legacy_string_list(pub_house)
@@ -241,8 +308,7 @@ class Edition(Item):
         "author",
         "format",
         "publisher",
-        "pub_year",
-        "pub_month",
+        "release_date",
         "language",
         "orig_title",
         "other_title",
@@ -306,24 +372,40 @@ class Edition(Item):
         default=list,
         schema=LIST_OF_STR_SCHEMA,
     )
-    pub_year = jsondata.IntegerField(
-        _("publication year"),
-        null=True,
-        blank=False,
-        validators=[MinValueValidator(1), MaxValueValidator(2999)],
-    )
-    pub_month = jsondata.IntegerField(
-        _("publication month"),
+    release_date = PublicationDateField(
+        _("publication date"),
         null=True,
         blank=True,
-        validators=[MinValueValidator(1), MaxValueValidator(12)],
+        max_length=10,
+        help_text=_("YYYY, YYYY-MM or YYYY-MM-DD"),
+        validators=[validate_publication_date],
     )
+
     binding = jsondata.CharField(_("binding"), null=True, blank=True, max_length=500)
     pages = jsondata.IntegerField(_("pages"), blank=True, default=None)
     series = jsondata.CharField(_("series"), null=True, blank=True, max_length=500)
     contents = jsondata.TextField(_("contents"), null=True, blank=True)
     price = jsondata.CharField(_("price"), null=True, blank=True, max_length=500)
     imprint = jsondata.CharField(_("imprint"), null=True, blank=True, max_length=500)
+
+    @property
+    def pub_year(self) -> int | None:
+        value = self.release_date
+        return int(value[:4]) if value else None
+
+    @property
+    def pub_month(self) -> int | None:
+        value = self.release_date
+        return int(value[5:7]) if value and len(value) >= 7 else None
+
+    def _should_replace_metadata(self, key, incoming, overwrite=False) -> bool:
+        if key == "release_date" and self.release_date:
+            if self.release_date.startswith(incoming + "-"):
+                # Old peers echo a known day back at month or year precision.
+                return False
+            if incoming.startswith(self.release_date + "-"):
+                return True
+        return super()._should_replace_metadata(key, incoming, overwrite)
 
     def get_localized_subtitle(self) -> str | None:
         return self.localized_subtitle[0]["text"] if self.localized_subtitle else None
@@ -350,9 +432,7 @@ class Edition(Item):
             d["extra_title"] = [self.series]
         if self.format:
             d["format"] = [self.format]
-        dt = int_(self.pub_year) * 10000
-        if dt:
-            dt += int_(self.pub_month) * 100
+        dt = partial_date_to_int(self.release_date)
         d["date"] = [dt] if dt else []
         return d
 
@@ -467,7 +547,7 @@ class Edition(Item):
             .exclude(is_deleted=True)
             .exclude(merged_to_item__isnull=False)
             .prefetch_related(Item.credits_prefetch())
-            .order_by("-metadata__pub_year")
+            .order_by(KT("metadata__release_date").desc(nulls_last=True), "pk")
         )
 
     @property
@@ -494,7 +574,7 @@ class Edition(Item):
 
     @property
     def title_deco(self):
-        a = [str(i) for i in [self.publisher_name, self.pub_year] if i]
+        a = [value for value in (self.publisher_name, self.release_date) if value]
         return f"({' '.join(a)})" if a else ""
 
     def to_schema_org(self):
@@ -515,11 +595,8 @@ class Edition(Item):
         if publishers:
             data["publisher"] = {"@type": "Organization", "name": publishers[0]}
 
-        if self.pub_year:
-            pub_date = str(self.pub_year)
-            if self.pub_month:
-                pub_date += "-" + str(self.pub_month)
-            data["datePublished"] = pub_date
+        if self.release_date:
+            data["datePublished"] = self.release_date
 
         if self.language:
             data["inLanguage"] = self.language[0]

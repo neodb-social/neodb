@@ -1450,3 +1450,54 @@ def fix_legacy_brief_20260926(
         f"items {verb}, {reindexed} docs reindexed, {len(orphans)} orphans "
         f"{orphan_verb}."
     )
+
+
+def backfill_edition_dates_20261201(batch_size: int = 500) -> None:
+    """Convert only Edition date keys, locking one batch of item rows at a time."""
+    from typing import cast
+
+    from django.db import transaction
+
+    from catalog.models import Edition, Item
+    from catalog.models.book import edition_publication_date
+    from catalog.search import CatalogIndex
+
+    rows = cast(models.QuerySet[Item], Item.objects.non_polymorphic()).filter(
+        pk__in=Edition.objects.values("pk"),
+        metadata__has_any_keys=["pub_year", "pub_month"],
+    )
+    last_pk = 0
+    unresolved = 0
+    while True:
+        with transaction.atomic():
+            batch = list(
+                rows.filter(pk__gt=last_pk)
+                .only("pk", "metadata")
+                .order_by("pk")
+                .select_for_update()[:batch_size]
+            )
+            if not batch:
+                break
+            changed = []
+            for item in batch:
+                md = item.metadata
+                assert isinstance(md, dict)  # selected by metadata__has_any_keys
+                date = edition_publication_date(md)
+                if date:
+                    md["release_date"] = date
+                elif md.get("pub_year") is not None or md.get("pub_month") is not None:
+                    # Keep unrepresentable source data available for review.
+                    unresolved += 1
+                    continue
+                md.pop("pub_year", None)
+                md.pop("pub_month", None)
+                changed.append(item)
+            if changed:
+                Item.objects.bulk_update(changed, ["metadata"])
+                CatalogIndex.enqueue_replace_items([item.pk for item in changed])
+            last_pk = batch[-1].pk
+    if unresolved:
+        logger.warning(
+            "Retained legacy publication dates on %d editions with no valid year",
+            unresolved,
+        )

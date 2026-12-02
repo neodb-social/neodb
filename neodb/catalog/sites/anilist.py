@@ -35,6 +35,7 @@ from catalog.models import (
 )
 from catalog.search import ExternalSearchResultItem, record_search_failure
 from common.models.lang import detect_language
+from common.models.partial_date import partial_date_from_parts
 from journal.models.renderers import html_to_text
 
 logger = logging.getLogger(__name__)
@@ -536,6 +537,7 @@ class AniListManga(AniList):
             "other_title": others or None,
             "orig_title": title.get("native"),
             "author": _staff_names(media, lambda r: r in _AUTHOR_ROLES),
-            "pub_year": start.get("year"),
-            "pub_month": start.get("month"),
+            "release_date": partial_date_from_parts(
+                start.get("year"), start.get("month"), start.get("day")
+            ),
         }
