@@ -400,25 +400,28 @@ def _http_response(status_code: int, body: bytes) -> requests.Response:
 
 
 @pytest.mark.parametrize(
-    ("token_response", "replace"),
+    ("version", "token_response", "replace"),
     [
-        (_http_response(200, b'{"access_token": "existing"}'), False),
-        (_http_response(401, b'{"error": "invalid_client"}'), True),
-        (_http_response(400, b'{"error": "invalid_scope"}'), False),
-        (_http_response(429, b'{"error": "rate_limited"}'), False),
-        (_http_response(503, b'{"error": "invalid_client"}'), False),
-        (_http_response(401, b"not JSON"), False),
-        (requests.Timeout(), False),
+        ("4.2.8", _http_response(200, b'{"access_token": "existing"}'), False),
+        ("4.2.8", _http_response(401, b'{"error": "invalid_client"}'), True),
+        ("4.2.8", _http_response(400, b'{"error": "invalid_scope"}'), False),
+        ("4.2.8", _http_response(429, b'{"error": "rate_limited"}'), False),
+        ("4.2.8", _http_response(503, b'{"error": "invalid_client"}'), False),
+        ("4.2.8", _http_response(401, b"not JSON"), False),
+        ("4.2.8", requests.Timeout(), False),
+        ("4.5.0", _http_response(401, b'{"error": "invalid_client"}'), True),
+        ("5.0.0-rc.3", _http_response(401, b'{"error": "invalid_client"}'), True),
+        ("10.0.0", _http_response(503, b"unavailable"), False),
     ],
 )
-def test_site_check_replaces_only_rejected_client(token_response, replace):
+def test_site_check_replaces_only_rejected_client(version, token_response, replace):
     site = MastodonApplication(domain_name="social.example", client_id="original")
     credentials = b'{"id":"2","client_id":"replacement","client_secret":"secret"}'
     with (
         patch.object(MastodonApplication.objects, "exclude") as sites,
         patch(
             "mastodon.jobs.detect_server_info",
-            return_value=(site.domain_name, site.domain_name, "4.2.8"),
+            return_value=(site.domain_name, site.domain_name, version),
         ),
         patch.object(site, "detect_configurations"),
         patch.object(site, "save"),
@@ -437,9 +440,12 @@ def test_site_check_replaces_only_rejected_client(token_response, replace):
         sites.return_value.filter.return_value = [site]
         MastodonSiteCheck().run()
     if replace:
-        create.assert_called_once_with(site.domain_name, "4.2.8")
+        create.assert_called_once_with(site.domain_name, version)
         assert site.client_id == "replacement"
-        assert post.call_args_list[1].kwargs["data"]["client_id"] == "replacement"
+        if version == "4.2.8":
+            assert post.call_args_list[1].kwargs["data"]["client_id"] == "replacement"
+        else:
+            post.assert_called_once()
     else:
         create.assert_not_called()
         assert site.client_id == "original"

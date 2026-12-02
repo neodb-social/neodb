@@ -64,7 +64,7 @@ class MastodonSiteCheck(BaseJob):
                 )
             try:
                 if (
-                    site.needs_application_vacuum_workaround
+                    site.should_verify_client
                     and site.verify() is False
                     and site.refresh()
                 ):

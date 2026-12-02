@@ -706,13 +706,23 @@ class MastodonApplication(models.Model):
             self.star_mode = 1 if required <= shortcodes else 0
 
     @property
+    def mastodon_release(self) -> tuple[int, int, int] | None:
+        if "(compatible;" in self.server_version:
+            return None
+        match = re.match(r"([0-9]+)\.([0-9]+)\.([0-9]+)", self.server_version)
+        return (int(match[1]), int(match[2]), int(match[3])) if match else None
+
+    @property
+    def should_verify_client(self) -> bool:
+        release = self.mastodon_release
+        return release is not None and release[0] >= 4
+
+    @property
     def needs_application_vacuum_workaround(self) -> bool:
         # Mastodon 4.2.0–4.2.8 deleted unused apps older than one day.
         # https://github.com/mastodon/mastodon/pull/30316
-        if "(compatible;" in self.server_version:
-            return False
-        version = re.match(r"4\.2\.([0-9]+)", self.server_version)
-        return version is not None and int(version[1]) < 9
+        release = self.mastodon_release
+        return release is not None and (4, 2, 0) <= release < (4, 2, 9)
 
     def verify(self):
         return verify_client(self)
