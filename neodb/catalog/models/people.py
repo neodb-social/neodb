@@ -500,4 +500,4 @@ class ItemPeopleRelation(models.Model):
         ]
 
     def __str__(self):
-        return f"{self.pk}|{self.people_id}|{self.item_id}|{self.role}"  # type: ignore
+        return f"{self.pk}|{self.people_id}|{self.item_id}|{self.role}"

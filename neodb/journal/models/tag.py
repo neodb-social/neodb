@@ -1,7 +1,7 @@
 import re
 from datetime import timedelta
 from functools import cached_property
-from typing import TYPE_CHECKING, Iterable
+from typing import Iterable
 
 from django.core.cache import cache
 from django.core.validators import RegexValidator
@@ -21,9 +21,7 @@ from .itemlist import List, ListMember
 
 
 class TagMember(ListMember):
-    if TYPE_CHECKING:
-        parent: models.ForeignKey["TagMember", "Tag"]  # pyrefly: ignore[bad-override]
-    parent = models.ForeignKey("Tag", related_name="members", on_delete=models.CASCADE)  # type: ignore
+    parent = models.ForeignKey("Tag", related_name="members", on_delete=models.CASCADE)
 
     class Meta:
         unique_together = [["parent", "item"]]

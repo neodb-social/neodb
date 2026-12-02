@@ -8,6 +8,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import httpx
 import pytest
+from atproto_client.exceptions import UnauthorizedError
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import encode_dss_signature
@@ -268,6 +269,22 @@ def test_dpop_request_refreshes_on_unexpected_401():
     assert response.success
     assert session.refreshes == 1
     assert stub.requests[1][2]["Authorization"] == "DPoP tok2"
+
+
+def test_dpop_request_propagates_last_nonce_challenge(monkeypatch):
+    request = DpopRequest(_FakeSession())
+    stub = _StubHttpClient(
+        [
+            httpx.Response(
+                401, json={"error": "use_dpop_nonce"}, headers={"DPoP-Nonce": str(i)}
+            )
+            for i in range(request._MAX_ATTEMPTS)
+        ]
+    )
+    monkeypatch.setattr(request, "_client", stub)
+    with pytest.raises(UnauthorizedError):
+        request.get("https://pds.example/xrpc/app.bsky.actor.getProfile")
+    assert len(stub.requests) == request._MAX_ATTEMPTS
 
 
 def _oauth_session(**over):

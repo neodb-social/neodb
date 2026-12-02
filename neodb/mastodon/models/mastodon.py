@@ -802,7 +802,7 @@ class MastodonAccount(SocialAccount):
     display_name = jsondata.CharField(json_field_name="account_data", default="")
     username = jsondata.CharField(json_field_name="account_data", default="")
     avatar = jsondata.CharField(json_field_name="account_data", default="")
-    locked = jsondata.BooleanField(json_field_name="account_data", default=False)
+    locked = jsondata.BooleanField(json_field_name="account_data", null=True)
     note = jsondata.CharField(json_field_name="account_data", default="")
     url = jsondata.CharField(json_field_name="account_data", default="")
 

@@ -669,7 +669,7 @@ class Item(PolymorphicModel):
             to_item.save()
 
     @property
-    def final_item(self) -> Self:
+    def final_item(self) -> "Item":
         # iterative with a bound so a long or circular merge chain in the DB
         # cannot exhaust the stack in request hot paths
         item = self
@@ -2002,7 +2002,7 @@ class ExternalResource(models.Model):
         try:
             previous_item: Item | None = self.item
         except Item.DoesNotExist:
-            logger.error(f"PolymorphicModel Item {self.item_id} error fk from {self}")  # type: ignore
+            logger.error(f"PolymorphicModel Item {self.item_id} error fk from {self}")
             previous_item = None
         model = self.get_item_model(default_model)
         if not (

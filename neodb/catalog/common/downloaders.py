@@ -570,7 +570,7 @@ class ImageDownloaderMixin:
         self.extention = None
         if referer is not None:
             # copy: headers is the class dict shared by every downloader
-            self.headers = {**self.headers, "Referer": referer}  # type: ignore
+            self.headers = {**self.headers, "Referer": referer}
         super().__init__(url)  # type: ignore
 
     def validate_response(self, response):

@@ -363,7 +363,7 @@ class ShelfMember(ListMember):
     # Indexing happens via explicit update_index() calls after the flow
     # settles, and via the hooks on Comment, Rating and Tag.
     if TYPE_CHECKING:
-        parent: models.ForeignKey["Shelf", "Shelf"]  # pyrefly: ignore[bad-override]
+        parent: models.ForeignKey["Shelf", "Shelf"]
         owner_id: int
         item_id: int
         _tags: list[str]
@@ -736,7 +736,7 @@ class Shelf(List[ShelfMember]):
     # / admin / etc.
 
     @property
-    def url(self) -> str:  # type: ignore[override]
+    def url(self) -> str:
         # Uses ``APIdentity.url`` for consistent local vs remote handle
         # formatting (``/users/alice/`` vs ``/users/@bob@example.org/``)
         # so the resolver in ``shelf_ap.py`` can hand the same handle

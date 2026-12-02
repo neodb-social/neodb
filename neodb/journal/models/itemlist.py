@@ -469,7 +469,10 @@ class ListMember(Piece):
     """
 
     if TYPE_CHECKING:
-        parent: models.ForeignKey["List", "List"]
+
+        @property
+        def parent(self) -> List: ...
+
         item_id: int
     owner = models.ForeignKey(APIdentity, on_delete=models.PROTECT)
     visibility = models.PositiveSmallIntegerField(
