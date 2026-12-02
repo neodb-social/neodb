@@ -28,8 +28,10 @@
   const byCat = {}; CATS.forEach(c => byCat[c] = items.filter(i => i.category === c));
   const cats = CATS.filter(c => byCat[c].length);
   const byMonth = MONTHS.map((_, m) => items.filter(i => +i.date.slice(5, 7) === m + 1));
-  // a past year is complete; the current year runs to this month, whatever month the last title was in
-  const now = new Date(), lastMonth = D.year < now.getFullYear() ? 11 : Math.max(now.getMonth(), ...items.map(i => +i.date.slice(5, 7) - 1));
+  // the year is over only when the data takes in all of it (the server says how far it reaches: December's data is still
+  // refreshed in December); until then it runs to the data's last month, whatever month the last title was in
+  const now = new Date(), thru = D.data_through, yearOver = thru ? !!D.year_complete : D.year < now.getFullYear();
+  const lastMonth = yearOver ? 11 : Math.max(thru ? +thru.slice(5, 7) - 1 : now.getMonth(), ...items.map(i => +i.date.slice(5, 7) - 1));
   const fiveStar = items.filter(i => i.rating === 10);
   const avg = rated.length ? rated.reduce((s, i) => s + i.rating, 0) / rated.length : null;
   const topCat = cats.slice().sort((a, b) => byCat[b].length - byCat[a].length)[0];
@@ -56,7 +58,7 @@
   const actors = peopleList.filter(p => !p.creator && p.n >= 2).sort((a, b) => b.n - a.n).slice(0, 6);
   // the essay card falls back to the longest comment
   const essay = items.filter(i => i.comment && i.comment.length > 2).sort((a, b) => b.comment.length - a.comment.length)[0] || null;
-  const stats = { items, rated, byCat, cats, byMonth, lastMonth, fiveStar, avg, topCat, top, topLabel, bestOf, quiet, oldest, medianYear, decadeList, creators, actors, essay, site };
+  const stats = { items, rated, byCat, cats, byMonth, lastMonth, yearOver, fiveStar, avg, topCat, top, topLabel, bestOf, quiet, oldest, medianYear, decadeList, creators, actors, essay, site };
 
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
   function cover(it) {

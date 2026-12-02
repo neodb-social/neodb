@@ -61,8 +61,9 @@ def make_window(year: int) -> tuple[datetime.date, datetime.date]:
 
 
 def auto_last(year: int) -> datetime.date:
-    """The last day the site updates a deck of this year by itself: 1 January after it, so the last run
-    still takes in 31 December, and the cards can say "every day in December"."""
+    """The last day the site updates every deck of this year by itself: 1 January after it, so the cards can
+    say "every day in December"; a deck whose data that run left short of its own 31 December gets a few more
+    days (``auto_update_due``)."""
     return datetime.date(year + 1, 1, 1)
 
 
@@ -71,6 +72,35 @@ def auto_update_open(year: int) -> bool:
     if year < 1970 or year >= 9999:
         return False
     return make_window(year)[0] <= _today() <= auto_last(year)
+
+
+# the nightly job runs once a day at no fixed hour, so its run of 1 January can come before 31 December ends in a deck's
+# own time zone, west of the site's; such a deck gets up to this many more days of updates, until its data takes in the
+# whole year
+AUTO_EXTRA_DAYS = 2
+
+
+def auto_update_years() -> list[int]:
+    """The years whose decks the nightly job may update today, the extra days included."""
+    t = _today()
+    extra = datetime.timedelta(days=AUTO_EXTRA_DAYS)
+    return [
+        y
+        for y in (t.year - 1, t.year)
+        if make_window(y)[0] <= t <= auto_last(y) + extra
+    ]
+
+
+def auto_update_due(deck: WrappedDeck) -> bool:
+    """Whether the nightly job updates this made deck today: every day to 1 January, and on the extra days only
+    while its data does not take in 31 December in the deck's own time zone."""
+    if auto_update_open(deck.year):
+        return True
+    return (
+        deck.year in auto_update_years()
+        and deck.refreshed_time is not None
+        and deck.refreshed_time < year_range(deck.year, deck.tzinfo)[1]
+    )
 
 
 def make_state(year: int) -> str:
@@ -182,12 +212,14 @@ def snapshot(
     tz: ZoneInfo,
     instance: tuple[Any, Any] | None = None,
     made: list[dict[str, Any]] | None = None,
+    at: datetime.datetime | None = None,
 ) -> dict[str, dict[str, Any]]:
     """The card data of each audience, as the deck stores it: everything the cards show, the made cards'
     collections and texts and every title's name, cover link and numbers included, so later changes to an
     item (a merge, a new cover, a deletion), a collection or a text do not reach the cards. Only the people
     on the social cards are checked again when a page renders, against what its visitor may see. Titles are
-    in the owner's language, whether the owner or the nightly job stores the data."""
+    in the owner's language, whether the owner or the nightly job stores the data. ``at``: the time the
+    data is said to reach (``data_through``), by default now."""
     instance = instance or year_aggregates(year)
     lang = (owner.user.language if owner.user else "") or settings.LANGUAGE_CODE
     out = {}
@@ -212,6 +244,7 @@ def snapshot(
                 catalog_acts=catalog_acts,
                 own_work=own_work,
                 liked_list=liked_list,
+                at=at,
             )
             p.pop("collections", None)
             p["made_data"] = made_data(owner, made or [], level, tz)
@@ -221,14 +254,19 @@ def snapshot(
 
 def refresh_deck(deck: WrappedDeck, instance: tuple[Any, Any] | None = None) -> bool:
     """Store the card data as it is now; True when it changed. The time is stored either way, as the page
-    tells the owner when the data was last updated."""
-    data = snapshot(deck.owner, deck.year, deck.tzinfo, instance, deck.made)
+    tells the owner when the data was last updated: the time the read began, which the data's cut also comes
+    from, so a read that runs past the deck's year end is not taken for one that has the whole year."""
+    read_at = timezone.now()
+    data = snapshot(deck.owner, deck.year, deck.tzinfo, instance, deck.made, read_at)
     with transaction.atomic():
         # the read above takes a while, and a save may have changed the made cards meanwhile; the row is
         # locked for the write, and the made cards' data is read again for them as they are now
         locked = WrappedDeck.objects.select_for_update().filter(pk=deck.pk).first()
         if locked is None:
             # the owner deleted the deck meanwhile
+            return False
+        if locked.refreshed_time and locked.refreshed_time > read_at:
+            # A newer snapshot finished while this one was reading.
             return False
         if locked.made != deck.made:
             for key in data:
@@ -240,12 +278,21 @@ def refresh_deck(deck: WrappedDeck, instance: tuple[Any, Any] | None = None) -> 
         if changed:
             locked.data = data
             fields.append("data")
-        locked.refreshed_time = timezone.now()
+            shown = dict(locked.shown or {})
+            for level in AUDIENCES:
+                cards = shown.get(str(level))
+                if isinstance(cards, list) and cards:
+                    shown[f"stale_{level}"] = cards
+            if shown != locked.shown:
+                locked.shown = shown
+                fields.append("shown")
+        locked.refreshed_time = read_at
         locked.save(update_fields=fields)
-    deck.made, deck.data, deck.refreshed_time = (
+    deck.made, deck.data, deck.refreshed_time, deck.shown = (
         locked.made,
         locked.data,
         locked.refreshed_time,
+        locked.shown,
     )
     return changed
 

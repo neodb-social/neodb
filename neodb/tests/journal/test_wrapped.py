@@ -72,15 +72,19 @@ from journal.wrapped.aggregates import (
 from journal.wrapped.base import (
     BULK_DAY,
     _ctype_categories,
+    data_cut,
     plain_excerpt,
     year_range,
 )
 from journal.wrapped.data import (
+    _earlier,
+    _history,
     _reacted,
     build_payload,
     live_year,
 )
 from journal.wrapped.record import (
+    auto_update_due,
     deck_for,
     friends_allowed,
     kindred_allowed,
@@ -368,6 +372,36 @@ class TestPayload:
         assert build_payload(self.me, YEAR, 0, TZ)["last_year"] == {
             "book": BULK_DAY + 3
         }
+
+    def test_the_data_says_how_far_it_reaches_into_the_year(self):
+        assert data_cut(YEAR, TZ, at(12, 14, 10)) == (
+            datetime.date(YEAR, 12, 14),
+            False,
+        )
+        end = datetime.datetime(YEAR + 1, 1, 1, tzinfo=TZ)
+        assert data_cut(YEAR, TZ, end) == (datetime.date(YEAR, 12, 31), True)
+        before = at(12, 31, 23, year=YEAR - 1)
+        assert data_cut(YEAR, TZ, before) == (datetime.date(YEAR, 1, 1), False)
+        p = build_payload(self.me, YEAR, 0, TZ)
+        assert p["data_through"] == f"{YEAR}-12-31" and p["year_complete"] is True
+        assert live_year(self.me, YEAR, 2, TZ)["year_complete"] is True
+
+    def test_last_year_is_also_counted_up_to_the_day_the_data_reaches(self):
+        def done(item, when):
+            complete(self.me, item, when)
+
+        done(Edition.objects.create(title="Spring"), at(3, 1, year=YEAR - 1))
+        done(Movie.objects.create(title="Same Day"), at(12, 14, 20, year=YEAR - 1))
+        done(Edition.objects.create(title="Late"), at(12, 20, year=YEAR - 1))
+        rows = _earlier(self.me, 0, YEAR, TZ)
+        cats = _ctype_categories()
+        _, full, to = _history(
+            self.me, 0, YEAR, TZ, cats, rows, datetime.date(YEAR, 12, 14)
+        )
+        assert full == {"book": 2, "movie": 1} and to == {"book": 1, "movie": 1}
+        # a complete year compares with all of last year
+        p = build_payload(self.me, YEAR, 0, TZ)
+        assert p["last_year_to"] == p["last_year"] == full
 
     def test_reviews_follow_visibility_and_strip_spoilers(self):
         Review(
@@ -2797,6 +2831,163 @@ class TestViews:
         # read once for the year, not once a deck; every made deck is updated
         assert [c.args for c in agg.call_args_list] == [(YEAR,)]
         assert "Late Book" in titles(mine) and "Fan Book" in titles(other)
+
+    def test_the_daily_update_takes_in_31_december_west_of_the_site(self):
+        west = make_deck(self.me, timezone="America/Los_Angeles")
+        east = make_deck(self.fan.identity, timezone="Asia/Shanghai")
+        # the run of 1 January came at 03:00 by the site's clock, while 31 December still ran in Los Angeles
+        early = datetime.datetime(YEAR + 1, 1, 1, 3, tzinfo=TZ)
+        WrappedDeck.objects.filter(pk__in=[west.pk, east.pk]).update(
+            refreshed_time=early
+        )
+
+        def stamp(deck) -> datetime.datetime:
+            t = WrappedDeck.objects.get(pk=deck.pk).refreshed_time
+            assert t
+            return t
+
+        with on(datetime.date(YEAR + 1, 1, 2)):
+            WrappedDailyUpdate().run()
+        assert stamp(west) > early and stamp(east) == early
+        # a deck whose data takes in the year is left as it is
+        last = stamp(west)
+        with on(datetime.date(YEAR + 1, 1, 3)):
+            WrappedDailyUpdate().run()
+        assert stamp(west) == last
+        # and after the extra days, every deck is
+        WrappedDeck.objects.filter(pk=west.pk).update(refreshed_time=early)
+        with on(datetime.date(YEAR + 1, 1, 4)):
+            WrappedDailyUpdate().run()
+        assert stamp(west) == early
+
+    def test_a_refresh_is_stamped_with_the_time_its_read_began(self):
+        deck = deck_for(self.me, YEAR, create=True)
+        assert deck is not None
+        end = year_range(YEAR, deck.tzinfo)[1]
+        before, after = end - datetime.timedelta(seconds=1), end + datetime.timedelta(1)
+        # the read begins just before the year ends in the deck's time zone, and the write comes after
+        times = iter([before])
+        with patch(
+            "journal.wrapped.record.timezone.now",
+            side_effect=lambda: next(times, after),
+        ):
+            refresh_deck(deck)
+        saved = WrappedDeck.objects.get(pk=deck.pk)
+        assert saved.refreshed_time == before
+        assert saved.data["0"]["year_complete"] is False
+        # so the extra days still update it
+        with on(datetime.date(YEAR + 1, 1, 2)):
+            assert auto_update_due(saved)
+
+    def test_an_older_refresh_cannot_overwrite_a_completed_year(self):
+        deck = deck_for(self.me, YEAR, create=True)
+        assert deck is not None
+        end = year_range(YEAR, deck.tzinfo)[1]
+        before = end - datetime.timedelta(seconds=1)
+
+        def finish_newer_refresh(*args):
+            older = snapshot(*args)
+            with (
+                patch("journal.wrapped.record.snapshot", snapshot),
+                patch("journal.wrapped.record.timezone.now", return_value=end),
+            ):
+                assert refresh_deck(WrappedDeck.objects.get(pk=deck.pk))
+            return older
+
+        with (
+            patch("journal.wrapped.record.timezone.now", return_value=before),
+            patch("journal.wrapped.record.snapshot", side_effect=finish_newer_refresh),
+        ):
+            assert not refresh_deck(deck)
+        deck.refresh_from_db()
+        assert deck.refreshed_time == end
+        assert deck.data["0"]["year_complete"] is True
+
+    def test_a_refresh_that_changes_the_data_drops_the_visitor_lists(self):
+        deck = make_deck(self.me)
+        choices = {"reacted": True, "brought": False}
+        WrappedDeck.objects.filter(pk=deck.pk).update(
+            shown={"0": ["intro"], "1": []}, hidden={"0": choices}
+        )
+        assert not refresh_deck(deck)
+        assert WrappedDeck.objects.get(pk=deck.pk).shown == {"0": ["intro"], "1": []}
+        complete(self.me, Edition.objects.create(title="Late Book"), at(8, 8))
+        assert refresh_deck(deck)
+        # visitors get the cards the new data qualifies for; the audience the owner saw with no cards stays off
+        saved = WrappedDeck.objects.get(pk=deck.pk)
+        # The previous server reads only these numeric keys and still enforces their lists.
+        assert saved.shown["0"] == ["intro"] and saved.shown["1"] == []
+        assert saved.seen_for(0) == ["intro"]
+        d = page_data(self.page(Client()))
+        assert d["shown"] is None
+        assert saved.shown_for(0) is None and saved.is_off(1)
+        # the owner's own hides and shows stay: the visitor's browser applies them, and the server keeps
+        # back the data of a card hidden there
+        assert saved.hidden == {"0": choices} and d["deck"]["hidden"] == choices
+        assert not saved.may_show(0, "reacted", True)
+        assert saved.may_show(0, "brought", False)
+        # and of a card the owner did not see shown, as the server cannot apply the rules to the new data
+        assert saved.may_show(0, "intro", False)
+        assert not saved.may_show(0, "list", True)
+        # A partial owner save can hide a card even from a reader that only knows the numeric key.
+        url = reverse("journal:wrapped_save", args=[YEAR])
+        self.owner_client.post(
+            url,
+            {"aud": 0, "shown": ["covers"], "hidden": {"intro": True}, "partial": True},
+            content_type="application/json",
+        )
+        saved.refresh_from_db()
+        assert saved.shown["0"] == saved.seen_for(0) == ["covers"]
+        assert saved.shown_for(0) is None
+        # An older server can turn this audience off by updating just its list.
+        saved.shown["0"] = []
+        assert saved.is_off(0) and not saved.may_show(0, "covers", True)
+        # a new view of the audience saves a current list again
+        self.owner_client.post(
+            reverse("journal:wrapped_save", args=[YEAR]),
+            json.dumps({"aud": 0, "shown": ["intro", "list"]}),
+            content_type="application/json",
+        )
+        saved = WrappedDeck.objects.get(pk=deck.pk)
+        assert saved.shown_for(0) == ["intro", "list"] and saved.seen_for(0) is None
+
+    def test_cards_of_a_running_year_say_how_far_their_data_reaches(self):
+        complete(
+            self.me,
+            Edition.objects.create(title="Last year"),
+            at(12, 20, year=YEAR - 1),
+        )
+        deck = make_deck(self.me)
+        # data stored before it said how far it reaches, last refreshed on 14 December
+        old = {
+            k: {
+                f: v
+                for f, v in p.items()
+                if f not in ("data_through", "year_complete", "last_year_to")
+            }
+            for k, p in deck.data.items()
+        }
+        WrappedDeck.objects.filter(pk=deck.pk).update(
+            data=old, refreshed_time=at(12, 14, 10)
+        )
+        r = self.page(Client())
+        d = page_data(r)
+        assert d["data_through"] == f"{YEAR}-12-14" and d["year_complete"] is False
+        assert "last_year" not in d and "last_year_to" not in d
+        # other servers keep a link preview, so its count says it is not final
+        assert b"has finished 1 title so far in 2025" in r.content
+        assert page_data(self.page(self.owner_client))["year_complete"] is False
+        # A completed legacy deck can use the full-year totals it already has.
+        WrappedDeck.objects.filter(pk=deck.pk).update(
+            refreshed_time=year_range(YEAR, deck.tzinfo)[1]
+        )
+        d = page_data(self.page(Client()))
+        assert d["year_complete"] and d["last_year"] == {"book": 1}
+        refresh_deck(WrappedDeck.objects.get(pk=deck.pk))
+        r = self.page(Client())
+        assert page_data(r)["year_complete"] is True
+        assert b"finished 1 title in 2025" in r.content
+        assert b"so far in 2025" not in r.content
 
     def test_visitor_needs_a_deck_and_an_open_audience(self):
         assert self.page(Client()).status_code == 404  # never opened by the owner

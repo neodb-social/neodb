@@ -1,6 +1,7 @@
 import datetime
 import logging
 from datetime import timedelta
+from typing import Any
 
 import django_rq
 from django.core.cache import cache
@@ -13,8 +14,8 @@ from journal.wrapped.aggregates import (
     year_aggregates,
 )
 from journal.wrapped.record import (
-    auto_update_open,
-    latest_year,
+    auto_update_due,
+    auto_update_years,
     refresh_deck,
 )
 
@@ -118,34 +119,41 @@ class WrappedKindred(BaseJob):
 @JobManager.register
 class WrappedDailyUpdate(BaseJob):
     """Store the card data again for every made deck of a year, every day in December, the last
-    run on 1 January (the member can still update it by hand to the end of January). One deck after another, each written
-    only when its data changed; a deck that fails is logged and the others go on."""
+    run on 1 January (the member can still update it by hand to the end of January); a deck whose data the run of
+    1 January left short of 31 December in its own time zone gets the next runs too (AUTO_EXTRA_DAYS). One deck after
+    another, each written only when its data changed; a deck that fails is logged and the others go on."""
 
     @classmethod
     def get_interval(cls) -> timedelta:
         return timedelta(days=1)
 
     def run(self):
-        years = [y for y in (latest_year() - 1, latest_year()) if auto_update_open(y)]
+        years = auto_update_years()
         if not years:
             return
-        ids = list(
+        # which decks are due is read in one query, without their data; each is loaded again for its update
+        made = list(
             WrappedDeck.objects.filter(
                 year__in=years, refreshed_time__isnull=False
-            ).values_list("pk", flat=True)
+            ).only("pk", "year", "timezone", "refreshed_time")
         )
-        changed = failed = 0
+        total = len(made)
+        ids = [d.pk for d in made if auto_update_due(d)]
+        done = changed = failed = 0
         # the instance totals and kindred matches are the same for every deck of a year: read them once
-        aggregates = {y: year_aggregates(y) for y in years}
+        aggregates: dict[int, Any] = {}
         for pk in ids:
-            deck = WrappedDeck.objects.filter(pk=pk).first()
+            deck = WrappedDeck.objects.defer("data").filter(pk=pk).first()
             if deck is None:
                 continue
+            if deck.year not in aggregates:
+                aggregates[deck.year] = year_aggregates(deck.year)
+            done += 1
             try:
                 changed += refresh_deck(deck, aggregates[deck.year])
             except Exception:
                 failed += 1
                 logger.exception(f"wrapped daily update of deck {pk} failed")
         logger.info(
-            f"wrapped daily update {years}: {len(ids)} decks, {changed} changed, {failed} failed"
+            f"wrapped daily update {years}: {done} of {total} decks, {changed} changed, {failed} failed"
         )

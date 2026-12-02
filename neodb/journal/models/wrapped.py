@@ -32,7 +32,9 @@ class WrappedDeck(models.Model):
     (True hides a card the rules show, False shows a card the rules hide); ALL_HIDDEN set to True hides
     every card without an override. ``shown[str(level)]`` is the list the page showed when the owner last
     viewed that audience, and its visitors see those cards and nothing else. For an audience the owner
-    has not opened there is no list, and the visitor's browser applies the rules and overrides itself.
+    has not opened there is no list, and the visitor's browser applies the rules and overrides itself. When
+    the data changes, ``shown[f"stale_{level}"]`` records which list needs recalculating. Older servers
+    still enforce the audience list. A different list saved by an older server is current again.
     """
 
     owner = models.ForeignKey(APIdentity, on_delete=models.CASCADE, related_name="+")
@@ -75,7 +77,16 @@ class WrappedDeck(models.Model):
 
     def shown_for(self, level: int) -> list[str] | None:
         v = (self.shown or {}).get(str(level))
-        return list(v) if isinstance(v, list) else None
+        if v is None or v == (self.shown or {}).get(f"stale_{level}"):
+            return None
+        return list(v) if isinstance(v, list) else []
+
+    def seen_for(self, level: int) -> list[str] | None:
+        """The list the owner last saw for this audience when the data changed after it, else None."""
+        v = (self.shown or {}).get(str(level))
+        if isinstance(v, list) and v == (self.shown or {}).get(f"stale_{level}"):
+            return list(v)
+        return None
 
     def card_hidden(self, level: int, card_id: str) -> bool | None:
         """True or False when the member decided for this card and audience, else None (the rules decide)."""
@@ -86,12 +97,16 @@ class WrappedDeck(models.Model):
 
     def may_show(self, level: int, card_id: str, default: bool) -> bool:
         """Whether this audience may be shown a card: the list the owner last saw for it when there is one,
-        else the owner's override, else ``default`` (the server cannot apply the browser's rules)."""
+        else the owner's override, else whether the owner saw the card shown before the data changed, else
+        ``default`` (the server cannot apply the browser's rules)."""
         shown = self.shown_for(level)
         if shown is not None:
             return card_id in shown
         hidden = self.card_hidden(level, card_id)
-        return default if hidden is None else not hidden
+        if hidden is not None:
+            return not hidden
+        seen = self.seen_for(level)
+        return default if seen is None else card_id in seen
 
     def is_off(self, level: int) -> bool:
         """The audience sees no card: everything hidden by the member, or nothing shown at the owner's last view."""

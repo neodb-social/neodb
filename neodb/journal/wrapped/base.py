@@ -72,6 +72,17 @@ def year_range(year: int, tz: ZoneInfo) -> tuple[datetime.datetime, datetime.dat
     )
 
 
+def data_cut(
+    year: int, tz: ZoneInfo, at: datetime.datetime
+) -> tuple[datetime.date, bool]:
+    """How far data read at ``at`` reaches into the year: its last day, and whether it takes in the whole
+    year. The cards treat the year as running until it does, whatever the viewer's clock says, as the
+    data of December is still refreshed then."""
+    start, end = year_range(year, tz)
+    last = min(max(at, start), end - datetime.timedelta(microseconds=1))
+    return last.astimezone(tz).date(), at >= end
+
+
 def _category_of(ctype_id: int, ctypes: dict[int, str]) -> str | None:
     c = ctypes.get(ctype_id)
     return c if c in CATEGORIES else None

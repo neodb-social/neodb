@@ -54,12 +54,12 @@
     });
     return y;
   }
-  const TR = TREND.model(D.history, Y, yearFromItems(), S.lastMonth), trIntro = TREND.introLine(TR);
+  const TR = TREND.model(D.history, Y, yearFromItems(), S.lastMonth, !S.yearOver), trIntro = TREND.introLine(TR);
   const bulkN = S.items.filter(i => BULK.has(i.date)).length, bulkDay = [...BULK].sort((a, b) => perDay[b] - perDay[a])[0];
   const bulkNote = !bulkN ? "" : BULK.size > 1 ? _n("{n} titles marked on {date} and {days} other bulk day are left out", "{n} titles marked on {date} and {days} other bulk days are left out", BULK.size - 1, { n: bulkN, date: fmtDate(bulkDay), days: BULK.size - 1 }) : _("{n} titles marked on {date} are left out", { n: bulkN, date: fmtDate(bulkDay) });
   const TM = (() => {
     const timed = S.items.filter(i => !BULK.has(i.date)), y0 = new Date(Y, 0, 1);
-    const counts = MONTHS.map((z, m) => timed.filter(i => +i.date.slice(5, 7) === m + 1).length), active = counts.slice(0, D.year < new Date().getFullYear() || S.lastMonth === 0 ? S.lastMonth + 1 : S.lastMonth); // the month still running is never the quietest
+    const counts = MONTHS.map((z, m) => timed.filter(i => +i.date.slice(5, 7) === m + 1).length), active = counts.slice(0, S.yearOver || S.lastMonth === 0 ? S.lastMonth + 1 : S.lastMonth); // the month still running is never the quietest
     const weeks = Array(53).fill(0); timed.forEach(i => { weeks[Math.min(52, Math.floor((new Date(i.date + "T12:00:00") - y0) / 864e5 / 7))]++; });
     const mw = weeks.indexOf(Math.max(...weeks));
     return { counts, busiest: counts.indexOf(Math.max(...counts)), quietest: active.indexOf(Math.min(...active)), weeks, marathonWeek: mw, marathonStart: new Date(y0.getTime() + mw * 7 * 864e5) };
@@ -108,7 +108,7 @@
   }
   const ACTIVITY = activityOf(ACT);
 
-  const past = D.year < new Date().getFullYear();
+  const past = S.yearOver;
   // a job makes or updates the cards: ask the server until it has ended, for at most as long as the server waits for it;
   // the deadline is a timer of its own, so a request that never settles cannot keep the page waiting
   function waitUpdate() {
@@ -331,7 +331,7 @@
   function computed() {
     const cards = [];
     const ok = (cond, reason) => cond ? { ok: true } : { ok: false, reason };
-    const introLine = (S.lastMonth < 11 ? _n("{titles} across {n} shelf, so far", "{titles} across {n} shelves, so far", S.cats.length, { titles: _n("{n} title", "{n} titles", n) }) : _n("{titles} across {n} shelf", "{titles} across {n} shelves", S.cats.length, { titles: _n("{n} title", "{n} titles", n) }));
+    const introLine = (!S.yearOver ? _n("{titles} across {n} shelf, so far", "{titles} across {n} shelves, so far", S.cats.length, { titles: _n("{n} title", "{n} titles", n) }) : _n("{titles} across {n} shelf", "{titles} across {n} shelves", S.cats.length, { titles: _n("{n} title", "{n} titles", n) }));
     // the member's years on the site, then the year's count, then how far back the marks go
     const cap = s => s[0].toUpperCase() + s.slice(1), introLines = trIntro.length ? [cap(trIntro[0]), introLine, ...trIntro.slice(1).map(cap)] : [introLine];
     cards.push({ id: "intro", name: _("Intro"), kind: "computed", interest: { ok: true }, bg: () => TINT.own, body: () => `${piece("translate(35 -35) scale(0.9)", TINT.piece, PIECE.piece + PIECE.star, 60, -60)}${eyebrow(_("Annual summary"))}${String(Y).split("").map((ch, i) => T(80 + i * 180, 560 + DY / 2, ch, 300, { weight: 800, cls: "rise", d: 100 + i * 120 })).join("")}${T(80, 680 + DY / 2, _("{name}’s year", { name: D.member.name }), 48, { weight: 700, ls: -1, cls: "rise", d: 600 })}${introLines.map((l, k) => T(80, 740 + DY / 2 + k * 50, l, 34, { fill: MUTED, cls: "rise", d: 700 + k * 100 })).join("")}` });
@@ -621,14 +621,17 @@
   }
   function extras() {
     const cards = []; const ok = (cond, reason) => cond ? { ok: true } : { ok: false, reason };
-    const ly = D.last_year;
-    cards.push({ id: "versus", name: _("Versus last year"), kind: "computed", interest: TREND.eligible(TR).ok ? { ok: false, reason: _("Year over year takes its place with five or more years of marks") } : ok(!!ly, _("no previous year on record")), bg: () => TINT.paper, body: () => {
-      const tot = Object.values(ly).reduce((a, b) => a + b, 0), diff = n - tot, t = cardTop(_n("{n} title", "{n} titles", Math.abs(diff), { n: `${diff >= 0 ? "+" : ""}${diff}` }), _("{last}: {a}. {year}: {b}.", { last: Y - 1, a: tot, year: Y, b: n }), { eyebrow: _("Versus last year") });
-      const pitch = Math.min(96, (840 + DY - t.y - 60) / S.cats.length);
-      let rows = "";
-      S.cats.forEach((c, i) => { const a = ly[c] || 0, b = S.byCat[c].length, mx = Math.max(a, b, 1), y = t.y + 60 + i * pitch; rows += T(80, y + 32, CAT_LABEL[c], 34, { fill: INK }) + G("growx", 300 + i * 60, `<rect x="330" y="${y}" width="${a / mx * 500}" height="20" rx="10" fill="${LINE}"/>`) + G("growx", 400 + i * 60, `<rect x="330" y="${y + 24}" width="${b / mx * 500}" height="20" rx="10" fill="${CAT_COLOR[c]}"/>`) + T(1000, y + 34, `${a} → ${b}`, 34, { fill: b >= a ? INK : MUTED, weight: 700, anchor: "end", cls: "fade", d: 500 + i * 60 }); });
-      return t.svg + rows + legend([{ fill: LINE, label: String(Y - 1) }, { stripes: S.cats.slice(0, 4).map(c => CAT_COLOR[c]), label: String(Y) }], 900 + DY);
-    } });
+    const ly = S.yearOver ? D.last_year : D.last_year_to;
+    // An incomplete legacy snapshot has no cutoff totals, even if the owner saved this card as visible.
+    if (ly !== undefined) {
+      cards.push({ id: "versus", name: _("Versus last year"), kind: "computed", interest: TREND.eligible(TR).ok ? { ok: false, reason: _("Year over year takes its place with five or more years of marks") } : ok(!!ly, _("no previous year on record")), bg: () => TINT.paper, body: () => {
+        const tot = Object.values(ly).reduce((a, b) => a + b, 0), diff = n - tot, t = cardTop(_n("{n} title", "{n} titles", Math.abs(diff), { n: `${diff >= 0 ? "+" : ""}${diff}` }), !S.yearOver ? _("{last} to {date}: {a}. {year} so far: {b}.", { last: Y - 1, date: fmtDate(D.data_through), a: tot, year: Y, b: n }) : _("{last}: {a}. {year}: {b}.", { last: Y - 1, a: tot, year: Y, b: n }), { eyebrow: _("Versus last year") });
+        const pitch = Math.min(96, (840 + DY - t.y - 60) / S.cats.length);
+        let rows = "";
+        S.cats.forEach((c, i) => { const a = ly[c] || 0, b = S.byCat[c].length, mx = Math.max(a, b, 1), y = t.y + 60 + i * pitch; rows += T(80, y + 32, CAT_LABEL[c], 34, { fill: INK }) + G("growx", 300 + i * 60, `<rect x="330" y="${y}" width="${a / mx * 500}" height="20" rx="10" fill="${LINE}"/>`) + G("growx", 400 + i * 60, `<rect x="330" y="${y + 24}" width="${b / mx * 500}" height="20" rx="10" fill="${CAT_COLOR[c]}"/>`) + T(1000, y + 34, `${a} → ${b}`, 34, { fill: b >= a ? INK : MUTED, weight: 700, anchor: "end", cls: "fade", d: 500 + i * 60 }); });
+        return t.svg + rows + legend([{ fill: LINE, label: String(Y - 1) }, { stripes: S.cats.slice(0, 4).map(c => CAT_COLOR[c]), label: String(Y) }], 900 + DY);
+      } });
+    }
     // Finally: titles finished this year that were on the wishlist first, with the longest waits
     // (on the site the wishlist date comes from the shelf log, which has no visibility of its own)
     const fy = iso => _("{date}, {year}", { date: fmtDate(iso), year: iso.slice(0, 4) }), wait = k => k >= 730 ? _("{n} years", { n: Math.floor(k / 365) }) : k >= 365 ? _("over a year") : k >= 60 ? _("{n} months", { n: Math.round(k / 30.4) }) : _n("{n} day", "{n} days", k);
@@ -727,7 +730,7 @@
     // year did. Two finishes on one day have no order (a bulk day least of all), so such a first or last day leaves the card
     // out: the next day's title is not the first one
     const fl = (() => { const t = S.items; if (!t.length) return null; const a = t.filter(i => i.date === t[0].date), b = t.filter(i => i.date === t[t.length - 1].date); return a.length === 1 && b.length === 1 && a[0] !== b[0] ? { a: a[0], b: b[0] } : null; })();
-    const yearOver = Y < new Date().getFullYear();
+    const yearOver = S.yearOver;
     cards.push({ id: "firstlast", name: _("First and last"), kind: "computed", interest: ok(n >= RULE.FIRSTLAST && fl, n < RULE.FIRSTLAST ? _("fewer than {n} titles this year", { n: RULE.FIRSTLAST }) : _("the first or the last day has more than one title")), bg: () => TINT.paper, body: () => {
       const t = cardTop(_("{start} to {end}", { start: fmtDate(fl.a.date), end: fmtDate(fl.b.date) }), yearOver ? _("The title that opened your year, and the one that closed it") : _("The title that opened your year, and the most recent one"), { eyebrow: _("First and last"), max: 96 });
       return t.svg + duo(t.y + 110, fl.a, _("Opened with"), fl.b, yearOver ? _("Closed with") : _("Most recent"));

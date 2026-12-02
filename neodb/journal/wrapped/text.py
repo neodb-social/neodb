@@ -287,6 +287,7 @@ TEXT = [
     gettext_noop("Year over year takes its place with five or more years of marks"),
     gettext_noop("no previous year on record"),
     gettext_noop("{last}: {a}. {year}: {b}."),
+    gettext_noop("{last} to {date}: {a}. {year} so far: {b}."),
     gettext_noop("{date}, {year}"),
     gettext_noop("{n} years"),
     gettext_noop("over a year"),
