@@ -10,8 +10,8 @@
       hx-target="this"
       hx-swap="outerHTML"
       {% if retry.state == 1 %} hx-get="{% url 'users:crosspost_status' retry.pk %}" hx-trigger="every 5s" {% endif %}>
-    <span class="dc-crosspost-icon" title="{{ retry.platform|title }}">
-      {% if retry.platform == "mastodon" %}
+    <span class="dc-crosspost-icon" title="{{ retry.platform_name }}">
+      {% if retry.platform_name == "Mastodon" %}
         <i class="fa-brands fa-mastodon"></i>
       {% elif retry.platform == "threads" %}
         <i class="fa-brands fa-threads"></i>
@@ -29,7 +29,7 @@
           {{ retry.piece_title }}
         {% endif %}
       </span>
-      <span class="dc-meta">{{ retry.created_time|date }} · {{ retry.platform|title }}</span>
+      <span class="dc-meta">{{ retry.created_time|date }} · {{ retry.platform_name }}</span>
       <span class="dc-crosspost-status">
         {% if retry.state == 1 %}
           <i class="fa-solid fa-spinner fa-spin"></i> {% trans "Retrying" %}

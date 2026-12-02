@@ -1,0 +1,474 @@
+import base64
+import hashlib
+from urllib.parse import parse_qs, urlsplit
+from unittest.mock import Mock
+
+import pytest
+import requests
+from django.core.exceptions import RequestAborted
+from django.urls import reverse
+
+from common.models import SiteConfig
+from mastodon.models import MastodonAccount, MastodonApplication, Platform
+from mastodon.models import mastodon as api
+from users.models import User
+
+DOMAIN = "mk.example"
+ORIGIN = f"https://{DOMAIN}"
+SCOPE = "read:account read:following read:mutes read:blocks write:notes write:drive"
+METADATA = {
+    "issuer": ORIGIN,
+    "authorization_endpoint": ORIGIN + "/oauth/authorize",
+    "token_endpoint": ORIGIN + "/oauth/token",
+    "scopes_supported": SCOPE.split(),
+    "code_challenge_methods_supported": ["S256"],
+}
+
+
+def response(status, body):
+    return Mock(status_code=status, json=Mock(return_value=body))
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"token_endpoint": "https://other.example/oauth/token"},
+        {"issuer": "https://other.example"},
+        {"scopes_supported": ["read:accounts"]},
+        {"code_challenge_methods_supported": ["plain"]},
+    ],
+)
+def test_incompatible_oauth_metadata(monkeypatch, changes):
+    monkeypatch.setattr(api, "is_valid_url", lambda url: True)
+    monkeypatch.setattr(api, "get", lambda *a, **kw: response(200, METADATA | changes))
+    assert not api.supports_misskey_oauth(DOMAIN)
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_misskey_link_and_returning_login(client, monkeypatch):
+    monkeypatch.setattr(SiteConfig.system, "mastodon_login_whitelist", [])
+    monkeypatch.setattr(api, "is_valid_url", lambda url: True)
+    get = Mock(side_effect=[response(404, {}), response(200, METADATA)])
+    monkeypatch.setattr(api, "get", get)
+    profile = {
+        "id": "abc123",
+        "username": "mio",
+        "name": "Mio",
+        "host": None,
+        "description": "Books & tea",
+        "avatarUrl": ORIGIN + "/avatar.png",
+        "isLocked": True,
+    }
+    post = Mock(
+        side_effect=[
+            response(200, {"access_token": "first"}),
+            response(200, profile),
+            response(200, {"access_token": "next"}),
+            response(200, profile | {"name": "Mio Reader"}),
+        ]
+    )
+    monkeypatch.setattr(api, "post", post)
+    monkeypatch.setattr(api.Takahe, "fetch_remote_identity", Mock())
+    monkeypatch.setattr(User, "sync_accounts_later", Mock())
+
+    user = User.register(username="reader", email="reader@example.net")
+    client.force_login(user)
+    start = client.post(reverse("mastodon:reconnect"), {"domain": DOMAIN}, secure=True)
+    assert [c.args[0] for c in get.call_args_list] == [
+        ORIGIN + "/api/v1/instance",
+        ORIGIN + "/.well-known/oauth-authorization-server",
+    ]
+    assert MastodonApplication.objects.get(domain_name=DOMAIN).is_misskey
+    assert start.status_code == 302
+    parsed = urlsplit(start["Location"])
+    assert parsed.netloc == DOMAIN and parsed.path == "/oauth/authorize"
+    auth = parse_qs(parsed.query)
+    assert auth["scope"] == [SCOPE]
+    assert auth["code_challenge_method"] == ["S256"]
+    verifier = client.session["misskey_code_verifier"]
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest())
+    assert auth["code_challenge"] == [challenge.rstrip(b"=").decode()]
+    client_page = client.get(urlsplit(auth["client_id"][0]).path)
+    assert (
+        f'rel="redirect_uri" href="{reverse("mastodon:oauth")}"'.encode()
+        in client_page.content
+    )
+
+    callback = {"code": "grant", "state": auth["state"][0], "iss": ORIGIN}
+    assert (
+        client.get(reverse("mastodon:oauth"), callback, secure=True).status_code == 302
+    )
+    exchange, verify = post.call_args_list
+    assert exchange.args[0] == ORIGIN + "/oauth/token"
+    assert exchange.kwargs["data"] == {
+        "grant_type": "authorization_code",
+        "code": "grant",
+        "code_verifier": verifier,
+        "client_id": auth["client_id"][0],
+        "scope": SCOPE,
+        "redirect_uri": auth["redirect_uri"][0],
+    }
+    assert verify.args[0] == ORIGIN + "/api/i"
+    assert verify.kwargs["headers"]["Authorization"] == "Bearer first"
+    linked = MastodonAccount.objects.get(user=user)
+    assert (linked.uid, linked.handle, linked.display_name) == (
+        "abc123",
+        f"mio@{DOMAIN}",
+        "Mio",
+    )
+    assert linked.avatar == profile["avatarUrl"] and linked.locked
+    assert user.mastodon == linked
+    assert "misskey_code_verifier" not in client.session
+    client.get(reverse("mastodon:oauth"), callback, secure=True)
+    assert post.call_count == 2
+
+    client.logout()
+    monkeypatch.setattr(
+        "mastodon.views.mastodon.verify_login_proof", lambda *args: True
+    )
+    start = client.post(reverse("mastodon:login"), {"domain": DOMAIN}, secure=True)
+    callback["state"] = parse_qs(urlsplit(start["Location"]).query)["state"][0]
+    assert (
+        client.get(reverse("mastodon:oauth"), callback, secure=True).status_code == 302
+    )
+    assert client.session["_auth_user_id"] == str(user.pk)
+    linked.refresh_from_db()
+    assert linked.display_name == "Mio Reader"
+    assert linked.access_token == "next"
+    assert get.call_count == 2
+
+
+@pytest.mark.parametrize(
+    "profile",
+    [
+        {},
+        {"id": "a", "username": "remote", "host": "other.example"},
+        {"id": "a", "username": "user@other.example"},
+    ],
+)
+def test_invalid_misskey_identity_is_rejected(profile):
+    assert api._misskey_profile(profile, DOMAIN) is None
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_new_misskey_user_enters_shared_registration_flow(client, monkeypatch):
+    MastodonApplication.objects.create(
+        domain_name=DOMAIN, api_domain=DOMAIN, is_misskey=True
+    )
+    monkeypatch.setattr(api, "is_valid_url", lambda url: True)
+    monkeypatch.setattr(api.Takahe, "fetch_remote_identity", Mock())
+    monkeypatch.setattr(
+        "mastodon.views.mastodon.verify_login_proof", lambda *args: True
+    )
+    monkeypatch.setattr(SiteConfig.system, "registration_captcha_items", 0)
+    post = Mock(
+        side_effect=[
+            response(200, {"access_token": "new"}),
+            response(200, {"id": "abc", "username": "newreader", "host": None}),
+        ]
+    )
+    monkeypatch.setattr(api, "post", post)
+    start = client.post(reverse("mastodon:login"), {"domain": DOMAIN}, secure=True)
+    state = parse_qs(urlsplit(start["Location"]).query)["state"][0]
+    result = client.get(
+        reverse("mastodon:oauth"), {"state": state, "code": "grant"}, secure=True
+    )
+    assert result["Location"] == reverse("users:register")
+    account = MastodonAccount.from_dict(client.session["verified_account"])
+    assert account and account.platform == Platform.MASTODON
+    assert account.handle == f"newreader@{DOMAIN}" and account.uid == "abc"
+
+
+@pytest.mark.django_db(databases="__all__")
+@pytest.mark.parametrize("wrong", ["state", "issuer", "missing_verifier"])
+def test_invalid_misskey_callback_never_exchanges_code(client, monkeypatch, wrong):
+    MastodonApplication.objects.create(domain_name=DOMAIN, is_misskey=True)
+    session = client.session
+    session["mastodon_domain"] = DOMAIN
+    session["mastodon_oauth_state"] = "expected"
+    if wrong != "missing_verifier":
+        session["misskey_code_verifier"] = "verifier"
+    session.save()
+    post = Mock()
+    monkeypatch.setattr(api, "post", post)
+    monkeypatch.setattr(api, "is_valid_url", lambda url: True)
+    result = client.get(
+        reverse("mastodon:oauth"),
+        {
+            "code": "grant",
+            "state": "wrong" if wrong == "state" else "expected",
+            "iss": "https://other.example" if wrong == "issuer" else ORIGIN,
+        },
+    )
+    assert b"Authentication failed" in result.content
+    assert "verified_account" not in client.session
+    post.assert_not_called()
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_fallback_when_instance_api_exists_but_app_registration_is_unavailable(
+    monkeypatch,
+):
+    monkeypatch.setattr(SiteConfig.system, "mastodon_login_whitelist", [])
+    monkeypatch.setattr(api, "is_valid_url", lambda url: True)
+    get = Mock(
+        side_effect=[
+            response(200, {"uri": DOMAIN, "version": "4.0"}),
+            response(200, METADATA),
+        ]
+    )
+    monkeypatch.setattr(api, "get", get)
+    post = Mock(return_value=response(404, {}))
+    monkeypatch.setattr(api, "post", post)
+    app = api.get_or_create_fediverse_application(DOMAIN)
+    assert app.is_misskey and app.domain_name == DOMAIN
+    assert post.call_args.args == (ORIGIN + "/api/v1/apps",)
+    assert get.call_args.args == (ORIGIN + "/.well-known/oauth-authorization-server",)
+
+
+@pytest.fixture
+def linked_misskey():
+    MastodonApplication.objects.create(
+        domain_name=DOMAIN, api_domain=DOMAIN, is_misskey=True
+    )
+    user = User.register(username="mkreader", email="mkreader@example.com")
+    account = MastodonAccount(
+        user=user,
+        uid="reader",
+        domain=DOMAIN,
+        handle=f"reader@{DOMAIN}",
+    )
+    account.access_token = "oauth-token"
+    account.save()
+    return account
+
+
+@pytest.fixture
+def native_api(monkeypatch):
+    from mastodon import misskey
+
+    monkeypatch.setattr(
+        misskey, "is_valid_url", lambda url: url.startswith(ORIGIN + "/api/")
+    )
+    calls = Mock()
+    monkeypatch.setattr(misskey, "post", calls)
+    return calls
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_relationship_pages_are_applied_to_matching_neodb_users(
+    linked_misskey, native_api
+):
+    acct = linked_misskey
+
+    def linked_user(name, host):
+        u = User.register(username=name, email=name + "@example.com")
+        MastodonAccount.objects.create(
+            user=u, uid=name, domain=host, handle=f"{name}@{host}"
+        )
+        return u.identity.pk
+
+    friend = linked_user("friend", DOMAIN)
+    muted = linked_user("quiet", "remote.example")
+    blocked = linked_user("blocked", DOMAIN)
+    instance_muted = linked_user("instancequiet", "muted.example")
+    first_page = [
+        {"id": str(i), "followee": {"username": "u" + str(i), "host": None}}
+        for i in range(100)
+    ]
+    native_api.side_effect = [
+        response(200, [{"id": "a", "follower": {"username": "fan", "host": None}}]),
+        response(200, first_page),
+        response(200, [{"id": "b", "followee": {"username": "friend", "host": None}}]),
+        response(
+            200, [{"id": "c", "mutee": {"username": "quiet", "host": "remote.example"}}]
+        ),
+        response(200, [{"id": "d", "blockee": {"username": "blocked", "host": None}}]),
+    ]
+    acct.account_data["muted_instances"] = ["muted.example"]
+    acct.save(update_fields=["account_data"])
+    assert acct.refresh_graph()
+    acct.refresh_from_db()
+    assert acct.followers == [f"fan@{DOMAIN}"]
+    assert len(acct.following) == 101
+    assert native_api.call_args_list[2].kwargs["json"] == {
+        "userId": acct.uid,
+        "limit": 100,
+        "untilId": "99",
+    }
+    acct.sync_graph()
+    me = acct.user.identity.pk
+    assert api.Takahe.get_existing_following_ids(me, [friend]) == {friend}
+    assert api.Takahe.get_existing_muting_ids(me, [muted, instance_muted]) == {
+        muted,
+        instance_muted,
+    }
+    assert api.Takahe.get_existing_blocking_ids(me, [blocked, instance_muted]) == {
+        blocked
+    }
+
+    native_api.side_effect = [
+        response(200, []),
+        response(403, {"error": {"code": "PERMISSION_DENIED"}}),
+    ]
+    assert not acct.refresh_graph()
+    assert len(acct.following) == 101 and acct.followers == [f"fan@{DOMAIN}"]
+    acct.refresh_from_db()
+    assert len(acct.following) == 101
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_journal_crossposts_create_replace_and_retry(linked_misskey, native_api):
+    from catalog.models import Edition
+    from journal.models import Comment, CrosspostRetry
+
+    acct = linked_misskey
+    comment = Comment.objects.create(
+        owner=acct.user.identity,
+        item=Edition.objects.create(title="Book"),
+        text="Review",
+        visibility=1,
+    )
+    native_api.return_value = response(200, {"createdNote": {"id": "first"}})
+    comment._sync_to_social_accounts(0, ["mastodon"])
+    assert native_api.call_args.args[0] == ORIGIN + "/api/notes/create"
+    assert native_api.call_args.kwargs["json"]["visibility"] == "followers"
+    assert (
+        native_api.call_args.kwargs["headers"]["Authorization"] == "Bearer oauth-token"
+    )
+    comment.refresh_from_db()
+    assert comment.metadata["mastodon_url"] == ORIGIN + "/notes/first"
+
+    # A rejected replacement keeps the original and the normal retry entry.
+    native_api.return_value = response(403, {"error": {"code": "PERMISSION_DENIED"}})
+    comment._sync_to_social_accounts(1, ["mastodon"])
+    assert native_api.call_count == 2
+    assert (
+        CrosspostRetry.objects.get(piece=comment).error_type
+        == CrosspostRetry.ErrorType.auth
+    )
+    comment.refresh_from_db()
+    assert comment.metadata["mastodon_id"] == "first"
+
+    native_api.side_effect = [
+        response(200, {"createdNote": {"id": "second"}}),
+        response(204, None),
+    ]
+    comment._sync_to_social_accounts(0, ["mastodon"])
+    comment.refresh_from_db()
+    assert comment.metadata["mastodon_id"] == "second"
+    assert native_api.call_args.args[0] == ORIGIN + "/api/notes/delete"
+    assert native_api.call_args.kwargs["json"] == {"noteId": "first"}
+    assert not CrosspostRetry.objects.filter(piece=comment).exists()
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_native_renote_uses_resolved_note_and_recognizes_retry(
+    linked_misskey, native_api
+):
+    url = "https://books.example/@reader/posts/1/"
+    target = response(200, {"type": "Note", "object": {"id": "remote", "uri": url}})
+    native_api.side_effect = [
+        target,
+        response(200, []),
+        response(200, {"createdNote": {"id": "share"}}),
+        target,
+        response(200, [{"id": "share", "userId": linked_misskey.uid}]),
+    ]
+    assert linked_misskey.boost(url) == (True, "")
+    assert linked_misskey.boost(url) == (True, "")
+    assert native_api.call_args_list[2].kwargs["json"]["renoteId"] == "remote"
+    assert native_api.call_count == 5
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_specified_recipients_media_and_reply(linked_misskey, native_api):
+    from journal.models.common import VisibilityType
+
+    native_api.side_effect = [
+        response(200, {"id": "remote-user"}),
+        response(200, {"id": "file"}),
+        response(200, {"createdNote": {"id": "direct"}}),
+    ]
+    file = ("photo.png", b"image", "image/png")
+    linked_misskey.post(
+        "Hello @mio@other.example",
+        VisibilityType.Private,
+        reply_to_id="parent",
+        spoiler_text="Spoiler",
+        sensitive=True,
+        attachments=[file],
+    )
+    lookup, upload, create = native_api.call_args_list
+    assert lookup.kwargs["json"] == {"username": "mio", "host": "other.example"}
+    assert (
+        upload.kwargs["files"] == {"file": file}
+        and upload.kwargs["data"]["isSensitive"] == "true"
+    )
+    assert create.kwargs["json"] == {
+        "text": "Hello @mio@other.example",
+        "visibility": "specified",
+        "localOnly": False,
+        "replyId": "parent",
+        "cw": "Spoiler",
+        "fileIds": ["file"],
+        "visibleUserIds": ["remote-user"],
+    }
+
+
+def test_read_only_login_does_not_request_write_permissions():
+    from mastodon.misskey import misskey_scope
+
+    assert set(misskey_scope("read:accounts read:follows").split()) == {
+        "read:account",
+        "read:following",
+    }
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_sync_with_only_follow_permissions(linked_misskey, native_api, monkeypatch):
+    monkeypatch.setattr(SiteConfig.system, "mastodon_client_scope", "read:follows")
+    native_api.side_effect = [
+        response(200, []),
+        response(200, [{"followee": {"username": "friend", "host": None}}]),
+    ]
+    assert linked_misskey.refresh_graph()
+    assert linked_misskey.following == [f"friend@{DOMAIN}"]
+    assert [c.args[0] for c in native_api.call_args_list] == [
+        ORIGIN + "/api/users/followers",
+        ORIGIN + "/api/users/following",
+    ]
+
+
+@pytest.mark.django_db(databases="__all__")
+@pytest.mark.parametrize("original_exists", [False, True])
+def test_replacement_recovers_from_lost_delete_response(
+    linked_misskey, native_api, original_exists
+):
+    native_api.side_effect = [
+        response(200, {"createdNote": {"id": "new"}}),
+        requests.Timeout(),
+        response(200, {"id": "old"})
+        if original_exists
+        else response(404, {"error": {"code": "NO_SUCH_NOTE"}}),
+        response(204, None),
+    ]
+    if original_exists:
+        with pytest.raises(RequestAborted):
+            linked_misskey.post("Edited", 0, update_id="old")
+        assert native_api.call_args.kwargs["json"] == {"noteId": "new"}
+    else:
+        assert linked_misskey.post("Edited", 0, update_id="old")["id"] == "new"
+        assert native_api.call_count == 3
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_short_delete_rate_limit(linked_misskey, native_api, monkeypatch):
+    limited = response(429, {"error": {"code": "RATE_LIMIT_EXCEEDED"}})
+    limited.headers = {"Retry-After": "1"}
+    native_api.side_effect = [limited, response(204, None)]
+    sleep = Mock()
+    monkeypatch.setattr("mastodon.misskey.sleep", sleep)
+    linked_misskey.delete_post("old")
+    sleep.assert_called_once_with(1)
+    assert native_api.call_args_list[0] == native_api.call_args_list[1]

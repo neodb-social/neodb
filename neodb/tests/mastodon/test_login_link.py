@@ -14,6 +14,7 @@ from users.models import User
 
 
 class _App:
+    is_misskey = False
     client_id = "client"
     server_version = "Mastodon 4.3.0"
 

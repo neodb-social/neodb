@@ -29,7 +29,9 @@ Most configuration settings can be managed through the web-based Site Settings p
 
 Settings configured in the UI take effect immediately (within 30 seconds) without restarting the server. Values set in the UI override `.env` values. If a setting has not been configured in the UI, the `.env` value is used as fallback.
 
-Mastodon login is enabled by default. It can be disabled in Site Settings > Access without affecting Mastodon accounts already linked to signed-in users.
+The Mastodon login setting in Site Settings > Access also covers Misskey. It is enabled by default. When a user enters a new server domain, NeoDB tries Mastodon first and falls back to native Misskey OAuth. Existing linked accounts can still be used by signed-in users when this login option is disabled.
+
+Misskey accounts use the same crossposting and relationship sync preferences. Accounts linked with profile-only access can grant the additional permissions under Account > Fediverse > Refresh Misskey permissions. Editing a crossposted Misskey note replaces the original and gives the edited note a new URL.
 
 Before creating the first admin, configure `NEODB_EMAIL_URL` and `NEODB_EMAIL_FROM` in `.env` so the account can receive its login code. After an admin is available, email delivery can be managed in Site Settings > Access. A database value takes priority over the bootstrap `.env` value. Supported email URL formats include:
 

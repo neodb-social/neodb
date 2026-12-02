@@ -19,6 +19,7 @@ class CrosspostRetry(models.Model):
 
     # transient, set by views for template rendering
     reauth_url: str | None = None
+    platform_name: str
 
     piece_id: int  # set by the piece FK descriptor
 

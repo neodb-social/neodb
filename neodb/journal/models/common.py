@@ -1074,7 +1074,7 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         # non-public version is kept when the piece turns public, as it may
         # already have replies
         if self.owner.user.preference.mastodon_repost_mode == 1 or self.visibility != 0:
-            if update_mode == 1:
+            if update_mode == 1 and not mastodon.is_misskey:
                 toot_id = self.metadata.pop("mastodon_id", None)
                 if toot_id:
                     self.metadata.pop("mastodon_url", None)
@@ -1084,12 +1084,24 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
             return self.crosspost_to_mastodon(params)
         elif self.latest_post:
             assert self.latest_post.url is not None
-            boosted, reason = mastodon.boost(self.latest_post.url)
+            try:
+                boosted, reason = mastodon.boost(self.latest_post.url)
+            except PermissionDenied:
+                self._record_crosspost_retry(
+                    "mastodon", CrosspostRetry.ErrorType.auth, ""
+                )
+                messages.error(
+                    mastodon.user,
+                    _("Please re-authorize your Fediverse account to crosspost."),
+                    meta={"url": mastodon.get_reauthorize_url()},
+                )
+                return False
             if boosted:
                 self._clear_crosspost_retry("mastodon")
             else:
                 messages.error(
-                    mastodon.user, _("A recent post was not boosted on Mastodon.")
+                    mastodon.user,
+                    _("Your Fediverse account could not boost a recent post."),
                 )
                 self._record_crosspost_retry(
                     "mastodon", CrosspostRetry.ErrorType.other, reason
@@ -1113,7 +1125,7 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         except PermissionDenied:
             messages.error(
                 mastodon.user,
-                _("A recent post was not posted to Mastodon, please re-authorize."),
+                _("Please re-authorize your Fediverse account to crosspost."),
                 meta={"url": mastodon.get_reauthorize_url()},
             )
             sentry_count("crosspost.failure", attributes=attrs)
@@ -1122,7 +1134,8 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         except RequestAborted as e:
             logger.warning(f"{self} post to {mastodon} failed: {e}")
             messages.error(
-                mastodon.user, _("A recent post was not posted to Mastodon.")
+                mastodon.user,
+                _("Your Fediverse account could not publish a recent post."),
             )
             sentry_count("crosspost.failure", attributes=attrs)
             self._record_crosspost_retry(
