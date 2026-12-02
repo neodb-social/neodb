@@ -12,6 +12,7 @@ from django.utils import timezone
 from catalog.models import Edition
 from common.models import SiteConfig
 from journal.models import Collection, Mark, ShelfType
+from mastodon.models import MastodonAccount
 from takahe.models import Domain, Identity
 from takahe.utils import Takahe
 from users.models import APIdentity, User
@@ -110,6 +111,33 @@ class TestUserModel:
         assert self.user.identity is not None
         assert self.user.identity.username == "alice"
         assert self.user.identity.local is True
+
+    @pytest.mark.parametrize(
+        ("initial", "account_data", "expected"),
+        [
+            (True, {"display_name": "Alice"}, True),
+            (True, {"display_name": "Alice", "locked": None}, True),
+            (True, {"locked": False}, False),
+            (False, {"locked": True}, True),
+        ],
+    )
+    def test_sync_identity_follower_approval(self, initial, account_data, expected):
+        identity = self.user.identity.takahe_identity
+        identity.name = self.user.username
+        identity.manually_approves_followers = initial
+        identity.save()
+        MastodonAccount.objects.create(
+            user=self.user,
+            uid="alice",
+            domain="social.example",
+            handle="alice@social.example",
+            account_data=account_data,
+        )
+
+        User.objects.get(pk=self.user.pk).sync_identity()
+
+        identity.refresh_from_db()
+        assert identity.manually_approves_followers is expected
 
     def test_clear_deactivates_user(self):
         self.user.clear()

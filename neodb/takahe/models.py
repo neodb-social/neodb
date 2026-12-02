@@ -724,7 +724,7 @@ class Identity(models.Model):
                         "string(.//*[local-name() = 'Link' and @rel='lrdd' and (not(@type) or @type='application/jrd+json')]/@template)"
                     )
                     if template:
-                        return template  # type: ignore
+                        return template
             except httpx.RequestError, etree.ParseError, ValueError:
                 pass
 

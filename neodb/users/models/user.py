@@ -34,6 +34,8 @@ from takahe.utils import Takahe
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
+    from django.db.models.expressions import Combinable
+
     from .apidentity import APIdentity
     from .preference import Preference
 
@@ -131,7 +133,7 @@ class User(AbstractUser):
     social_accounts: "models.QuerySet[SocialAccount]"
     objects: ClassVar[UserManager] = UserManager()  # pyrefly: ignore[bad-override]
     username_validator = UsernameValidator()
-    username = models.CharField(  # pyrefly: ignore[bad-override]
+    username: "models.CharField[str | int | Combinable, str]" = models.CharField(
         _("username"),
         max_length=100,
         unique=True,
@@ -303,9 +305,10 @@ class User(AbstractUser):
         if identity.summary != summary:
             identity.summary = summary
             changed = True
-        identity.manually_approves_followers = (
-            bool(mastodon.locked) if mastodon else identity.manually_approves_followers
-        )
+        locked = mastodon.locked if mastodon else None
+        if locked is not None and locked != identity.manually_approves_followers:
+            identity.manually_approves_followers = locked
+            changed = True
         # it's tedious to update avatar repeatedly, so only sync it once
         if not identity.icon:
             url = None

@@ -395,5 +395,5 @@ class TestUndoRestores:
 
         source = Item.objects.get(pk=source.pk)
         assert isinstance(source, TVSeason)
-        assert source.show_id == show.pk  # type: ignore[attr-defined]
+        assert source.show_id == show.pk
         assert source.merged_to_item_id is None

@@ -183,7 +183,7 @@ class JSONFieldMixin(_TypedDescriptor[_ST, _GT]):
                 partialmethod(cls._get_FIELD_display, field=self),  # pyrefly: ignore[bad-argument-type]
             )
 
-        self.column = self.json_field_name  # type: ignore
+        self.column = self.json_field_name
 
     def bind_json_column_model(self, sender: type[Model]) -> None:
         """Point ``model`` at the model whose table holds the JSON column.
