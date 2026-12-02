@@ -718,7 +718,8 @@ class MastodonApplication(models.Model):
     @property
     def should_verify_client(self) -> bool:
         release = self.mastodon_release
-        return release is not None and release[0] >= 4
+        # Proxy registrations exchange codes at a separately configured endpoint.
+        return not self.is_proxy and release is not None and release[0] >= 4
 
     @property
     def needs_application_vacuum_workaround(self) -> bool:
@@ -738,6 +739,8 @@ class MastodonApplication(models.Model):
                 client_id=self.client_id,
                 client_secret=self.client_secret,
                 api_domain=self.api_domain,
+                domain_name=self.domain_name,
+                is_proxy=False,
                 disabled=False,
             )
             if not rejected.exists():

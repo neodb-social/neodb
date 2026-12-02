@@ -474,6 +474,27 @@ def test_stale_repair_preserves_the_replacement_registration():
     assert stale.client_id == "replacement"
 
 
+def test_site_check_skips_proxy_credentials():
+    site = MastodonApplication(
+        domain_name="social.example", is_proxy=True, proxy_to="proxy.example"
+    )
+    with (
+        patch.object(MastodonApplication.objects, "exclude") as sites,
+        patch(
+            "mastodon.jobs.detect_server_info",
+            return_value=(site.domain_name, site.domain_name, "5.0.0"),
+        ),
+        patch.object(site, "detect_configurations"),
+        patch.object(site, "save"),
+        patch.object(site, "verify") as verify,
+        patch.object(site, "refresh") as refresh,
+    ):
+        sites.return_value.filter.return_value = [site]
+        MastodonSiteCheck().run()
+    verify.assert_not_called()
+    refresh.assert_not_called()
+
+
 def test_site_check_skips_verification_after_failed_discovery():
     site = MastodonApplication(domain_name="social.example", server_version="5.0.0")
     with (
