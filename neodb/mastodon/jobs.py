@@ -34,8 +34,6 @@ class MastodonSiteCheck(BaseJob):
                 api_domain = site.api_domain or site.domain_name
                 domain, api_domain, v = detect_server_info(api_domain)
                 site.server_version = v
-                site.last_reachable_date = timezone.now()
-                site.detect_configurations()
             except Exception as e:
                 logger.warning(
                     f"Failed to detect server info for {site.domain_name}/{site.api_domain}",
@@ -53,6 +51,15 @@ class MastodonSiteCheck(BaseJob):
                     site.disabled = True
                     count_disabled += 1
                 continue
+            else:
+                site.last_reachable_date = timezone.now()
+                try:
+                    site.detect_configurations()
+                except Exception as e:
+                    logger.warning(
+                        f"Failed to detect configurations for {site.domain_name}",
+                        extra={"exception": e},
+                    )
             finally:
                 site.save(
                     update_fields=[

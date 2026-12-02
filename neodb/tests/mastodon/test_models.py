@@ -490,6 +490,26 @@ def test_site_check_skips_verification_after_failed_discovery():
     verify.assert_not_called()
 
 
+def test_site_check_repairs_after_optional_configuration_failure():
+    site = MastodonApplication(domain_name="social.example")
+    with (
+        patch.object(MastodonApplication.objects, "exclude") as sites,
+        patch(
+            "mastodon.jobs.detect_server_info",
+            return_value=(site.domain_name, site.domain_name, "5.0.0"),
+        ),
+        patch.object(site, "detect_configurations", side_effect=requests.Timeout()),
+        patch.object(site, "save"),
+        patch.object(site, "verify", return_value=False) as verify,
+        patch.object(site, "refresh", return_value=True) as refresh,
+    ):
+        sites.return_value.filter.return_value = [site]
+        MastodonSiteCheck().run()
+    assert site.last_reachable_date is not None
+    verify.assert_called_once()
+    refresh.assert_called_once()
+
+
 def test_verify_client_checks_token_destination():
     site = MastodonApplication(domain_name="social.example", api_domain="api.example")
     with (
