@@ -89,16 +89,16 @@ class TestPieceRetrieve:
         assert client.get(member.url)["Location"] == collection.url
         response = client.get(member.url, HTTP_ACCEPT=ACTIVITY_JSON)
         assert response.json()["commentText"] == "Read this next"
-        assert (
-            client.get(
-                member.url, HTTP_ACCEPT=ACTIVITY_JSON, HTTP_SIGNATURE="invalid"
-            ).status_code
-            == 401
-        )
         collection.visibility = 2
         collection.save()
         assert client.get(member.url, HTTP_ACCEPT=ACTIVITY_JSON).status_code == 404
         assert client.get(member.url).status_code == 404
+        for path in (member.url, "/p/" + "0" * 22):
+            response = client.get(
+                path, HTTP_ACCEPT=ACTIVITY_JSON, HTTP_SIGNATURE="invalid"
+            )
+            assert response.status_code == 401
+            assert response.content == b"Bad signature"
         featured = FeaturedCollection.objects.create(
             owner=self.owner, target=collection
         )

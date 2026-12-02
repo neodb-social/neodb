@@ -14,6 +14,13 @@ from takahe.auth import resolve_signed_viewer
 @never_cache
 @vary_on_headers("Accept")
 def piece_retrieve(request, piece_uuid):
+    media_type = activitypub_media_type(request)
+    viewer = None
+    if media_type:
+        viewer, error = resolve_signed_viewer(request)
+        if error is not None:
+            return error
+
     piece = get_object_or_404(Piece, uid=get_uuid_or_404(piece_uuid), local=True)
     if not isinstance(piece, (CollectionMember, Comment, Note, Rating, ShelfMember)):
         raise Http404
@@ -31,10 +38,7 @@ def piece_retrieve(request, piece_uuid):
     if isinstance(source, (CollectionMember, ShelfMember)):
         objects.append(source.parent)
 
-    if media_type := activitypub_media_type(request):
-        viewer, error = resolve_signed_viewer(request)
-        if error is not None:
-            return error
+    if media_type:
         if not all(obj.is_visible_to_identity(viewer) for obj in objects):
             raise Http404
         return journal_ap_response(piece.ap_object, media_type)
