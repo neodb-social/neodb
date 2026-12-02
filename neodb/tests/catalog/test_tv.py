@@ -81,6 +81,7 @@ class TestTMDBTVSeason:
         assert site.resource.item.imdb == "tt1159991"
         assert site.resource.item.show is not None
         assert site.resource.item.show.imdb == "tt0436992"
+        assert site.resource.item.single_episode_length == 48 * 60
 
 
 @pytest.mark.django_db(databases="__all__")
@@ -105,8 +106,18 @@ class TestTMDBEpisode:
         # assert site.resource.item.season.show.imdb == "tt0436992"
 
 
-def _serve_tmdb_seasons(monkeypatch, episode_imdb: dict[int, str | None]):
+def _serve_tmdb_seasons(
+    monkeypatch,
+    episode_imdb: dict[int, str | None],
+    runtimes: list[int | None] | None = None,
+):
     """Answer TMDB season and first-episode calls; episode_imdb maps season to its E1 IMDb id."""
+
+    episodes = (
+        [{"episode_number": i, "runtime": r} for i, r in enumerate(runtimes, start=1)]
+        if runtimes is not None
+        else [{"episode_number": 1}]
+    )
 
     class _Resp:
         def __init__(self, data: dict):
@@ -135,7 +146,7 @@ def _serve_tmdb_seasons(monkeypatch, episode_imdb: dict[int, str | None]):
                         "air_date": "2020-01-01",
                         "season_number": n,
                         "external_ids": {},
-                        "episodes": [{"episode_number": 1}],
+                        "episodes": episodes,
                     }
                 )
             raise AssertionError(f"unexpected download {self.url}")
@@ -143,12 +154,17 @@ def _serve_tmdb_seasons(monkeypatch, episode_imdb: dict[int, str | None]):
     monkeypatch.setattr(tmdb_site, "BasicDownloader", _Downloader)
 
 
-def _make_tmdb_show(show_id: str, imdb: str) -> ExternalResource:
+def _make_tmdb_show(
+    show_id: str, imdb: str, single_episode_length: int | None = None
+) -> ExternalResource:
     return ExternalResource.objects.create(
         id_type=IdType.TMDB_TV,
         id_value=show_id,
         url=f"https://www.themoviedb.org/tv/{show_id}",
-        metadata={"title": f"Show {show_id}"},
+        metadata={
+            "title": f"Show {show_id}",
+            "single_episode_length": single_episode_length,
+        },
         other_lookup_ids={IdType.IMDB: imdb},
         scraped_time=timezone.now(),
     )
@@ -198,6 +214,28 @@ class TestTMDBSeasonImdb:
         assert s1 is not None
         assert s1.other_lookup_ids[IdType.IMDB] == "tt0813715"
         assert s1.item == douban.item
+
+
+@pytest.mark.django_db(databases="__all__")
+class TestTMDBSeasonEpisodeLength:
+    def test_median_of_episode_runtimes(self, monkeypatch):
+        _make_tmdb_show("4426", "tt9000001", single_episode_length=30 * 60)
+        _serve_tmdb_seasons(monkeypatch, {}, runtimes=[42, None, 0, -1, 44, 60, 45])
+        content = TMDB_TVSeason(id_value="4426-2").scrape()
+        assert content.metadata["single_episode_length"] == 44 * 60 + 30
+        assert content.metadata["episode_count"] == 7
+
+    def test_falls_back_to_show_run_time(self, monkeypatch):
+        _make_tmdb_show("4426", "tt9000001", single_episode_length=25 * 60)
+        _serve_tmdb_seasons(monkeypatch, {}, runtimes=[None, None])
+        content = TMDB_TVSeason(id_value="4426-2").scrape()
+        assert content.metadata["single_episode_length"] == 25 * 60
+
+    def test_unknown_when_nothing_known(self, monkeypatch):
+        _make_tmdb_show("4426", "tt9000001")
+        _serve_tmdb_seasons(monkeypatch, {}, runtimes=[])
+        content = TMDB_TVSeason(id_value="4426-2").scrape()
+        assert content.metadata["single_episode_length"] is None
 
 
 @pytest.mark.django_db(databases="__all__")

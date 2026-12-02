@@ -12,6 +12,7 @@ these language code from TMDB are not in currently iso-639-1
 
 import logging
 import re
+import statistics
 from urllib.parse import quote_plus
 
 import httpx
@@ -99,6 +100,14 @@ def query_tmdb_tvdb_id(id_type: str, id_value: str) -> str | None:
     api_url = f"https://api.themoviedb.org/3/{path}/external_ids?api_key={SiteConfig.system.tmdb_api_key}"
     tvdb_id = BasicDownloader(api_url).download().json().get("tvdb_id")
     return str(tvdb_id) if tvdb_id else None
+
+
+def _season_episode_length(episodes: list[dict], fallback: int | None) -> int | None:
+    """Return the median episode runtime in seconds, or the show's runtime in seconds."""
+    runtimes = [ep["runtime"] for ep in episodes if (ep.get("runtime") or 0) > 0]
+    if runtimes:
+        return round(statistics.median(runtimes) * 60)
+    return fallback if fallback and fallback > 0 else None
 
 
 def _copy_dict(s, key_map):
@@ -548,6 +557,9 @@ class TMDB_TVSeason(AbstractSite):
             map(lambda ep: ep["episode_number"], d["episodes"])
         )
         pd.metadata["episode_count"] = len(pd.metadata["episode_number_list"])
+        pd.metadata["single_episode_length"] = _season_episode_length(
+            d["episodes"], show_resource.metadata.get("single_episode_length")
+        )
 
         # use show's IMDB (for Season 1) or 1st episode's IMDB (if not Season 1) as this season's IMDB so that it can be compatible with TVSeason data from Douban
         if pd.lookup_ids.get(IdType.IMDB):
