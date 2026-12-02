@@ -5,8 +5,9 @@ from unittest.mock import Mock
 
 import pytest
 import requests
-from django.core.exceptions import RequestAborted
+from django.core.exceptions import PermissionDenied
 from django.urls import reverse
+from django.utils import timezone
 
 from common.models import SiteConfig
 from mastodon.models import MastodonAccount, MastodonApplication, Platform
@@ -318,7 +319,9 @@ def test_relationship_pages_are_applied_to_matching_neodb_users(
 
 
 @pytest.mark.django_db(databases="__all__")
-def test_journal_crossposts_create_replace_and_retry(linked_misskey, native_api):
+def test_journal_crossposts_create_replace_and_retry(
+    linked_misskey, native_api, django_capture_on_commit_callbacks
+):
     from catalog.models import Edition
     from journal.models import Comment, CrosspostRetry
 
@@ -354,7 +357,8 @@ def test_journal_crossposts_create_replace_and_retry(linked_misskey, native_api)
         response(200, {"createdNote": {"id": "second"}}),
         response(204, None),
     ]
-    comment._sync_to_social_accounts(0, ["mastodon"])
+    with django_capture_on_commit_callbacks(execute=True):
+        comment._sync_to_social_accounts(0, ["mastodon"])
     comment.refresh_from_db()
     assert comment.metadata["mastodon_id"] == "second"
     assert native_api.call_args.args[0] == ORIGIN + "/api/notes/delete"
@@ -441,34 +445,198 @@ def test_sync_with_only_follow_permissions(linked_misskey, native_api, monkeypat
 
 
 @pytest.mark.django_db(databases="__all__")
-@pytest.mark.parametrize("original_exists", [False, True])
-def test_replacement_recovers_from_lost_delete_response(
-    linked_misskey, native_api, original_exists
+@pytest.mark.parametrize("narrowed", [False, True])
+def test_failed_create_withdraws_only_obsolete_audience(
+    linked_misskey, native_api, django_capture_on_commit_callbacks, narrowed
 ):
+    from catalog.models import Edition
+    from journal.models import Comment, CrosspostRetry
+    from mastodon.jobs import RetryMisskeyNoteDeletions
+
+    comment = Comment.objects.create(
+        owner=linked_misskey.user.identity,
+        item=Edition.objects.create(title="Audience"),
+        text="edit",
+        visibility=1,
+        metadata={"mastodon_id": "old", "mastodon_visibility": 0 if narrowed else 1},
+    )
     native_api.side_effect = [
-        response(200, {"createdNote": {"id": "new"}}),
+        response(403, {"error": {"code": "PERMISSION_DENIED"}}),
         requests.Timeout(),
-        response(200, {"id": "old"})
-        if original_exists
-        else response(404, {"error": {"code": "NO_SUCH_NOTE"}}),
-        response(204, None),
     ]
-    if original_exists:
-        with pytest.raises(RequestAborted):
-            linked_misskey.post("Edited", 0, update_id="old")
-        assert native_api.call_args.kwargs["json"] == {"noteId": "new"}
+    with django_capture_on_commit_callbacks(execute=True):
+        comment._sync_to_social_accounts(1, ["mastodon"])
+    comment.refresh_from_db()
+    assert (
+        CrosspostRetry.objects.get(piece=comment).error_type
+        == CrosspostRetry.ErrorType.auth
+    )
+    if narrowed:
+        assert "mastodon_id" not in comment.metadata
+        pending = api.MisskeyNoteDeletion.objects.get(
+            account=linked_misskey, note_id="old"
+        )
+        api.MisskeyNoteDeletion.objects.filter(pk=pending.pk).update(
+            retry_at=timezone.now()
+        )
+        native_api.side_effect = [response(204, None)]
+        RetryMisskeyNoteDeletions().run()
+        assert native_api.call_args.kwargs["json"] == {"noteId": "old"}
+        assert not api.MisskeyNoteDeletion.objects.exists()
     else:
-        assert linked_misskey.post("Edited", 0, update_id="old")["id"] == "new"
-        assert native_api.call_count == 3
+        assert comment.metadata["mastodon_id"] == "old"
+        assert native_api.call_count == 1
 
 
 @pytest.mark.django_db(databases="__all__")
-def test_short_delete_rate_limit(linked_misskey, native_api, monkeypatch):
+def test_lost_delete_response_retries_only_the_old_id(
+    linked_misskey, native_api, django_capture_on_commit_callbacks
+):
+    from catalog.models import Edition
+    from journal.models import Comment
+
+    comment = Comment.objects.create(
+        owner=linked_misskey.user.identity,
+        item=Edition.objects.create(title="Retry"),
+        text="edit",
+        visibility=1,
+        metadata={"mastodon_id": "old"},
+    )
+    native_api.side_effect = [
+        response(200, {"createdNote": {"id": "new"}}),
+        requests.Timeout(),
+        requests.Timeout(),
+        response(404, {"error": {"code": "NO_SUCH_NOTE"}}),
+    ]
+    with django_capture_on_commit_callbacks(execute=True):
+        comment._sync_to_social_accounts(0, ["mastodon"])
+    comment.refresh_from_db()
+    assert comment.metadata["mastodon_id"] == "new"
+    pending = api.MisskeyNoteDeletion.objects.get(account=linked_misskey, note_id="old")
+    pending.attempt(pending.pk)
+    pending.attempt(pending.pk)
+    assert not api.MisskeyNoteDeletion.objects.exists()
+    for call in native_api.call_args_list[1:]:
+        assert call.args[0] == ORIGIN + "/api/notes/delete"
+        assert call.kwargs["json"] == {"noteId": "old"}
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_failed_fediverse_delete_continues_bluesky_cleanup(linked_misskey, monkeypatch):
+    from journal.models import Piece
+    from mastodon.models import BlueskyAccount
+
+    user = linked_misskey.user
+    BlueskyAccount.objects.create(
+        user=user, uid="did-1", domain="bsky.social", handle="reader.bsky.social"
+    )
+    monkeypatch.setattr(
+        MastodonAccount, "delete_post", Mock(side_effect=PermissionDenied())
+    )
+    delete_post = Mock()
+    delete_record = Mock()
+    monkeypatch.setattr(BlueskyAccount, "delete_post", delete_post)
+    monkeypatch.setattr(BlueskyAccount, "delete_record", delete_record)
+    Piece._delete_crossposts(
+        user.pk, {"mastodon_id": "old", "bluesky_id": "post"}, [("collection", "key")]
+    )
+    delete_post.assert_called_once_with("post")
+    delete_record.assert_called_once_with("collection", "key")
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_short_delete_rate_limit(
+    linked_misskey, native_api, monkeypatch, django_capture_on_commit_callbacks
+):
     limited = response(429, {"error": {"code": "RATE_LIMIT_EXCEEDED"}})
     limited.headers = {"Retry-After": "1"}
     native_api.side_effect = [limited, response(204, None)]
     sleep = Mock()
     monkeypatch.setattr("mastodon.misskey.sleep", sleep)
-    linked_misskey.delete_post("old")
+    with django_capture_on_commit_callbacks(execute=True):
+        linked_misskey.delete_post("old")
     sleep.assert_called_once_with(1)
     assert native_api.call_args_list[0] == native_api.call_args_list[1]
+
+
+@pytest.mark.django_db(transaction=True, databases="__all__")
+def test_overlapping_misskey_edits_retire_each_prior_note(linked_misskey, native_api):
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import nullcontext
+    from threading import Event
+
+    from django.db import connection, connections
+
+    from catalog.models import Edition
+    from journal.models import Comment
+
+    comment = Comment.objects.create(
+        owner=linked_misskey.user.identity,
+        item=Edition.objects.create(title="Concurrent"),
+        text="edit",
+        visibility=1,
+        metadata={"mastodon_id": "old"},
+    )
+    creating_first = Event()
+    second_reached_lock = Event()
+    created = []
+    deleted = []
+
+    def remote(url, *, json, headers):
+        if url.endswith("/notes/create"):
+            note_id = str(len(created) + 1)
+            created.append(note_id)
+            if note_id == "1":
+                creating_first.set()
+                assert second_reached_lock.wait(10)
+            return response(200, {"createdNote": {"id": note_id}})
+        assert url.endswith("/notes/delete")
+        deleted.append(json["noteId"])
+        return response(204, None)
+
+    def observe_lock(execute, sql, params, many, context):
+        if "FOR UPDATE" in sql:
+            second_reached_lock.set()
+        return execute(sql, params, many, context)
+
+    def edit(*, second=False):
+        try:
+            piece = Comment.objects.get(pk=comment.pk)
+            with connection.execute_wrapper(observe_lock) if second else nullcontext():
+                piece._sync_to_social_accounts(0, ["mastodon"])
+        finally:
+            connections.close_all()
+
+    native_api.side_effect = remote
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(edit)
+        assert creating_first.wait(10)
+        second = pool.submit(edit, second=True)
+        first.result(timeout=15)
+        second.result(timeout=15)
+
+    comment.refresh_from_db()
+    assert comment.metadata["mastodon_id"] == "2"
+    assert sorted(deleted) == ["1", "old"]
+    assert not api.MisskeyNoteDeletion.objects.exists()
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_deleting_stale_piece_withdraws_latest_note(linked_misskey, monkeypatch):
+    from catalog.models import Edition
+    from journal.models import Comment
+
+    comment = Comment.objects.create(
+        owner=linked_misskey.user.identity,
+        item=Edition.objects.create(title="Withdraw"),
+        text="edit",
+        metadata={"mastodon_id": "old"},
+    )
+    Comment.objects.filter(pk=comment.pk).update(metadata={"mastodon_id": "latest"})
+    queue = Mock()
+    monkeypatch.setattr("journal.models.common.django_rq.get_queue", lambda name: queue)
+    comment.delete()
+    assert any(
+        len(call.args) >= 3 and call.args[2] == {"mastodon_id": "latest"}
+        for call in queue.enqueue.call_args_list
+    )

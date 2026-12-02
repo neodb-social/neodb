@@ -181,7 +181,6 @@ class MisskeyClient:
         text,
         visibility,
         *,
-        update_id,
         reply_id,
         cw,
         sensitive,
@@ -224,21 +223,4 @@ class MisskeyClient:
                 )
                 file_ids.append(_id(uploaded))
             payload["fileIds"] = file_ids
-        replacement = self._create_note(payload)
-        if update_id:
-            # A lost response can mean the original was already deleted.
-            # Only undo the replacement when the original still exists.
-            try:
-                self.delete_note(update_id)
-            except RequestAborted:
-                original = self._call(
-                    "notes/show", {"noteId": update_id}, missing_note_ok=True
-                )
-                if original is None:
-                    return replacement
-                self.delete_note(replacement["id"])
-                raise
-            except PermissionDenied:
-                self.delete_note(replacement["id"])
-                raise
-        return replacement
+        return self._create_note(payload)

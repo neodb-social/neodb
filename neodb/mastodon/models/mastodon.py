@@ -7,6 +7,7 @@ import re
 import secrets
 import string
 import typing
+from datetime import timedelta
 from enum import StrEnum
 from urllib.parse import quote, urlencode, urlparse
 
@@ -1230,13 +1231,13 @@ class MastodonAccount(SocialAccount):
 
     def delete_post(self, post_id: str):
         if self.is_misskey:
-            self._misskey.delete_note(post_id)
+            MisskeyNoteDeletion.schedule(self, post_id)
             return
         delete_toot(self._api_domain, self.access_token, post_id)
 
     def delete_post_later(self, post_id: str):
         if self.is_misskey:
-            django_rq.get_queue("fetch").enqueue(self._misskey.delete_note, post_id)
+            django_rq.get_queue("fetch").enqueue(self.delete_post, post_id)
             return
         django_rq.get_queue("fetch").enqueue(
             delete_toot, self._api_domain, self.access_token, post_id
@@ -1262,10 +1263,9 @@ class MastodonAccount(SocialAccount):
         )
         if self.is_misskey:
             assert self.user is not None
-            return self._misskey.publish(
+            note = self._misskey.publish(
                 text,
                 v,
-                update_id=update_id,
                 reply_id=reply_to_id,
                 cw=spoiler_text,
                 sensitive=sensitive,
@@ -1273,6 +1273,9 @@ class MastodonAccount(SocialAccount):
                 local_only=self.user.preference.post_public_mode == 4
                 and visibility == 0,
             )
+            if update_id:
+                MisskeyNoteDeletion.schedule(self, update_id)
+            return note
         response = post_toot2(
             self._api_domain,
             self.access_token or "",
@@ -1314,3 +1317,47 @@ class MastodonAccount(SocialAccount):
 
     def get_reauthorize_url(self):
         return reverse("mastodon:login") + "?domain=" + self.domain
+
+
+class MisskeyNoteDeletion(models.Model):
+    """A remote note to withdraw, even after the piece itself has been deleted."""
+
+    account = models.ForeignKey(SocialAccount, on_delete=models.CASCADE)
+    note_id = models.CharField(max_length=255)
+    retry_at = models.DateTimeField(default=timezone.now, db_index=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["account", "note_id"], name="unique_misskey_note_deletion"
+            )
+        ]
+
+    @classmethod
+    def schedule(cls, account, note_id):
+        pending, _ = cls.objects.get_or_create(account=account, note_id=note_id)
+        # When replacing a note, commit its new ID and the old ID together.
+        # The periodic job also picks this up if the worker stops after commit.
+        transaction.on_commit(functools.partial(cls.attempt, pending.pk), robust=True)
+
+    @classmethod
+    @transaction.atomic
+    def attempt(cls, pk):
+        pending = cls.objects.select_for_update(skip_locked=True).filter(pk=pk).first()
+        if pending is None:
+            return
+        account = pending.account
+        assert isinstance(account, MastodonAccount)
+        try:
+            account._misskey.delete_note(pending.note_id)
+        except (PermissionDenied, RequestAborted) as exc:
+            logger.warning(
+                "Misskey deletion of %s on %s pending: %s",
+                pending.note_id,
+                account.domain,
+                exc,
+            )
+            pending.retry_at = timezone.now() + timedelta(minutes=15)
+            pending.save(update_fields=["retry_at"])
+        else:
+            pending.delete()

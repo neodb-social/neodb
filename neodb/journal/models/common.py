@@ -13,7 +13,7 @@ from atproto_client.request import exceptions
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, RequestAborted
 from django.core.signing import b62_decode, b62_encode
-from django.db import models
+from django.db import models, transaction
 from django.db.models import CharField, Q, prefetch_related_objects
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
@@ -222,16 +222,19 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         if index_when_save:
             self.update_index()
 
+    @transaction.atomic
     def delete(self, *args, **kwargs):
         local = self.local
         if local:
+            if self.pk and hasattr(self, "metadata"):
+                # An edit may have replaced the remote note since the request
+                # loaded this piece. Withdraw the last committed remote IDs.
+                self._lock_crosspost_metadata()
             self.delete_from_timeline()
             self.delete_crossposts()
         self.delete_index()
         result = super().delete(*args, **kwargs)
-        # after the row is gone: without an enclosing transaction the
-        # on_commit hook fires at once, and a receiver polling the API on a
-        # "delete" must not still find the piece
+        # Deliver the webhook after the deletion commits.
         if local:
             self.sync_to_webhooks("delete")
         return result
@@ -631,7 +634,12 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         user = User.objects.get(pk=user_pk)
         toot_id = metadata.get("mastodon_id")
         if toot_id and user.mastodon:
-            user.mastodon.delete_post(toot_id)
+            try:
+                user.mastodon.delete_post(toot_id)
+            except Exception as exc:
+                logger.warning(
+                    "Delete %s post %s error %s", user.mastodon, toot_id, exc
+                )
         post_id = metadata.get("bluesky_id")
         if post_id and user.bluesky:
             try:
@@ -675,7 +683,7 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
                 record_refs,
             )
 
-    def get_crosspost_params(self):
+    def get_crosspost_params(self) -> dict[str, Any]:
         d = {
             "visibility": self.visibility,
             "update_ids": self.metadata.copy() if hasattr(self, "metadata") else {},
@@ -712,23 +720,24 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
     def _sync_to_social_accounts(
         self, update_mode: int, platforms: list[str] | None = None
     ):
-        def params_for_platform(params, platform):
-            p = params.copy()
-            for k in ["update_id", "reply_to_id"]:
-                ks = k + "s"
-                if ks in p:
-                    d = p.pop(ks)
-                    v = d.get(platform + "_id")
-                    if v:
-                        p[k] = v
-            return p
-
         activate_language_for_user(self.owner.user)
-        # the piece was pickled at enqueue time; reload it so the crosspost
-        # uses current content/visibility and the metadata save below does
-        # not overwrite changes written to the DB since then
+        for platform, sync in (
+            ("mastodon", self.sync_to_mastodon),
+            ("threads", self.sync_to_threads),
+            ("bluesky", self.sync_to_bluesky),
+        ):
+            if platforms is None or platform in platforms:
+                self._sync_crosspost_platform(platform, sync, update_mode)
+
+    def _lock_crosspost_metadata(self):
+        # Lock before reading the ID. Concurrent workers (including records-only
+        # sync) must see the last committed metadata before changing any of it.
+        self.refresh_from_db(from_queryset=type(self)._base_manager.select_for_update())
+
+    @transaction.atomic
+    def _sync_crosspost_platform(self, platform, sync, update_mode):
         try:
-            self.refresh_from_db()
+            self._lock_crosspost_metadata()
         except self.DoesNotExist:
             return
         metadata = self.metadata.copy()
@@ -740,12 +749,11 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
             self.metadata["mastodon_url"] = legacy_mastodon_url
 
         params = self.get_crosspost_params()
-        if platforms is None or "mastodon" in platforms:
-            self.sync_to_mastodon(params_for_platform(params, "mastodon"), update_mode)
-        if platforms is None or "threads" in platforms:
-            self.sync_to_threads(params_for_platform(params, "threads"), update_mode)
-        if platforms is None or "bluesky" in platforms:
-            self.sync_to_bluesky(params_for_platform(params, "bluesky"), update_mode)
+        for key in ("update_id", "reply_to_id"):
+            ids = params.pop(key + "s", {})
+            if remote_id := ids.get(platform + "_id"):
+                params[key] = remote_id
+        sync(params, update_mode)
         if self.metadata != metadata:
             # do not trigger sync or index again
             self.save(
@@ -773,11 +781,12 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
             return
         django_rq.get_queue("mastodon").enqueue(self._sync_bluesky_records)
 
+    @transaction.atomic
     def _sync_bluesky_records(self):
         # reload like _sync_to_social_accounts: the piece was pickled at
         # enqueue time and may have changed (or been deleted) since
         try:
-            self.refresh_from_db()
+            self._lock_crosspost_metadata()
         except self.DoesNotExist:
             return
         bluesky = self.owner.user.bluesky
@@ -1081,7 +1090,24 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
                     mastodon.delete_post(toot_id)
             elif update_mode == 2:
                 params.pop("update_id", None)
-            return self.crosspost_to_mastodon(params)
+            published = self.crosspost_to_mastodon(params)
+            if mastodon.is_misskey:
+                if published:
+                    self.metadata["mastodon_visibility"] = self.visibility
+                elif params.get("update_id") and (
+                    self.visibility > self.metadata.get("mastodon_visibility", 0)
+                    or self.visibility == VisibilityType.Private
+                    or (
+                        self.visibility == VisibilityType.Public
+                        and self.owner.user.preference.post_public_mode == 4
+                    )
+                ):
+                    # A rejected edit must still withdraw a copy whose audience
+                    # can now be too broad, including changed direct recipients.
+                    mastodon.delete_post(params["update_id"])
+                    for key in ("mastodon_id", "mastodon_url", "mastodon_visibility"):
+                        self.metadata.pop(key, None)
+            return published
         elif self.latest_post:
             assert self.latest_post.url is not None
             try:

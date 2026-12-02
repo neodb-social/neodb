@@ -168,7 +168,7 @@
               <altcha-widget class="login-proof" challenge="{% url 'users:login_proof' %}?method=mastodon{{ login_proof_next }}" auto="onsubmit" display="invisible" name="altcha" workers="2"></altcha-widget>
               <small class="login-proof-status" role="status" aria-live="polite"></small>
               <small>
-                {% blocktrans %}You can also register with email first and link a <a href="https://joinmastodon.org/servers" target="_blank">Mastodon</a> or <a href="https://misskey-hub.net/en/servers/" target="_blank">Misskey</a> account later in account settings.{% endblocktrans %}
+                {% blocktrans %}You can also register with email first and link a <a href="https://joinmastodon.org/servers" target="_blank">Mastodon</a> or <a href="https://misskey-hub.net/servers/" target="_blank">Misskey</a> account later in account settings.{% endblocktrans %}
               </small>
             </form>
           {% endif %}
