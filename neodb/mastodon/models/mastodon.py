@@ -492,11 +492,11 @@ def detect_server_info(login_domain: str) -> tuple[str, str, str]:
     return domain, api_domain, server_version
 
 
-def verify_client(mast_app):
+def verify_client(mast_app) -> bool | None:
+    """False means Mastodon rejected the client credentials, None is inconclusive."""
     payload = {
         "client_id": mast_app.client_id,
         "client_secret": mast_app.client_secret,
-        "redirect_uri": "urn:ietf:wg:oauth:2.0:oob",
         "scope": _get_scopes(mast_app.server_version),
         "grant_type": "client_credentials",
     }
@@ -506,16 +506,21 @@ def verify_client(mast_app):
         response = post(url, data=payload, headers=headers)
     except Exception as e:
         logger.warning(f"Error {url} {e}")
-        return False
-    if response.status_code != 200:
-        logger.warning(f"Error {url} {response.status_code}")
-        return False
+        return None
     try:
         data = response.json()
     except ValueError as e:
         logger.warning(f"Error {url} non-JSON response: {e}")
-        return False
-    return data.get("access_token") is not None
+        return None
+    if isinstance(data, dict):
+        if response.status_code == 200 and data.get("access_token"):
+            return True
+        if response.status_code in (400, 401) and data.get("error") == "invalid_client":
+            return False
+    logger.warning(
+        f"Inconclusive client token response from {url}: {response.status_code}"
+    )
+    return None
 
 
 def obtain_token(site, code, request):
@@ -622,11 +627,8 @@ def get_or_create_fediverse_application(login_domain: str):
         client_secret=data["client_secret"],
         vapid_key=data.get("vapid_key", ""),
     )
-    # create a client token to avoid vacuum by Mastodon 4.2+
-    try:
+    if app.needs_application_vacuum_workaround:
         verify_client(app)
-    except Exception as e:
-        logger.error(f"Error creating client token for {domain}", extra={"error": e})
     return app
 
 
@@ -703,12 +705,21 @@ class MastodonApplication(models.Model):
             # and reset to unicode if any was removed since last check
             self.star_mode = 1 if required <= shortcodes else 0
 
+    @property
+    def needs_application_vacuum_workaround(self) -> bool:
+        # Mastodon 4.2.0–4.2.8 deleted unused apps older than one day.
+        # https://github.com/mastodon/mastodon/pull/30316
+        if "(compatible;" in self.server_version:
+            return False
+        version = re.match(r"4\.2\.([0-9]+)", self.server_version)
+        return version is not None and int(version[1]) < 9
+
     def verify(self):
         return verify_client(self)
 
     def refresh(self):
-        response = create_app(self.api_domain, self.server_version)
-        if response.status_code != 200:
+        response = create_app(self.api_domain or self.domain_name, self.server_version)
+        if response.status_code not in (200, 201):
             logger.error(
                 f"Error creating app for {self.domain_name} on {self.api_domain}: {response.status_code} {_response_error(response)}"
             )
@@ -718,7 +729,9 @@ class MastodonApplication(models.Model):
         self.client_id = data["client_id"]
         self.client_secret = data["client_secret"]
         self.vapid_key = data.get("vapid_key", "")
-        self.save()
+        self.save(update_fields=["app_id", "client_id", "client_secret", "vapid_key"])
+        if self.needs_application_vacuum_workaround:
+            verify_client(self)
         logger.info(f"Refreshed {self.api_domain}")
         return True
 

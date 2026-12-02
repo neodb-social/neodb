@@ -64,12 +64,10 @@ class MastodonSiteCheck(BaseJob):
                 )
             try:
                 if (
-                    site.server_version.startswith("4.")
-                    and "(compatible;" not in site.server_version
-                    and not site.verify()
+                    site.needs_application_vacuum_workaround
+                    and site.verify() is False
+                    and site.refresh()
                 ):
-                    # always verify token from Mastodon 4.x
-                    site.refresh()
                     count_refreshed += 1
             except Exception as e:
                 logger.error(

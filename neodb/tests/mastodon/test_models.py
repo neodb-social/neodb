@@ -13,6 +13,7 @@ from django.test import RequestFactory
 
 from common.models import SiteConfig
 from journal.models.common import VisibilityType
+from mastodon.jobs import MastodonSiteCheck
 from mastodon.models import Mastodon, MastodonAccount, MastodonApplication, Platform
 from mastodon.models.mastodon import (
     TootVisibilityEnum,
@@ -25,6 +26,26 @@ from mastodon.models.mastodon import (
     detect_server_info,
 )
 from users.models import User
+
+
+@pytest.mark.parametrize(
+    ("version", "expected"),
+    [
+        ("3.5.5", False),
+        ("4.1.18", False),
+        ("4.2.0", True),
+        ("4.2.8+glitch", True),
+        ("4.2.9", False),
+        ("4.2.10", False),
+        ("5.0.0-rc.3", False),
+        ("4.2.8 (compatible; Pixelfed 0.11.4)", False),
+        ("unknown", False),
+        ("", False),
+    ],
+)
+def test_needs_application_vacuum_workaround(version, expected):
+    app = MastodonApplication(server_version=version)
+    assert app.needs_application_vacuum_workaround is expected
 
 
 class TestGetScopes:
@@ -378,6 +399,53 @@ def _http_response(status_code: int, body: bytes) -> requests.Response:
     return response
 
 
+@pytest.mark.parametrize(
+    ("token_response", "replace"),
+    [
+        (_http_response(200, b'{"access_token": "existing"}'), False),
+        (_http_response(401, b'{"error": "invalid_client"}'), True),
+        (_http_response(400, b'{"error": "invalid_scope"}'), False),
+        (_http_response(429, b'{"error": "rate_limited"}'), False),
+        (_http_response(503, b'{"error": "invalid_client"}'), False),
+        (_http_response(401, b"not JSON"), False),
+        (requests.Timeout(), False),
+    ],
+)
+def test_site_check_replaces_only_rejected_client(token_response, replace):
+    site = MastodonApplication(domain_name="social.example", client_id="original")
+    credentials = b'{"id":"2","client_id":"replacement","client_secret":"secret"}'
+    with (
+        patch.object(MastodonApplication.objects, "exclude") as sites,
+        patch(
+            "mastodon.jobs.detect_server_info",
+            return_value=(site.domain_name, site.domain_name, "4.2.8"),
+        ),
+        patch.object(site, "detect_configurations"),
+        patch.object(site, "save"),
+        patch(
+            "mastodon.models.mastodon.create_app",
+            return_value=_http_response(200, credentials),
+        ) as create,
+        patch(
+            "mastodon.models.mastodon.post",
+            side_effect=[
+                token_response,
+                _http_response(200, b'{"access_token": "replacement-token"}'),
+            ],
+        ) as post,
+    ):
+        sites.return_value.filter.return_value = [site]
+        MastodonSiteCheck().run()
+    if replace:
+        create.assert_called_once_with(site.domain_name, "4.2.8")
+        assert site.client_id == "replacement"
+        assert post.call_args_list[1].kwargs["data"]["client_id"] == "replacement"
+    else:
+        create.assert_not_called()
+        assert site.client_id == "original"
+        post.assert_called_once()
+
+
 @pytest.mark.django_db(databases="__all__")
 class TestMastodonAccountPost:
     @pytest.fixture(autouse=True)
@@ -435,18 +503,21 @@ class TestMastodonApplicationRegistration:
         get.assert_not_called()
         post.assert_not_called()
 
-    def test_new_application_is_registered_and_verified(
-        self, monkeypatch: pytest.MonkeyPatch
+    @pytest.mark.parametrize(
+        ("version", "needs_token"), [("4.2.8", True), ("5.0.0", False)]
+    )
+    def test_new_application_registration(
+        self, monkeypatch: pytest.MonkeyPatch, version: str, needs_token: bool
     ) -> None:
         monkeypatch.setattr(SiteConfig.system, "mastodon_login_whitelist", [])
-        metadata = {"uri": "mastodon.online", "version": "4.5.0"}
+        metadata = {"uri": "mastodon.online", "version": version}
         credentials = {"id": "4", "client_id": "created", "client_secret": "secret"}
         with (
             patch("mastodon.models.mastodon.is_valid_url", return_value=True),
             patch(
                 "mastodon.models.mastodon.get",
                 return_value=_http_response(200, json.dumps(metadata).encode()),
-            ),
+            ) as get,
             patch(
                 "mastodon.models.mastodon.post",
                 side_effect=[
@@ -456,16 +527,22 @@ class TestMastodonApplicationRegistration:
             ) as post,
         ):
             app = get_or_create_fediverse_application("mastodon.online")
+        assert [call.args[0] for call in get.call_args_list] == [
+            "https://mastodon.online/api/v1/instance"
+        ]
         app.refresh_from_db()
         assert app.domain_name == "mastodon.online"
         assert app.api_domain == "mastodon.online"
         assert app.client_id == "created"
         assert app.client_secret == "secret"
-        assert app.server_version == "4.5.0"
+        assert app.server_version == version
         assert post.call_args_list[0].args == ("https://mastodon.online/api/v1/apps",)
-        token_call = post.call_args_list[1]
-        assert token_call.args == ("https://mastodon.online/oauth/token",)
-        assert token_call.kwargs["data"]["grant_type"] == "client_credentials"
+        if needs_token:
+            token_call = post.call_args_list[1]
+            assert token_call.args == ("https://mastodon.online/oauth/token",)
+            assert token_call.kwargs["data"]["grant_type"] == "client_credentials"
+        else:
+            post.assert_called_once()
 
     @pytest.mark.parametrize("reason", ["whitelist", "local"])
     def test_disallowed_instance_is_rejected_before_network(
