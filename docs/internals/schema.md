@@ -86,14 +86,6 @@ Each type below includes the common fields unless stated otherwise.
 | `contents` | string? |
 | `isbn` | string? |
 
-Federation and backup imports continue to accept `pub_year` and `pub_month`.
-Responses include both integers alongside `release_date`. An older peer can
-echo the year and month of a known full date without erasing its day.
-
-For rolling deployments, update local web processes and workers before running
-catalog migration 0029. It queues a batched backfill. Rows with a month and
-no valid year retain their legacy metadata for review.
-
 ### Movie (`category: movie`)
 
 | Field | Type |
