@@ -265,6 +265,9 @@ def refresh_deck(deck: WrappedDeck, instance: tuple[Any, Any] | None = None) -> 
         if locked is None:
             # the owner deleted the deck meanwhile
             return False
+        if locked.refreshed_time and locked.refreshed_time > read_at:
+            # A newer snapshot finished while this one was reading.
+            return False
         if locked.made != deck.made:
             for key in data:
                 data[key]["made_data"] = made_data(
@@ -275,17 +278,19 @@ def refresh_deck(deck: WrappedDeck, instance: tuple[Any, Any] | None = None) -> 
         if changed:
             locked.data = data
             fields.append("data")
-            # a visitor's cards follow the new data: until the owner views that audience again, the rules and
-            # the owner's own choices decide them, as for an audience never viewed. The list the owner saw
-            # stays for the server, which cannot apply the rules: a card's own data still reaches only an
-            # audience the owner saw that card shown to (WrappedDeck.may_show). One seen with no cards stays off
-            seen = {
-                k: {"seen": v} if isinstance(v, list) and v else v
-                for k, v in (locked.shown or {}).items()
-            }
-            if seen != (locked.shown or {}):
-                locked.shown = seen
-                fields.append("shown")
+        shown = dict(locked.shown or {})
+        for level in AUDIENCES:
+            key = str(level)
+            cards = shown.get(key)
+            if isinstance(cards, dict) and isinstance(cards.get("seen"), list):
+                cards = shown[key] = cards["seen"]
+            elif not changed:
+                continue
+            if isinstance(cards, list) and cards:
+                shown[f"stale_{level}"] = cards
+        if shown != locked.shown:
+            locked.shown = shown
+            fields.append("shown")
         locked.refreshed_time = read_at
         locked.save(update_fields=fields)
     deck.made, deck.data, deck.refreshed_time, deck.shown = (

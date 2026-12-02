@@ -33,9 +33,8 @@ class WrappedDeck(models.Model):
     every card without an override. ``shown[str(level)]`` is the list the page showed when the owner last
     viewed that audience, and its visitors see those cards and nothing else. For an audience the owner
     has not opened there is no list, and the visitor's browser applies the rules and overrides itself. When
-    the data changes, a list that names cards becomes ``{"seen": list}``: the browser then applies the rules
-    and overrides to the new data, while the server still sends a card's own data only for the cards in it
-    (``may_show``); an empty list stays, and keeps that audience off.
+    the data changes, ``shown[f"stale_{level}"]`` records which list needs recalculating. Older servers
+    still enforce the audience list. A different list saved by an older server is current again.
     """
 
     owner = models.ForeignKey(APIdentity, on_delete=models.CASCADE, related_name="+")
@@ -78,12 +77,18 @@ class WrappedDeck(models.Model):
 
     def shown_for(self, level: int) -> list[str] | None:
         v = (self.shown or {}).get(str(level))
-        return list(v) if isinstance(v, list) else None
+        if isinstance(v, list) and v != (self.shown or {}).get(f"stale_{level}"):
+            return list(v)
+        return None
 
     def seen_for(self, level: int) -> list[str] | None:
         """The list the owner last saw for this audience when the data changed after it, else None."""
         v = (self.shown or {}).get(str(level))
-        v = v.get("seen") if isinstance(v, dict) else None
+        # Read snapshots written with the earlier {"seen": list} format.
+        if isinstance(v, dict):
+            v = v.get("seen")
+        elif v != (self.shown or {}).get(f"stale_{level}"):
+            return None
         return list(v) if isinstance(v, list) else None
 
     def card_hidden(self, level: int, card_id: str) -> bool | None:

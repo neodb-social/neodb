@@ -181,6 +181,9 @@ def _context(
         through, complete = data_cut(year, deck.tzinfo, deck.refreshed_time)
         payload["data_through"] = through.isoformat()
         payload["year_complete"] = complete
+        if not complete and "last_year_to" not in payload:
+            # Older clients fall back to these full-year totals when the cutoff totals are absent.
+            payload.pop("last_year", None)
     state = deck.state(level)
     # a "your words" card carries one text, and only an audience allowed to see that text gets it: the
     # stored texts are those of this level, and a visitor gets only those of the made cards they may see
@@ -638,7 +641,10 @@ def _save_choices(
     if isinstance(data.get("shown"), list):
         sent = [c for c in data["shown"] if isinstance(c, str) and CARD_ID.match(c)]
         saved = deck.shown_for(aud)
+        stale = deck.seen_for(aud) if data.get("partial") else None
         if data.get("partial"):
+            if stale is not None:
+                saved = stale
             # the page lacked some cards (a job's result was not cached yet): the saved cards it does not
             # name stay, unless the owner has now hidden them (the overrides above are already applied);
             # with no saved list yet, none is made from an incomplete one
@@ -653,6 +659,10 @@ def _save_choices(
         if sent is not None:
             shown = dict(deck.shown or {})
             shown[str(aud)] = sent[:100]
+            if stale is not None and sent:
+                shown[f"stale_{aud}"] = shown[str(aud)]
+            else:
+                shown.pop(f"stale_{aud}", None)
             deck.shown = shown
             fields.append("shown")
     if fields:

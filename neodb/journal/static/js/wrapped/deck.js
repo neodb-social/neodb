@@ -621,16 +621,17 @@
   }
   function extras() {
     const cards = []; const ok = (cond, reason) => cond ? { ok: true } : { ok: false, reason };
-    const ly = D.last_year;
-    // while the year runs, last year counts up to the same day, so the gap does not close day by day as December fills in
-    const lyTo = !S.yearOver && D.last_year_to && D.data_through ? D.last_year_to : null, lyc = lyTo || ly;
-    cards.push({ id: "versus", name: _("Versus last year"), kind: "computed", interest: TREND.eligible(TR).ok ? { ok: false, reason: _("Year over year takes its place with five or more years of marks") } : ok(!!ly, _("no previous year on record")), bg: () => TINT.paper, body: () => {
-      const tot = Object.values(lyc).reduce((a, b) => a + b, 0), diff = n - tot, t = cardTop(_n("{n} title", "{n} titles", Math.abs(diff), { n: `${diff >= 0 ? "+" : ""}${diff}` }), lyTo ? _("{last} to {date}: {a}. {year} so far: {b}.", { last: Y - 1, date: fmtDate(D.data_through), a: tot, year: Y, b: n }) : _("{last}: {a}. {year}: {b}.", { last: Y - 1, a: tot, year: Y, b: n }), { eyebrow: _("Versus last year") });
-      const pitch = Math.min(96, (840 + DY - t.y - 60) / S.cats.length);
-      let rows = "";
-      S.cats.forEach((c, i) => { const a = lyc[c] || 0, b = S.byCat[c].length, mx = Math.max(a, b, 1), y = t.y + 60 + i * pitch; rows += T(80, y + 32, CAT_LABEL[c], 34, { fill: INK }) + G("growx", 300 + i * 60, `<rect x="330" y="${y}" width="${a / mx * 500}" height="20" rx="10" fill="${LINE}"/>`) + G("growx", 400 + i * 60, `<rect x="330" y="${y + 24}" width="${b / mx * 500}" height="20" rx="10" fill="${CAT_COLOR[c]}"/>`) + T(1000, y + 34, `${a} → ${b}`, 34, { fill: b >= a ? INK : MUTED, weight: 700, anchor: "end", cls: "fade", d: 500 + i * 60 }); });
-      return t.svg + rows + legend([{ fill: LINE, label: String(Y - 1) }, { stripes: S.cats.slice(0, 4).map(c => CAT_COLOR[c]), label: String(Y) }], 900 + DY);
-    } });
+    const ly = S.yearOver ? D.last_year : D.last_year_to;
+    // An incomplete legacy snapshot has no cutoff totals, even if the owner saved this card as visible.
+    if (ly !== undefined) {
+      cards.push({ id: "versus", name: _("Versus last year"), kind: "computed", interest: TREND.eligible(TR).ok ? { ok: false, reason: _("Year over year takes its place with five or more years of marks") } : ok(!!ly, _("no previous year on record")), bg: () => TINT.paper, body: () => {
+        const tot = Object.values(ly).reduce((a, b) => a + b, 0), diff = n - tot, t = cardTop(_n("{n} title", "{n} titles", Math.abs(diff), { n: `${diff >= 0 ? "+" : ""}${diff}` }), !S.yearOver ? _("{last} to {date}: {a}. {year} so far: {b}.", { last: Y - 1, date: fmtDate(D.data_through), a: tot, year: Y, b: n }) : _("{last}: {a}. {year}: {b}.", { last: Y - 1, a: tot, year: Y, b: n }), { eyebrow: _("Versus last year") });
+        const pitch = Math.min(96, (840 + DY - t.y - 60) / S.cats.length);
+        let rows = "";
+        S.cats.forEach((c, i) => { const a = ly[c] || 0, b = S.byCat[c].length, mx = Math.max(a, b, 1), y = t.y + 60 + i * pitch; rows += T(80, y + 32, CAT_LABEL[c], 34, { fill: INK }) + G("growx", 300 + i * 60, `<rect x="330" y="${y}" width="${a / mx * 500}" height="20" rx="10" fill="${LINE}"/>`) + G("growx", 400 + i * 60, `<rect x="330" y="${y + 24}" width="${b / mx * 500}" height="20" rx="10" fill="${CAT_COLOR[c]}"/>`) + T(1000, y + 34, `${a} → ${b}`, 34, { fill: b >= a ? INK : MUTED, weight: 700, anchor: "end", cls: "fade", d: 500 + i * 60 }); });
+        return t.svg + rows + legend([{ fill: LINE, label: String(Y - 1) }, { stripes: S.cats.slice(0, 4).map(c => CAT_COLOR[c]), label: String(Y) }], 900 + DY);
+      } });
+    }
     // Finally: titles finished this year that were on the wishlist first, with the longest waits
     // (on the site the wishlist date comes from the shelf log, which has no visibility of its own)
     const fy = iso => _("{date}, {year}", { date: fmtDate(iso), year: iso.slice(0, 4) }), wait = k => k >= 730 ? _("{n} years", { n: Math.floor(k / 365) }) : k >= 365 ? _("over a year") : k >= 60 ? _("{n} months", { n: Math.round(k / 30.4) }) : _n("{n} day", "{n} days", k);

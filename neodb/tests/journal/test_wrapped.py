@@ -2861,7 +2861,8 @@ class TestViews:
         assert stamp(west) == early
 
     def test_a_refresh_is_stamped_with_the_time_its_read_began(self):
-        deck = make_deck(self.me)
+        deck = deck_for(self.me, YEAR, create=True)
+        assert deck is not None
         end = year_range(YEAR, deck.tzinfo)[1]
         before, after = end - datetime.timedelta(seconds=1), end + datetime.timedelta(1)
         # the read begins just before the year ends in the deck's time zone, and the write comes after
@@ -2878,6 +2879,30 @@ class TestViews:
         with on(datetime.date(YEAR + 1, 1, 2)):
             assert auto_update_due(saved)
 
+    def test_an_older_refresh_cannot_overwrite_a_completed_year(self):
+        deck = deck_for(self.me, YEAR, create=True)
+        assert deck is not None
+        end = year_range(YEAR, deck.tzinfo)[1]
+        before = end - datetime.timedelta(seconds=1)
+
+        def finish_newer_refresh(*args):
+            older = snapshot(*args)
+            with (
+                patch("journal.wrapped.record.snapshot", snapshot),
+                patch("journal.wrapped.record.timezone.now", return_value=end),
+            ):
+                assert refresh_deck(WrappedDeck.objects.get(pk=deck.pk))
+            return older
+
+        with (
+            patch("journal.wrapped.record.timezone.now", return_value=before),
+            patch("journal.wrapped.record.snapshot", side_effect=finish_newer_refresh),
+        ):
+            assert not refresh_deck(deck)
+        deck.refresh_from_db()
+        assert deck.refreshed_time == end
+        assert deck.data["0"]["year_complete"] is True
+
     def test_a_refresh_that_changes_the_data_drops_the_visitor_lists(self):
         deck = make_deck(self.me)
         choices = {"reacted": True, "brought": False}
@@ -2890,7 +2915,9 @@ class TestViews:
         assert refresh_deck(deck)
         # visitors get the cards the new data qualifies for; the audience the owner saw with no cards stays off
         saved = WrappedDeck.objects.get(pk=deck.pk)
-        assert saved.shown == deck.shown == {"0": {"seen": ["intro"]}, "1": []}
+        # The previous server reads only these numeric keys and still enforces their lists.
+        assert saved.shown["0"] == ["intro"] and saved.shown["1"] == []
+        assert saved.seen_for(0) == ["intro"]
         d = page_data(self.page(Client()))
         assert d["shown"] is None
         assert saved.shown_for(0) is None and saved.is_off(1)
@@ -2902,6 +2929,16 @@ class TestViews:
         # and of a card the owner did not see shown, as the server cannot apply the rules to the new data
         assert saved.may_show(0, "intro", False)
         assert not saved.may_show(0, "list", True)
+        # A partial owner save can hide a card even from a reader that only knows the numeric key.
+        url = reverse("journal:wrapped_save", args=[YEAR])
+        self.owner_client.post(
+            url,
+            {"aud": 0, "shown": ["covers"], "hidden": {"intro": True}, "partial": True},
+            content_type="application/json",
+        )
+        saved.refresh_from_db()
+        assert saved.shown["0"] == saved.seen_for(0) == ["covers"]
+        assert saved.shown_for(0) is None
         # a new view of the audience saves a current list again
         self.owner_client.post(
             reverse("journal:wrapped_save", args=[YEAR]),
@@ -2911,12 +2948,30 @@ class TestViews:
         saved = WrappedDeck.objects.get(pk=deck.pk)
         assert saved.shown_for(0) == ["intro", "list"] and saved.seen_for(0) is None
 
+    def test_an_earlier_seen_object_is_rewritten_even_if_the_data_is_unchanged(self):
+        deck = make_deck(self.me)
+        WrappedDeck.objects.filter(pk=deck.pk).update(shown={"0": {"seen": ["intro"]}})
+        deck.refresh_from_db()
+        assert not deck.may_show(0, "reacted", True)
+        assert not refresh_deck(deck)
+        assert deck.shown["0"] == ["intro"] and deck.seen_for(0) == ["intro"]
+        # An older writer replaces just the audience list. Its choice takes precedence.
+        deck.shown["0"] = []
+        assert deck.is_off(0) and not deck.may_show(0, "intro", True)
+
     def test_cards_of_a_running_year_say_how_far_their_data_reaches(self):
+        complete(
+            self.me,
+            Edition.objects.create(title="Last year"),
+            at(12, 20, year=YEAR - 1),
+        )
         deck = make_deck(self.me)
         # data stored before it said how far it reaches, last refreshed on 14 December
         old = {
             k: {
-                f: v for f, v in p.items() if f not in ("data_through", "year_complete")
+                f: v
+                for f, v in p.items()
+                if f not in ("data_through", "year_complete", "last_year_to")
             }
             for k, p in deck.data.items()
         }
@@ -2926,9 +2981,16 @@ class TestViews:
         r = self.page(Client())
         d = page_data(r)
         assert d["data_through"] == f"{YEAR}-12-14" and d["year_complete"] is False
+        assert "last_year" not in d and "last_year_to" not in d
         # other servers keep a link preview, so its count says it is not final
         assert b"has finished 1 title so far in 2025" in r.content
         assert page_data(self.page(self.owner_client))["year_complete"] is False
+        # A completed legacy deck can use the full-year totals it already has.
+        WrappedDeck.objects.filter(pk=deck.pk).update(
+            refreshed_time=year_range(YEAR, deck.tzinfo)[1]
+        )
+        d = page_data(self.page(Client()))
+        assert d["year_complete"] and d["last_year"] == {"book": 1}
         refresh_deck(WrappedDeck.objects.get(pk=deck.pk))
         r = self.page(Client())
         assert page_data(r)["year_complete"] is True
