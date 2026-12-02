@@ -399,6 +399,7 @@ def _http_response(status_code: int, body: bytes) -> requests.Response:
     return response
 
 
+@pytest.mark.django_db
 @pytest.mark.parametrize(
     ("version", "token_response", "replace"),
     [
@@ -415,7 +416,9 @@ def _http_response(status_code: int, body: bytes) -> requests.Response:
     ],
 )
 def test_site_check_replaces_only_rejected_client(version, token_response, replace):
-    site = MastodonApplication(domain_name="social.example", client_id="original")
+    site = MastodonApplication.objects.create(
+        domain_name="social.example", client_id="original"
+    )
     credentials = b'{"id":"2","client_id":"replacement","client_secret":"secret"}'
     with (
         patch.object(MastodonApplication.objects, "exclude") as sites,
@@ -425,7 +428,6 @@ def test_site_check_replaces_only_rejected_client(version, token_response, repla
         ),
         patch("mastodon.models.mastodon.is_valid_url", return_value=True),
         patch.object(site, "detect_configurations"),
-        patch.object(site, "save"),
         patch(
             "mastodon.models.mastodon.create_app",
             return_value=_http_response(200, credentials),
@@ -440,6 +442,7 @@ def test_site_check_replaces_only_rejected_client(version, token_response, repla
     ):
         sites.return_value.filter.return_value = [site]
         MastodonSiteCheck().run()
+    site.refresh_from_db()
     if replace:
         create.assert_called_once_with(site.domain_name, version)
         assert site.client_id == "replacement"
@@ -451,6 +454,24 @@ def test_site_check_replaces_only_rejected_client(version, token_response, repla
         create.assert_not_called()
         assert site.client_id == "original"
         post.assert_called_once()
+
+
+@pytest.mark.django_db
+def test_stale_repair_preserves_the_replacement_registration():
+    site = MastodonApplication.objects.create(
+        domain_name="social.example", server_version="5.0.0", client_id="deleted"
+    )
+    stale = MastodonApplication.objects.get(pk=site.pk)
+    credentials = b'{"id":"2","client_id":"replacement","client_secret":"secret"}'
+    with patch(
+        "mastodon.models.mastodon.create_app",
+        return_value=_http_response(200, credentials),
+    ) as create:
+        assert site.refresh()
+        assert not stale.refresh()
+    create.assert_called_once()
+    stale.refresh_from_db()
+    assert stale.client_id == "replacement"
 
 
 def test_site_check_skips_verification_after_failed_discovery():

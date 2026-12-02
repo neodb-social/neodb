@@ -13,7 +13,7 @@ import requests
 from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, RequestAborted
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Count
 from django.http import HttpRequest
 from django.urls import reverse
@@ -731,18 +731,35 @@ class MastodonApplication(models.Model):
         return verify_client(self)
 
     def refresh(self):
-        response = create_app(self.api_domain or self.domain_name, self.server_version)
-        if response.status_code not in (200, 201):
-            logger.error(
-                f"Error creating app for {self.domain_name} on {self.api_domain}: {response.status_code} {_response_error(response)}"
+        # Another worker may already have repaired the credentials we verified.
+        with transaction.atomic():
+            rejected = MastodonApplication.objects.select_for_update(
+                skip_locked=True
+            ).filter(
+                pk=self.pk,
+                client_id=self.client_id,
+                client_secret=self.client_secret,
+                api_domain=self.api_domain,
+                disabled=False,
             )
-            return False
-        data = response.json()
-        self.app_id = data["id"]
-        self.client_id = data["client_id"]
-        self.client_secret = data["client_secret"]
-        self.vapid_key = data.get("vapid_key", "")
-        self.save(update_fields=["app_id", "client_id", "client_secret", "vapid_key"])
+            if not rejected.exists():
+                return False
+            response = create_app(
+                self.api_domain or self.domain_name, self.server_version
+            )
+            if response.status_code not in (200, 201):
+                logger.error(
+                    f"Error creating app for {self.domain_name} on {self.api_domain}: {response.status_code} {_response_error(response)}"
+                )
+                return False
+            data = response.json()
+            self.app_id = data["id"]
+            self.client_id = data["client_id"]
+            self.client_secret = data["client_secret"]
+            self.vapid_key = data.get("vapid_key", "")
+            self.save(
+                update_fields=["app_id", "client_id", "client_secret", "vapid_key"]
+            )
         if self.needs_application_vacuum_workaround:
             verify_client(self)
         logger.info(f"Refreshed {self.api_domain}")
