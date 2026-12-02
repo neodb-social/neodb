@@ -117,6 +117,8 @@ def edition_publication_date(metadata: dict) -> str | None:
 
 
 class PublicationDateDescriptor(JSONFieldDescriptor):
+    # Once local editions are backfilled, the storage fallback can be retired.
+    # Keep pub_year/pub_month in federation payloads and accept them in old backups.
     def __get__(self, instance, cls=None):
         if instance is None:
             return self
