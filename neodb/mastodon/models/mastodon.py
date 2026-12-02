@@ -13,7 +13,7 @@ import requests
 from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, RequestAborted
-from django.db import models
+from django.db import models, transaction
 from django.db.models import Count
 from django.http import HttpRequest
 from django.urls import reverse
@@ -492,30 +492,38 @@ def detect_server_info(login_domain: str) -> tuple[str, str, str]:
     return domain, api_domain, server_version
 
 
-def verify_client(mast_app):
+def verify_client(mast_app) -> bool | None:
+    """False means Mastodon rejected the client credentials, None is inconclusive."""
     payload = {
         "client_id": mast_app.client_id,
         "client_secret": mast_app.client_secret,
-        "redirect_uri": "urn:ietf:wg:oauth:2.0:oob",
         "scope": _get_scopes(mast_app.server_version),
         "grant_type": "client_credentials",
     }
     headers = {"User-Agent": USER_AGENT}
     url = "https://" + (mast_app.api_domain or mast_app.domain_name) + API_OBTAIN_TOKEN
+    if not is_valid_url(url):
+        logger.warning(f"Blocked client token request to {url}")
+        return None
     try:
         response = post(url, data=payload, headers=headers)
     except Exception as e:
         logger.warning(f"Error {url} {e}")
-        return False
-    if response.status_code != 200:
-        logger.warning(f"Error {url} {response.status_code}")
-        return False
+        return None
     try:
         data = response.json()
     except ValueError as e:
         logger.warning(f"Error {url} non-JSON response: {e}")
-        return False
-    return data.get("access_token") is not None
+        return None
+    if isinstance(data, dict):
+        if response.status_code == 200 and data.get("access_token"):
+            return True
+        if response.status_code in (400, 401) and data.get("error") == "invalid_client":
+            return False
+    logger.warning(
+        f"Inconclusive client token response from {url}: {response.status_code}"
+    )
+    return None
 
 
 def obtain_token(site, code, request):
@@ -622,11 +630,8 @@ def get_or_create_fediverse_application(login_domain: str):
         client_secret=data["client_secret"],
         vapid_key=data.get("vapid_key", ""),
     )
-    # create a client token to avoid vacuum by Mastodon 4.2+
-    try:
+    if app.needs_application_vacuum_workaround:
         verify_client(app)
-    except Exception as e:
-        logger.error(f"Error creating client token for {domain}", extra={"error": e})
     return app
 
 
@@ -703,22 +708,61 @@ class MastodonApplication(models.Model):
             # and reset to unicode if any was removed since last check
             self.star_mode = 1 if required <= shortcodes else 0
 
+    @property
+    def mastodon_release(self) -> tuple[int, int, int] | None:
+        if "(compatible;" in self.server_version:
+            return None
+        match = re.match(r"([0-9]+)\.([0-9]+)\.([0-9]+)", self.server_version)
+        return (int(match[1]), int(match[2]), int(match[3])) if match else None
+
+    @property
+    def should_verify_client(self) -> bool:
+        release = self.mastodon_release
+        # Proxy registrations exchange codes at a separately configured endpoint.
+        return not self.is_proxy and release is not None and release[0] >= 4
+
+    @property
+    def needs_application_vacuum_workaround(self) -> bool:
+        # Mastodon 4.2.0–4.2.8 deleted unused apps older than one day.
+        # https://github.com/mastodon/mastodon/pull/30316
+        release = self.mastodon_release
+        return release is not None and (4, 2, 0) <= release < (4, 2, 9)
+
     def verify(self):
         return verify_client(self)
 
     def refresh(self):
-        response = create_app(self.api_domain, self.server_version)
-        if response.status_code != 200:
-            logger.error(
-                f"Error creating app for {self.domain_name} on {self.api_domain}: {response.status_code} {_response_error(response)}"
+        # Another worker may already have repaired the credentials we verified.
+        with transaction.atomic():
+            rejected = MastodonApplication.objects.select_for_update().filter(
+                pk=self.pk,
+                client_id=self.client_id,
+                client_secret=self.client_secret,
+                api_domain=self.api_domain,
+                domain_name=self.domain_name,
+                is_proxy=False,
+                disabled=False,
             )
-            return False
-        data = response.json()
-        self.app_id = data["id"]
-        self.client_id = data["client_id"]
-        self.client_secret = data["client_secret"]
-        self.vapid_key = data.get("vapid_key", "")
-        self.save()
+            if not rejected.exists():
+                return False
+            response = create_app(
+                self.api_domain or self.domain_name, self.server_version
+            )
+            if response.status_code not in (200, 201):
+                logger.error(
+                    f"Error creating app for {self.domain_name} on {self.api_domain}: {response.status_code} {_response_error(response)}"
+                )
+                return False
+            data = response.json()
+            self.app_id = data["id"]
+            self.client_id = data["client_id"]
+            self.client_secret = data["client_secret"]
+            self.vapid_key = data.get("vapid_key", "")
+            self.save(
+                update_fields=["app_id", "client_id", "client_secret", "vapid_key"]
+            )
+        if self.needs_application_vacuum_workaround:
+            verify_client(self)
         logger.info(f"Refreshed {self.api_domain}")
         return True
 
