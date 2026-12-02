@@ -1,6 +1,7 @@
 from datetime import datetime
 from functools import partial
 from typing import Callable, Sequence
+from urllib.request import parse_http_list
 
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
@@ -15,6 +16,7 @@ from django.db.models import (
 )
 from django.db.models.functions import RowNumber
 from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
+from django.http.request import MediaType
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template import TemplateDoesNotExist
 from django.template.loader import get_template, render_to_string
@@ -137,18 +139,38 @@ def embed(request, item_path, item_uuid):
 
 def _catalog_json_media_type(request: HttpRequest) -> str | None:
     activity_json = "application/activity+json"
-    ld_json = 'application/ld+json; profile="https://www.w3.org/ns/activitystreams"'
-    # Only explicit JSON media types opt in. Wildcard requests get the item page.
-    requested = [
-        media_type
-        for media_type in (activity_json, ld_json, "application/json")
-        if (match := request.accepted_type(media_type)) and match.sub_type != "*"
-    ]
-    preferred = request.get_preferred_type(["text/html", *requested])
-    if preferred in requested:
-        # Older catalog clients request application/json for the AP representation.
-        return activity_json if preferred == "application/json" else preferred
-    return None
+    profile = "https://www.w3.org/ns/activitystreams"
+    ld_json = f'application/ld+json; profile="{profile}"'
+    accept = request.headers.get("Accept", "")
+    ranges = [(MediaType(value), value) for value in parse_http_list(accept)]
+    if not any(
+        media.main_type == "application"
+        and (
+            media.sub_type == "activity+json"
+            or (media.sub_type == "ld+json" and media.params.get("profile") == profile)
+        )
+        for media, _ in ranges
+    ):
+        # Existing link scrapers and catalog importers rely on this choice.
+        return activity_json if accept.endswith("json") else None
+
+    # A specific q=0 overrides a wildcard. Django drops q=0 ranges before
+    # ranking, so exclude refused representations before asking for its choice.
+    ranges.sort(key=lambda pair: (pair[0].specificity, pair[0].quality), reverse=True)
+    offered = []
+    for content_type in ("text/html", activity_json, ld_json):
+        representation = MediaType(content_type)
+        match = next(
+            (media for media, raw in ranges if representation.match(raw)), None
+        )
+        if (
+            match
+            and match.quality
+            and (content_type == "text/html" or match.specificity >= 2)
+        ):
+            offered.append(content_type)
+    preferred = request.get_preferred_type(offered)
+    return None if preferred == "text/html" else preferred
 
 
 @require_http_methods(["GET", "HEAD"])
