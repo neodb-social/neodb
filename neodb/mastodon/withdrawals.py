@@ -15,22 +15,33 @@ logger = logging.getLogger(__name__)
 PENDING_KEY = f"neodb:{settings.SITE_DOMAIN}:misskey:withdrawals"
 
 
-def _member(account_id, note_id, piece_id):
-    return json.dumps([account_id, note_id, piece_id], separators=(",", ":"))
+def publisher(metadata):
+    value = metadata.get("mastodon_publisher")
+    if (
+        isinstance(value, list)
+        and len(value) == 2
+        and all(isinstance(part, str) and part for part in value)
+    ):
+        return value
+    return None
 
 
-def schedule(account_id, note_id, piece_id=None):
+def _member(account_key, note_id, piece_id):
+    return json.dumps([account_key, note_id, piece_id], separators=(",", ":"))
+
+
+def schedule(account_key, note_id, piece_id=None):
     """Journal callers hold the piece lock until its metadata change commits."""
-    member = _member(account_id, note_id, piece_id)
+    member = _member(account_key, note_id, piece_id)
     redis = django_rq.get_connection("mastodon")
     redis.zadd(PENDING_KEY, {member: time()})
     transaction.on_commit(partial(attempt, member), robust=True)
 
 
-def retain(account_id, note_id, piece_id):
+def retain(account_key, note_id, piece_id):
     # A new journal entry can intentionally keep a previous remote note.
     django_rq.get_connection("mastodon").zrem(
-        PENDING_KEY, _member(account_id, note_id, piece_id)
+        PENDING_KEY, _member(account_key, note_id, piece_id)
     )
 
 
@@ -40,7 +51,17 @@ def attempt(member):
     from mastodon.models import MastodonAccount
 
     redis = django_rq.get_connection("mastodon")
-    account_id, note_id, piece_id = json.loads(member)
+    account_key, note_id, piece_id = json.loads(member)
+    # Older queued withdrawals identify the original local account row by PK.
+    if isinstance(account_key, int):
+        account = MastodonAccount.objects.filter(pk=account_key).first()
+        origin = [account.domain, account.uid] if account else None
+    else:
+        user_id, domain, uid = account_key
+        account = MastodonAccount.objects.filter(
+            user_id=user_id, domain=domain, uid=uid
+        ).first()
+        origin = [domain, uid]
     if piece_id is not None:
         # A cron worker may see the Redis intent before the editing/deleting
         # transaction ends. Lock the same piece before deciding which ID won.
@@ -51,24 +72,23 @@ def attempt(member):
                 metadata.get("mastodon_id")
                 or (metadata.get("shared_link") or "").rsplit("/", 1)[-1]
             )
-            if tracked == note_id:
+            if tracked == note_id and (publisher(metadata) or origin) == origin:
                 redis.zrem(PENDING_KEY, member)
                 return
     if redis.zscore(PENDING_KEY, member) is None:
         return
-    account = MastodonAccount.objects.filter(pk=account_id).first()
-    if account:
-        try:
-            account._misskey.delete_note(note_id)
-        except (PermissionDenied, RequestAborted) as exc:
-            logger.warning(
-                "Misskey withdrawal of %s on %s pending: %s",
-                note_id,
-                account.domain,
-                exc,
-            )
-            redis.zadd(PENDING_KEY, {member: time() + 15 * 60}, xx=True)
-            return
+    if account is None:
+        # Re-linking the original identity can restore its credentials.
+        redis.zadd(PENDING_KEY, {member: time() + 15 * 60}, xx=True)
+        return
+    try:
+        account._misskey.delete_note(note_id)
+    except (PermissionDenied, RequestAborted) as exc:
+        logger.warning(
+            "Misskey withdrawal of %s on %s pending: %s", note_id, account.domain, exc
+        )
+        redis.zadd(PENDING_KEY, {member: time() + 15 * 60}, xx=True)
+        return
     redis.zrem(PENDING_KEY, member)
 
 

@@ -12,6 +12,7 @@ from urllib.parse import quote, urlencode, urlparse
 
 import django_rq
 import requests
+from redis.exceptions import RedisError
 from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, RequestAborted
@@ -1229,10 +1230,15 @@ class MastodonAccount(SocialAccount):
             boost_toot, self._api_domain, self.access_token, post_url
         )
 
+    @property
+    def withdrawal_key(self):
+        assert self.user is not None
+        return [self.user.pk, self.domain, self.uid]
+
     def delete_post(self, post_id: str):
         if self.is_misskey:
             transaction.on_commit(
-                functools.partial(withdrawals.schedule, self.pk, post_id)
+                functools.partial(withdrawals.schedule, self.withdrawal_key, post_id)
             )
             return
         delete_toot(self._api_domain, self.access_token, post_id)
@@ -1270,7 +1276,7 @@ class MastodonAccount(SocialAccount):
             if update_id and piece_id is not None:
                 # Prepare the old ID before the remote write. The worker checks
                 # the committed piece even if the publishing process stops.
-                withdrawals.schedule(self.pk, update_id, piece_id)
+                withdrawals.schedule(self.withdrawal_key, update_id, piece_id)
             note = self._misskey.publish(
                 text,
                 v,
@@ -1283,7 +1289,26 @@ class MastodonAccount(SocialAccount):
             )
             if piece_id is not None:
                 # A DB rollback can also orphan a freshly created remote note.
-                withdrawals.schedule(self.pk, note["id"], piece_id)
+                try:
+                    withdrawals.schedule(self.withdrawal_key, note["id"], piece_id)
+                except RedisError:
+                    # If compensation also fails, return the known ID so the
+                    # journal transaction tracks the copy that may still exist.
+                    try:
+                        self._misskey.delete_note(note["id"])
+                    except (RequestAborted, PermissionDenied) as exc:
+                        logger.warning(
+                            "Keeping Misskey note %s on %s after withdrawal tracking failed: %s",
+                            note["id"],
+                            self.domain,
+                            exc,
+                        )
+                    else:
+                        raise RequestAborted(
+                            _(
+                                "Misskey crossposting is temporarily unavailable. Please retry."
+                            )
+                        )
             elif update_id:
                 self.delete_post(update_id)
             return note

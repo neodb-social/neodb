@@ -69,9 +69,13 @@ class MisskeyClient:
                     url, data=payload, files={"file": file}, headers=headers
                 )
         except requests.RequestException as exc:
+            if endpoint == "notes/create":
+                raise self._unknown_create_result() from exc
             raise RequestAborted(
                 _("Unable to connect to {domain}.").format(domain=self.domain)
             ) from exc
+        if endpoint == "notes/create" and response.status_code >= 500:
+            raise self._unknown_create_result()
         if response.status_code == 204:
             return None
         try:
@@ -82,6 +86,8 @@ class MisskeyClient:
             raise PermissionDenied(_("Please re-authorize your Fediverse account."))
         if 200 <= response.status_code < 300 and body is not None:
             return body
+        if endpoint == "notes/create" and 200 <= response.status_code < 300:
+            raise self._unknown_create_result()
         error = body.get("error") if isinstance(body, dict) else None
         code = error.get("code") if isinstance(error, dict) else None
         if code == "PERMISSION_DENIED":
@@ -92,7 +98,9 @@ class MisskeyClient:
             f"{self.domain} {endpoint}: HTTP {response.status_code} ({code or 'unexpected response'})"
         )
 
-    def _rows(self, endpoint: str, **params) -> Iterator[dict]:
+    def _rows(
+        self, endpoint: str, params: dict, *, max_pages: int | None = None
+    ) -> Iterator[dict]:
         seen_cursors = set()
         while True:
             rows = self._call(endpoint, {**params, "limit": 100})
@@ -107,6 +115,10 @@ class MisskeyClient:
             if cursor in seen_cursors:
                 raise RequestAborted(_("Misskey returned a repeated page."))
             seen_cursors.add(cursor)
+            if max_pages is not None and len(seen_cursors) >= max_pages:
+                raise RequestAborted(
+                    _("Too many renotes to check for an existing boost.")
+                )
             params["untilId"] = cursor
 
     def relationships(self, uid: str, account_domain: str) -> dict[str, list[str]]:
@@ -123,7 +135,7 @@ class MisskeyClient:
             if scope not in scopes:
                 continue
             params = {"userId": uid} if scope == "read:following" else {}
-            for row in self._rows(endpoint, **params):
+            for row in self._rows(endpoint, params):
                 user = row.get(key)
                 if (
                     not isinstance(user, dict)
@@ -154,7 +166,7 @@ class MisskeyClient:
                 _("{domain} returned a different post.").format(domain=self.domain)
             )
         # Misskey allows multiple renotes. A retried job should leave one share.
-        for row in self._rows("notes/renotes", noteId=note_id):
+        for row in self._rows("notes/renotes", {"noteId": note_id}, max_pages=5):
             if row.get("userId") == uid and not any(
                 row.get(k) for k in ("text", "cw", "fileIds", "poll", "replyId")
             ):
@@ -167,10 +179,20 @@ class MisskeyClient:
             }
         )
 
+    def _unknown_create_result(self):
+        return RequestAborted(
+            _(
+                "Misskey may have published the note. Check your account on {domain} before retrying."
+            ).format(domain=self.domain)
+        )
+
     def _create_note(self, payload: dict) -> dict:
         body = self._call("notes/create", payload)
         note = body.get("createdNote") if isinstance(body, dict) else None
-        note_id = _id(note)
+        try:
+            note_id = _id(note)
+        except RequestAborted as exc:
+            raise self._unknown_create_result() from exc
         return {"id": note_id, "url": self._note_url(note_id)}
 
     def delete_note(self, note_id: str) -> None:
