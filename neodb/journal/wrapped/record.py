@@ -278,19 +278,14 @@ def refresh_deck(deck: WrappedDeck, instance: tuple[Any, Any] | None = None) -> 
         if changed:
             locked.data = data
             fields.append("data")
-        shown = dict(locked.shown or {})
-        for level in AUDIENCES:
-            key = str(level)
-            cards = shown.get(key)
-            if isinstance(cards, dict) and isinstance(cards.get("seen"), list):
-                cards = shown[key] = cards["seen"]
-            elif not changed:
-                continue
-            if isinstance(cards, list) and cards:
-                shown[f"stale_{level}"] = cards
-        if shown != locked.shown:
-            locked.shown = shown
-            fields.append("shown")
+            shown = dict(locked.shown or {})
+            for level in AUDIENCES:
+                cards = shown.get(str(level))
+                if isinstance(cards, list) and cards:
+                    shown[f"stale_{level}"] = cards
+            if shown != locked.shown:
+                locked.shown = shown
+                fields.append("shown")
         locked.refreshed_time = read_at
         locked.save(update_fields=fields)
     deck.made, deck.data, deck.refreshed_time, deck.shown = (

@@ -77,19 +77,16 @@ class WrappedDeck(models.Model):
 
     def shown_for(self, level: int) -> list[str] | None:
         v = (self.shown or {}).get(str(level))
-        if isinstance(v, list) and v != (self.shown or {}).get(f"stale_{level}"):
-            return list(v)
-        return None
+        if v is None or v == (self.shown or {}).get(f"stale_{level}"):
+            return None
+        return list(v) if isinstance(v, list) else []
 
     def seen_for(self, level: int) -> list[str] | None:
         """The list the owner last saw for this audience when the data changed after it, else None."""
         v = (self.shown or {}).get(str(level))
-        # Read snapshots written with the earlier {"seen": list} format.
-        if isinstance(v, dict):
-            v = v.get("seen")
-        elif v != (self.shown or {}).get(f"stale_{level}"):
-            return None
-        return list(v) if isinstance(v, list) else None
+        if isinstance(v, list) and v == (self.shown or {}).get(f"stale_{level}"):
+            return list(v)
+        return None
 
     def card_hidden(self, level: int, card_id: str) -> bool | None:
         """True or False when the member decided for this card and audience, else None (the rules decide)."""

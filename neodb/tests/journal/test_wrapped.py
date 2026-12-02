@@ -2939,6 +2939,9 @@ class TestViews:
         saved.refresh_from_db()
         assert saved.shown["0"] == saved.seen_for(0) == ["covers"]
         assert saved.shown_for(0) is None
+        # An older server can turn this audience off by updating just its list.
+        saved.shown["0"] = []
+        assert saved.is_off(0) and not saved.may_show(0, "covers", True)
         # a new view of the audience saves a current list again
         self.owner_client.post(
             reverse("journal:wrapped_save", args=[YEAR]),
@@ -2947,17 +2950,6 @@ class TestViews:
         )
         saved = WrappedDeck.objects.get(pk=deck.pk)
         assert saved.shown_for(0) == ["intro", "list"] and saved.seen_for(0) is None
-
-    def test_an_earlier_seen_object_is_rewritten_even_if_the_data_is_unchanged(self):
-        deck = make_deck(self.me)
-        WrappedDeck.objects.filter(pk=deck.pk).update(shown={"0": {"seen": ["intro"]}})
-        deck.refresh_from_db()
-        assert not deck.may_show(0, "reacted", True)
-        assert not refresh_deck(deck)
-        assert deck.shown["0"] == ["intro"] and deck.seen_for(0) == ["intro"]
-        # An older writer replaces just the audience list. Its choice takes precedence.
-        deck.shown["0"] = []
-        assert deck.is_off(0) and not deck.may_show(0, "intro", True)
 
     def test_cards_of_a_running_year_say_how_far_their_data_reaches(self):
         complete(
