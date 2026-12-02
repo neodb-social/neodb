@@ -84,6 +84,7 @@ from .base import (
     _member,
     _members,
     _release_year,
+    data_cut,
     item_ref,
     plain_excerpt,
     year_range,
@@ -394,9 +395,11 @@ def _history(
     tz: ZoneInfo,
     ctypes: dict[int, str],
     rows: list[tuple[int, datetime.datetime, int]],
-) -> tuple[dict[str, Any] | None, dict[str, int]]:
+    through: datetime.date,
+) -> tuple[dict[str, Any] | None, dict[str, int], dict[str, int]]:
     """Per year and month: titles on ordinary days (m), on bulk days (b), by shelf (c), days with
     a finished title (d), and rated (r), five-star (f) and grade sum (g) by the completion date.
+    Also last year's titles by shelf, in all and up to the day of ``through``, the last day the data takes in.
     ``rows``: the titles finished before the year, from ``_earlier``."""
     grades = _grades(owner, [r[0] for r in rows], level)
     per_day: dict[datetime.date, int] = defaultdict(int)
@@ -407,6 +410,9 @@ def _history(
         local.append((item_id, d, _category_of(ct, ctypes)))
     years: dict[int, dict[str, Any]] = {}
     last_year: dict[str, int] = defaultdict(int)
+    last_year_to: dict[str, int] = defaultdict(int)
+    # by month and day, so 29 February takes in all of last year's February
+    cut = (through.month, through.day)
     seen_days: set[datetime.date] = set()
 
     def z() -> list[int]:
@@ -422,6 +428,8 @@ def _history(
         mo = d.month - 1
         if d.year == year - 1 and cat:
             last_year[cat] += 1
+            if (d.month, d.day) <= cut:
+                last_year_to[cat] += 1
         # a bulk-import day counts toward nothing the cards compare, its ratings included
         if per_day[d] > BULK_DAY:
             y["b"][mo] += 1
@@ -440,7 +448,7 @@ def _history(
             y["d"][mo] += 1
     joined = owner.user.date_joined.astimezone(tz).date() if owner.user else None
     if first is None:
-        return None, dict(last_year)
+        return None, dict(last_year), dict(last_year_to)
     return (
         {
             "joined": (joined or first).isoformat(),
@@ -448,6 +456,7 @@ def _history(
             "years": {str(k): v for k, v in sorted(years.items())},
         },
         dict(last_year),
+        dict(last_year_to),
     )
 
 
@@ -1377,9 +1386,12 @@ def live_year(owner: APIdentity, year: int, level: int, tz: ZoneInfo) -> dict[st
     """The year's finished titles and active days at this level, read at each view: the owner's year page
     (the counts and the month piles) stays current, while the cards show what the last update stored."""
     start, end = year_range(year, tz)
+    through, complete = data_cut(year, tz, datetime.datetime.now(tz=tz))
     ids, items, when = _year_titles(owner, level, start, end)
     rating = _grades(owner, ids, level)
     return {
+        "data_through": through.isoformat(),
+        "year_complete": complete,
         "items": [
             {
                 "uuid": items[i].uuid,
@@ -1412,6 +1424,7 @@ def build_payload(
     catalog_acts: tuple[set[int], dict[int, datetime.datetime]] | None = None,
     own_work: dict[str, Any] | None = None,
     liked_list: dict[int, dict[str, Any] | None] | None = None,
+    at: datetime.datetime | None = None,
 ) -> dict[str, Any]:
     """``hidden``: the members to leave out of the social cards; by default those ``viewer`` must not see.
     The stored data passes none, as it serves every visitor and each page applies its own visitor.
@@ -1419,8 +1432,10 @@ def build_payload(
     ``reacted``: the Most reacted text of each level, when the caller already read them.
     ``catalog_acts``: the titles the member added to the catalog or improved in the year, when the caller already read them.
     ``own_work``: the titles the member is the verified creator of, when the caller already read them.
-    ``liked_list``: the most liked collection of each level, when the caller already read them."""
+    ``liked_list``: the most liked collection of each level, when the caller already read them.
+    ``at``: the time the data is said to reach, by default now."""
     start, end = year_range(year, tz)
+    through, complete = data_cut(year, tz, at or datetime.datetime.now(tz=tz))
     ctypes = _ctype_categories()
     ids, items, when = _year_titles(owner, level, start, end)
     rating = _grades(owner, ids, level)
@@ -1511,7 +1526,9 @@ def build_payload(
             }
         )
     earlier = _earlier(owner, level, year, tz)
-    history, last_year = _history(owner, level, year, tz, ctypes, earlier)
+    history, last_year, last_year_to = _history(
+        owner, level, year, tz, ctypes, earlier, through
+    )
     waiting = _waiting(owner, level, end, tz)
     stats, matches = instance or (instance_stats(year), None)
     if not include_kindred:
@@ -1527,7 +1544,11 @@ def build_payload(
         "items": out_items,
         "activity": _activity(owner, level, start, end, tz),
         "history": history,
+        "data_through": through.isoformat(),
+        "year_complete": complete,
         "last_year": last_year or None,
+        # while the year runs, Versus last year compares with last year up to the same day
+        "last_year_to": last_year_to if last_year else None,
         "waiting": waiting,
         "saved": _saved(owner, level, start, end),
         "brought": _brought(

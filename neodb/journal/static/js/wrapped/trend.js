@@ -1,12 +1,13 @@
 // Trend cards for members with five or more years of marks: year over year, personal bests, how your taste moved.
-// TREND.model(history, year, current, upTo) prepares the numbers; TREND.cards(model, ui) returns the three cards in the
+// TREND.model(history, year, current, upTo, going) prepares the numbers; TREND.cards(model, ui) returns the three cards in the
 // deck's card shape ({id, name, kind, interest, bg, body}). `ui` carries the drawing helpers of the page that hosts them.
 // Rules, from the production sample of 2026-11-03:
 // - the chart shows at most the last ten years, because the first years of a long history are often a backlog;
 // - the member's first year of marks is drawn but never compared, for the same reason;
 // - titles marked on a day with more than 30 completions are drawn as a light top and left out of every comparison,
 //   because an import without dates puts them all on one day;
-// - a year in progress is compared with the same months of every earlier year.
+// - a year in progress is compared with the same months of every earlier year; in December, whose data is still
+//   refreshed, that is the whole of every earlier year, and the counts still say "so far".
 (function () {
   const BULK_DAY = 30, SPAN = 10;
   // text comes from the page's table (stats.js); month names follow the page language
@@ -21,7 +22,7 @@
     Object.entries(y.c || {}).forEach(([c, a]) => { const v = sum(a, u); if (v) cats[c] = v; });
     return { val: sum(y.m, u), bulk: sum(y.b, u), cats, days: sum(y.d, u), rated: sum(y.r, u), five: sum(y.f, u), gsum: sum(y.g, u) };
   }
-  function model(h, Y, cur, upTo) {
+  function model(h, Y, cur, upTo, going) {
     if (!h || !h.first) return { none: true };
     const firstYear = +h.first.slice(0, 4), joinedYear = +(h.joined || h.first).slice(0, 4), ws = Math.max(firstYear, Y - SPAN + 1);
     const years = h.years || {}, at = yr => yr === Y ? cur : years[yr];
@@ -31,7 +32,7 @@
     const all = Object.keys(years).map(Number).filter(yr => yr < Y && yr !== firstYear).map(yr => ({ yr, ...cut(years[yr], upTo) }));
     // the first year stays out of the comparisons (often a part year), but no headline may claim to beat a bigger one
     const firstVal = cut(at(firstYear) || {}, upTo).val;
-    return { firstYear, firstVal, joinedYear, ws, win, now, comp, all, Y, upTo, inProgress: upTo < 11, yearsOfMarks: Y - firstYear + 1, yearsOnSite: Y - joinedYear + 1 };
+    return { firstYear, firstVal, joinedYear, ws, win, now, comp, all, Y, upTo, inProgress: going == null ? upTo < 11 : !!going, yearsOfMarks: Y - firstYear + 1, yearsOnSite: Y - joinedYear + 1 };
   }
   // the line for the intro card; imports date marks back to 1978 for some members, so the count is years on the site
   function introLine(t) {
@@ -114,14 +115,14 @@
       const avgT = _("; {n} a year on average since {year}", { n: avg, year: t.ws });
       const line = (going ? _n("{n} title so far", "{n} titles so far", v) : _n("{n} title in total", "{n} titles in total", v)) + (cb ? _(", {n} of them on one bulk day", { n: cb }) : "") + (/^[;；,，]/.test(avgT) ? avgT : "\n" + avgT);
       const top = ui.cardTop(h.text, line, { eyebrow: _("Year over year") });
-      const items = [{ fill: GREY, label: going ? _("earlier years, {start} to {end}", { start: M[0], end: M[t.upTo] }) : _("earlier years") }, { stripes: ui.CATS.filter(c => t.now.cats[c]).slice(0, 4).map(c => ui.CAT_COLOR[c]), label: _("{year} by shelf", { year: t.Y }) }, t.win.some(w => w.bulk) ? { fill: BULK_BG, hatch: BULK_INK, label: _("bulk days, left out") } : null];
+      const items = [{ fill: GREY, label: going && t.upTo < 11 ? _("earlier years, {start} to {end}", { start: M[0], end: M[t.upTo] }) : _("earlier years") }, { stripes: ui.CATS.filter(c => t.now.cats[c]).slice(0, 4).map(c => ui.CAT_COLOR[c]), label: _("{year} by shelf", { year: t.Y }) }, t.win.some(w => w.bulk) ? { fill: BULK_BG, hatch: BULK_INK, label: _("bulk days, left out") } : null];
       const up = (ui.legendRows(items) - 1) * 50;
       return top.svg + columns(t, ui, { top: top.y + 90, bottom: 830 + ui.DY - up, mark: h.mark }) + ui.legend(items, 912 + ui.DY - up);
     } };
     const recs = base.ok ? records(t, ui) : [];
     const bests = { id: "bests", name: _("Personal bests"), kind: "computed", record: true, interest: base.ok ? (recs.length >= 3 ? { ok: true } : { ok: false, reason: recs.length ? _n("only {n} record broken, under three", "only {n} records broken, under three", recs.length) : _("no record broken against the years since {year}", { year: t.ws }) }) : base, bg: () => ui.TINT.green, body: () => {
       const n = recs.length, title = { 3: _("Three records"), 4: _("Four records"), 5: _("Five records") }[n];
-      const top = ui.cardTop(title, going ? _("set this year, against {start} to {end} of every year since {year}", { start: ML[0], end: ML[t.upTo], year: t.ws }) : _("set this year, against every year since {year}", { year: t.ws }), { eyebrow: _("Personal bests"), size: n > 4 ? 96 : undefined });
+      const top = ui.cardTop(title, going && t.upTo < 11 ? _("set this year, against {start} to {end} of every year since {year}", { start: ML[0], end: ML[t.upTo], year: t.ws }) : _("set this year, against every year since {year}", { year: t.ws }), { eyebrow: _("Personal bests"), size: n > 4 ? 96 : undefined });
       // three to five records in rows of two: the new figure, what it counts, the old best; the note on bulk days takes the empty cell, else goes under the rows
       const rows = Math.ceil(n / 2), y0 = top.y + 112, pitch = Math.min(220, (786 + ui.DY - y0) / (rows - 1)), note = _("Titles marked in bulk on one day are left out.");
       let b = top.svg;

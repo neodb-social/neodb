@@ -12428,3 +12428,15 @@ msgid "{n} minute"
 msgid_plural "{n} minutes"
 msgstr[0] ""
 msgstr[1] ""
+
+#: journal/views/wrapped.py:145
+#, python-format
+msgid "%(name)s has finished %(n)d title so far in %(year)d."
+msgid_plural "%(name)s has finished %(n)d titles so far in %(year)d."
+msgstr[0] ""
+msgstr[1] ""
+
+#: journal/wrapped/text.py:290
+#, python-brace-format
+msgid "{last} to {date}: {a}. {year} so far: {b}."
+msgstr ""
