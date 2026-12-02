@@ -14,7 +14,7 @@ from django.db.models import (
     prefetch_related_objects,
 )
 from django.db.models.functions import RowNumber
-from django.http import Http404, HttpResponse, JsonResponse
+from django.http import Http404, HttpRequest, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.template import TemplateDoesNotExist
 from django.template.loader import get_template, render_to_string
@@ -28,6 +28,7 @@ from django.utils.translation import gettext as _
 from django.views.decorators.cache import cache_page
 from django.views.decorators.clickjacking import xframe_options_exempt
 from django.views.decorators.http import require_http_methods
+from django.views.decorators.vary import vary_on_headers
 
 from common.models import SiteConfig
 from common.validators import get_safe_redirect_url
@@ -134,7 +135,24 @@ def embed(request, item_path, item_uuid):
     )
 
 
+def _catalog_json_media_type(request: HttpRequest) -> str | None:
+    activity_json = "application/activity+json"
+    ld_json = 'application/ld+json; profile="https://www.w3.org/ns/activitystreams"'
+    # Only explicit JSON media types opt in. Wildcard requests get the item page.
+    requested = [
+        media_type
+        for media_type in (activity_json, ld_json, "application/json")
+        if (match := request.accepted_type(media_type)) and match.sub_type != "*"
+    ]
+    preferred = request.get_preferred_type(["text/html", *requested])
+    if preferred in requested:
+        # Older catalog clients request application/json for the AP representation.
+        return activity_json if preferred == "application/json" else preferred
+    return None
+
+
 @require_http_methods(["GET", "HEAD"])
+@vary_on_headers("Accept")
 @user_identity_required
 def retrieve(request, item_path, item_uuid):
     # item = get_object_or_404(Item, uid=get_uuid_or_404(item_uuid))
@@ -149,8 +167,8 @@ def retrieve(request, item_path, item_uuid):
         return redirect(item.merged_to_item.url)
     if not skipcheck and item.is_deleted:
         raise Http404(_("Item no longer exists"))
-    if request.headers.get("Accept", "").endswith("json"):
-        return JsonResponse(item.ap_object, content_type="application/activity+json")
+    if media_type := _catalog_json_media_type(request):
+        return JsonResponse(item.ap_object, content_type=media_type)
     if request.method == "HEAD":
         return HttpResponse()
     # Prefetch parent item, external resources, and credits to avoid N+1 in templates.

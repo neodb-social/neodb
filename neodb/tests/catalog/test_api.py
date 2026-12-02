@@ -354,6 +354,43 @@ def test_catalog_item_detail_endpoints(live_server):
         assert payload["category"] == expected_category
 
 
+_ACTIVITY_JSON = "application/activity+json"
+_LD_JSON = 'application/ld+json; profile="https://www.w3.org/ns/activitystreams"'
+_HTML = "text/html; charset=utf-8"
+
+
+@pytest.mark.django_db(databases="__all__")
+@pytest.mark.parametrize(
+    ("accept", "expected_type"),
+    [
+        pytest.param(f"{_ACTIVITY_JSON}, {_LD_JSON}", _LD_JSON, id="misskey"),
+        (_ACTIVITY_JSON, _ACTIVITY_JSON),
+        (_LD_JSON, _LD_JSON),
+        ("application/ld+json", _LD_JSON),
+        ("application/json", _ACTIVITY_JSON),
+        (f"{_ACTIVITY_JSON};q=0.5, text/html", _HTML),
+        (f"text/html;q=0.5, {_ACTIVITY_JSON}", _ACTIVITY_JSON),
+        ("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", _HTML),
+        ("*/*", _HTML),
+        ("application/*", _HTML),
+        (None, _HTML),
+        (f"{_ACTIVITY_JSON};q=0, */*", _HTML),
+    ],
+)
+def test_catalog_item_content_negotiation(client, accept, expected_type):
+    with patch("catalog.models.item.Item.update_index"):
+        movie = Movie.objects.create(title="Anora")
+    headers = {"Accept": accept} if accept else {}
+    response = client.get(movie.url, headers=headers)
+    assert response.status_code == 200
+    assert response["Content-Type"] == expected_type
+    assert "Accept" in response["Vary"].split(", ")
+    if expected_type == _HTML:
+        assert b'property="og:title"' in response.content
+    else:
+        assert response.json() == movie.ap_object
+
+
 @pytest.mark.django_db(databases="__all__", transaction=True)
 def test_podcast_episode_list_endpoint(live_server):
     with patch("catalog.models.item.Item.update_index"):
