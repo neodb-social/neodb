@@ -1,11 +1,10 @@
-"""HTTP signature authentication for inbound NeoDB-to-NeoDB AP GETs.
+"""HTTP signature authentication for inbound ActivityPub list GETs.
 
-Scope: this verifier intentionally accepts only the canonical signed-GET
-shape that our own outbound code emits. It is NOT a general-purpose AP
-HTTP-signature implementation — Takahe's inbox has that. Keeping the rules
-narrow lets the verifier stay short and obvious.
+This verifier accepts RSA-signed GETs covering the request target, host,
+and date exactly once each, in the order declared by the sender. Takahē
+verifies federation inbox signatures separately.
 
-Required signature shape:
+Example signed request:
 
     GET /<path> HTTP/1.1
     Host: <host>
@@ -13,8 +12,7 @@ Required signature shape:
     Signature: keyId="<actor#main-key>",algorithm="rsa-sha256",
                headers="(request-target) host date",signature="<b64>"
 
-Anything else (extra/missing signed headers, hs2019 alias, body/digest,
-unknown signer, stale Date, malformed base64) is rejected outright.
+Verification requires a cached signer key and a recent Date.
 """
 
 import base64
@@ -56,12 +54,12 @@ def _parse_signature_header(header: str) -> dict[str, str]:
             raise _SigError(f"Signature header missing {key}")
     if parts["algorithm"] != "rsa-sha256":
         raise _SigError(f"Unsupported algorithm {parts['algorithm']}")
-    if tuple(parts["headers"].split(" ")) != _REQUIRED_HEADERS:
-        raise _SigError("Signed headers must be exactly: (request-target) host date")
+    if sorted(parts["headers"].split(" ")) != sorted(_REQUIRED_HEADERS):
+        raise _SigError("Expected (request-target), host and date exactly once each")
     return parts
 
 
-def _signing_string(request: HttpRequest) -> bytes:
+def _signing_string(request: HttpRequest, signed_headers: str) -> bytes:
     host = request.headers.get("Host")
     date = request.headers.get("Date")
     method = request.method or "GET"
@@ -69,10 +67,12 @@ def _signing_string(request: HttpRequest) -> bytes:
         raise _SigError("Host and Date headers required")
     # ``get_full_path`` includes the query string; HTTP-signature spec requires
     # the (request-target) value to be the full request URI path+query.
-    return (
-        f"(request-target): {method.lower()} {request.get_full_path()}\n"
-        f"host: {host}\ndate: {date}"
-    ).encode("utf-8")
+    values = {
+        "(request-target)": f"{method.lower()} {request.get_full_path()}",
+        "host": host,
+        "date": date,
+    }
+    return "\n".join(f"{key}: {values[key]}" for key in signed_headers.split()).encode()
 
 
 def _check_date_skew(date_header: str) -> None:
@@ -106,7 +106,10 @@ def verify_http_signature(request: HttpRequest):
         raise _SigError("Signer key is not RSA")
     try:
         public_key.verify(
-            signature, _signing_string(request), padding.PKCS1v15(), hashes.SHA256()
+            signature,
+            _signing_string(request, details["headers"]),
+            padding.PKCS1v15(),
+            hashes.SHA256(),
         )
     except InvalidSignature as e:
         raise _SigError("Signature mismatch") from e
