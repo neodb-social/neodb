@@ -627,12 +627,13 @@ def _make_signed_get(
     headers_list: str = "(request-target) host date",
     algorithm: str = "rsa-sha256",
 ):
-    """Build a Django test request with a NeoDB-canonical HTTP signature."""
+    """Sign a test GET in the order advertised in its Signature header."""
     if date is None:
         date = formatdate(timeval=time.time(), usegmt=True)
-    cleartext = (f"(request-target): get {path}\nhost: {host}\ndate: {date}").encode(
-        "utf-8"
-    )
+    values = {"(request-target)": f"get {path}", "host": host, "date": date}
+    cleartext = "\n".join(
+        f"{key}: {values[key]}" for key in headers_list.split()
+    ).encode()
     signature = private_key.sign(cleartext, padding.PKCS1v15(), hashes.SHA256())
     sig_b64 = base64.b64encode(signature).decode("ascii")
     sig_header = (
@@ -680,11 +681,22 @@ class TestVerifyHttpSignature:
             domain=domain,
         )
 
-    def test_valid_signature_resolves_signer(self):
+    @pytest.mark.parametrize(
+        "headers_list",
+        [
+            pytest.param("(request-target) host date", id="neodb"),
+            pytest.param("(request-target) date host", id="misskey"),
+            pytest.param("host date (request-target)", id="mastodon"),
+        ],
+    )
+    def test_valid_signature_resolves_signer(self, headers_list):
         from takahe.auth import verify_http_signature
 
         request = _make_signed_get(
-            self.private_key, key_id=self.key_id, path="/collection/zzz"
+            self.private_key,
+            key_id=self.key_id,
+            path="/collection/zzz/items?page=2",
+            headers_list=headers_list,
         )
         result = verify_http_signature(request)
         assert result is not None
@@ -709,16 +721,36 @@ class TestVerifyHttpSignature:
         with pytest.raises(_SigError):
             verify_http_signature(request)
 
-    def test_wrong_headers_list_rejected(self):
+    @pytest.mark.parametrize(
+        "headers_list",
+        [
+            "(request-target) host",
+            "(request-target) host host",
+            "(request-target) host date date",
+        ],
+    )
+    def test_wrong_headers_list_rejected(self, headers_list):
         from takahe.auth import _SigError, verify_http_signature
 
         request = _make_signed_get(
             self.private_key,
             key_id=self.key_id,
             path="/collection/zzz",
-            headers_list="(request-target) host",
+            headers_list=headers_list,
         )
         with pytest.raises(_SigError):
+            verify_http_signature(request)
+
+    def test_declared_order_must_match_signed_bytes(self):
+        from takahe.auth import _SigError, verify_http_signature
+
+        request = _make_signed_get(
+            self.private_key, key_id=self.key_id, path="/collection/zzz"
+        )
+        request.META["HTTP_SIGNATURE"] = request.META["HTTP_SIGNATURE"].replace(
+            "(request-target) host date", "(request-target) date host"
+        )
+        with pytest.raises(_SigError, match="Signature mismatch"):
             verify_http_signature(request)
 
     def test_stale_date_rejected(self):

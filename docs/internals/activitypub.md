@@ -275,11 +275,11 @@ comment and review in a single request without following the user first.
 
 ### Fetching
 
-Requests to the items endpoint should be HTTP-signed. NeoDB signs its outbound
-fetches as the instance actor, using the canonical form Takahē and Mastodon use:
+NeoDB signs requests to remote items endpoints as the instance actor.
 
 - Algorithm `rsa-sha256`.
-- Signed headers exactly `(request-target) host date`.
+- Outbound requests sign `(request-target) host date`. Inbound signatures must
+  cover each of these three components exactly once, in the order the sender declares.
 - `Date` required, within a 300-second skew window.
 - GET only — no request body or digest.
 
