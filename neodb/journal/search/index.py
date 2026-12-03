@@ -663,7 +663,8 @@ class JournalIndex(Index):
         self, query: str, owner: APIdentity, known: dict[str, int] | None = None
     ) -> dict[str, int]:
         """Hit count of an owner's query in each personal search scope;
-        ``known`` holds counts the caller already has."""
+        ``known`` holds counts the caller already has. A scope whose count
+        query fails is left out, not counted as zero."""
         counts = dict(known or {})
         if not query.strip():
             # a blank query is a list of everything, not a search; no counts
@@ -681,7 +682,11 @@ class JournalIndex(Index):
                 counts[scope] = 0
         if queries:
             results = self.search_many(list(queries.values()))
-            counts.update(zip(queries.keys(), (r.total for r in results)))
+            counts.update(
+                (scope, r.total)
+                for scope, r in zip(queries.keys(), results)
+                if not r.error
+            )
         return counts
 
 

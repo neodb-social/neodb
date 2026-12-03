@@ -177,6 +177,23 @@ class TestOwnSearchApi:
         with patch.object(JournalIndex, "search", return_value=failed):
             assert self._search(q="zzqxyz").status_code == 503
 
+    def test_count_error_is_not_a_zero_count(self):
+        self._mark(self.user, "Counted Book", "zzqxyz")
+        failed = self.index._error_result("timeout")
+        search_many = JournalIndex.search_many
+
+        def fail_counts(index, queries):
+            # the page search runs one query, the scope counts run the rest
+            if len(queries) == 1:
+                return search_many(index, queries)
+            return [failed] * len(queries)
+
+        with patch.object(JournalIndex, "search_many", autospec=True) as m:
+            m.side_effect = fail_counts
+            assert self._search(q="zzqxyz").status_code == 503
+            counts = self.index.count_by_scope("zzqxyz", self.identity, {"post": 0})
+        assert counts == {"post": 0}
+
     @pytest.mark.parametrize("q", ["", "   "])
     def test_empty_query_is_rejected(self, q):
         assert self._search(q=q).status_code == 400

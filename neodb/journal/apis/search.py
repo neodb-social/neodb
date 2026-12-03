@@ -7,7 +7,7 @@ from catalog.models import CatalogCollection, Item, ItemSchema
 from common.api import INVALID_PAGE, Result, api
 from journal.models import Article, Rating
 from journal.models.common import prefetch_latest_posts
-from journal.search import JournalIndex, JournalQueryParser
+from journal.search import PERSONAL_SEARCH_SCOPES, JournalIndex, JournalQueryParser
 from takahe.utils import Takahe
 
 from .article import ArticleSchema
@@ -81,12 +81,13 @@ def search_own(request, q: str, scope: PersonalSearchScope = "library", page: in
         query.sort(["created:desc"])
     index = JournalIndex.instance()
     r = index.search(query)
-    if r.error:
+    counts = index.count_by_scope(q, identity, {scope: r.total}) if not r.error else {}
+    if len(counts) < len(PERSONAL_SEARCH_SCOPES):
         return Status(503, {"message": "Search is not available now"})
     result: dict[str, Any] = {
         "pages": min(r.pages, JournalQueryParser.max_pages),
         "count": r.total,
-        "counts": index.count_by_scope(q, identity, {scope: r.total}),
+        "counts": counts,
     }
     match scope:
         case "library":
