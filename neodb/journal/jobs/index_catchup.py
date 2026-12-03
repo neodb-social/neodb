@@ -1,9 +1,10 @@
 import logging
 from collections.abc import Mapping
 from datetime import datetime
+from functools import reduce
+from operator import or_
 
-from django.db.models import QuerySet
-from rq.timeouts import JobTimeoutException
+from django.db.models import Q, QuerySet
 
 from common.models import JobManager
 from common.search.catchup import (
@@ -12,6 +13,7 @@ from common.search.catchup import (
     Cursor,
     EditedScan,
     IndexCatchupJob,
+    RETRY_LATER,
     Progress,
 )
 from journal.models import (
@@ -46,7 +48,7 @@ def _replace_pieces(index: JournalIndex, piece_ids: list[int]) -> int:
     try:
         index.replace_pieces(piece_ids)
         return 0
-    except JobTimeoutException:
+    except RETRY_LATER:
         raise
     except Exception:
         # find the pieces that fail, so the rest of the batch is still written
@@ -54,7 +56,7 @@ def _replace_pieces(index: JournalIndex, piece_ids: list[int]) -> int:
         for piece_id in piece_ids:
             try:
                 index.replace_pieces([piece_id])
-            except JobTimeoutException:
+            except RETRY_LATER:
                 raise
             except Exception as e:
                 errors += 1
@@ -74,14 +76,10 @@ def _sibling_marks(pairs: set[tuple[int, int]]) -> list[int]:
     """Ids of the marks with these (owner_id, item_id) pairs."""
     if not pairs:
         return []
-    marks = QuerySet(ShelfMember).filter(
-        owner_id__in={o for o, _ in pairs}, item_id__in={i for _, i in pairs}
-    )
-    return [
-        pk
-        for pk, owner_id, item_id in marks.values_list("pk", "owner_id", "item_id")
-        if (owner_id, item_id) in pairs
-    ]
+    # one condition per pair, so the (owner, item) unique index finds each
+    # mark; two IN lists would match every owner and item combination
+    match = reduce(or_, (Q(owner_id=o, item_id=i) for o, i in pairs))
+    return list(QuerySet(ShelfMember).filter(match).values_list("pk", flat=True))
 
 
 def catchup_journal_index(

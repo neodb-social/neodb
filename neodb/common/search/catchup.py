@@ -19,14 +19,22 @@ from typing import Any
 
 from django.conf import settings
 from django.core.cache import cache
+from django.db import InterfaceError, OperationalError
 from django.db.models import Q, QuerySet
 from django.utils import timezone
+from rq.timeouts import JobTimeoutException
 
 from common.models import BaseJob
 
 from .index import Index
 
 logger = logging.getLogger(__name__)
+
+# Errors that the per-row handlers pass on: the job timeout, and a lost
+# database connection, which says nothing about the rows. Other errors in a
+# row are logged and the row is skipped, since a retry would fail the same
+# way and stop every later row from being indexed.
+RETRY_LATER = (JobTimeoutException, OperationalError, InterfaceError)
 
 # (edited_time, pk) of the last row processed; a scan continues after it
 Cursor = tuple[datetime, int]

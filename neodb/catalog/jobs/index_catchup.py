@@ -5,7 +5,6 @@ from itertools import batched
 
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import QuerySet
-from rq.timeouts import JobTimeoutException
 
 from catalog.models import Item, ItemCredit, People
 from catalog.search import CatalogIndex, PeopleIndex
@@ -16,6 +15,7 @@ from common.search.catchup import (
     Cursor,
     EditedScan,
     IndexCatchupJob,
+    RETRY_LATER,
     Progress,
 )
 
@@ -27,7 +27,7 @@ def _replace_items(index: CatalogIndex, item_ids: list[int]) -> int:
     try:
         index.replace_items(item_ids)
         return 0
-    except JobTimeoutException:
+    except RETRY_LATER:
         raise
     except Exception:
         # find the items that fail, so the rest of the batch is still written
@@ -35,7 +35,7 @@ def _replace_items(index: CatalogIndex, item_ids: list[int]) -> int:
         for item_id in item_ids:
             try:
                 index.replace_items([item_id])
-            except JobTimeoutException:
+            except RETRY_LATER:
                 raise
             except Exception as e:
                 errors += 1
@@ -99,7 +99,7 @@ def catchup_catalog_index(
         for chunk in batched(people_ids + refresh, batch_size):
             try:
                 people_index.replace_people(list(chunk))
-            except JobTimeoutException:
+            except RETRY_LATER:
                 raise
             except Exception as e:
                 result.counts["errors"] += len(chunk)

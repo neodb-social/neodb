@@ -4,11 +4,12 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from django.core.cache import cache
+from django.db import OperationalError
 from django.db.models import QuerySet
 from django.test import override_settings
 from django.utils import timezone
 
-from catalog.jobs.index_catchup import CatalogIndexCatchup
+from catalog.jobs.index_catchup import CatalogIndexCatchup, _replace_items
 from catalog.models import CreditRole, Item, ItemCredit, Movie, People, PeopleType
 from catalog.search import CatalogIndex, PeopleIndex
 from common.models import JobManager
@@ -41,6 +42,35 @@ def test_jobs_are_registered():
 def test_jobs_are_off_without_search_backend():
     with override_settings(SEARCH_BACKEND=None):
         assert CatalogIndexCatchup.get_interval() == timedelta(0)
+
+
+def test_import_errors_that_may_pass_later_count_as_write_failures():
+    index = CatalogIndex.instance()
+    before = index.write_failures
+    index._record_import_failures(
+        "replace",
+        [
+            {"success": True},
+            {"success": False, "error": "bad field", "code": 400},
+            {"success": False, "error": "not ready", "code": 503},
+            {"success": False, "error": "too many requests", "code": 429},
+        ],
+    )
+    assert index.write_failures == before + 2
+
+
+def test_lost_database_connection_is_not_skipped_as_a_bad_row():
+    index = MagicMock()
+    index.replace_items.side_effect = OperationalError("connection lost")
+    with pytest.raises(OperationalError):
+        _replace_items(index, [1, 2])
+    index.replace_items.assert_called_once_with([1, 2])
+
+
+def test_bad_row_is_skipped_and_counted():
+    index = MagicMock()
+    index.replace_items.side_effect = [ValueError("bad"), None, ValueError("bad")]
+    assert _replace_items(index, [1, 2]) == 1
 
 
 @pytest.mark.django_db(databases="__all__")

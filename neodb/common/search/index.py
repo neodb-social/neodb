@@ -3,7 +3,7 @@ import re
 from functools import cached_property
 from json import JSONDecodeError
 from time import sleep
-from typing import Iterable, List, Self, Sequence, cast
+from typing import Iterable, List, Mapping, Self, Sequence, cast
 
 import httpx
 from django.conf import settings
@@ -315,6 +315,30 @@ class Index:
             attributes={"index": self.name, "op": op, "reason": reason},
         )
 
+    def _record_import_failures(
+        self, op: str, results: Iterable[Mapping[str, object]]
+    ) -> None:
+        """Count the docs an import did not take, by whether a retry may help.
+
+        A doc refused with a 4xx code (other than 429) would be refused
+        again, so it is "rejected". A 5xx or 429 code means Typesense could
+        not take the doc now (for example storage trouble or lagging), so it
+        counts in write_failures like a failed request.
+        """
+        rejected = unavailable = 0
+        for r in results:
+            if not r.get("error"):
+                continue
+            code = r.get("code")
+            if isinstance(code, int) and (code >= 500 or code == 429):
+                unavailable += 1
+            else:
+                rejected += 1
+        if rejected:
+            self._record_error(op, "rejected", rejected)
+        if unavailable:
+            self._record_error(op, "unavailable", unavailable)
+
     def check(self) -> CollectionSchema:
         if not self._read_client.operations.is_healthy():
             raise ValueError("Typesense: server not healthy")
@@ -378,10 +402,9 @@ class Index:
                     logger.error(f"Typesense: {r}")
             else:
                 c += 1
-        if c < len(docs):
-            # Partial failure: the call returned 2xx but some docs were rejected,
-            # so it is invisible unless counted separately.
-            self._record_error("replace", "rejected", len(docs) - c)
+        # Partial failure: the call returned 2xx but some docs failed, so it is
+        # invisible unless counted separately.
+        self._record_import_failures("replace", rs)
         return c
 
     def insert_docs(self, docs: List[dict]) -> int:
@@ -402,8 +425,7 @@ class Index:
                     logger.error(f"Typesense: {r}")
             else:
                 c += 1
-        if c < len(docs):
-            self._record_error("insert", "rejected", len(docs) - c)
+        self._record_import_failures("insert", rs)
         return c
 
     def delete_docs(self, field: str, values: Iterable[int | str] | int | str) -> int:
