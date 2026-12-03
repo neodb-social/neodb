@@ -234,7 +234,7 @@ class Gallery(Schema):
     "/catalog/search",
     response={200: SearchResult, 400: Result, 401: Result},
     summary="Search items in catalog",
-    auth=None,
+    auth=OptionalOAuthAccessTokenAuth(),
     tags=["catalog"],
 )
 def search_item(
@@ -248,7 +248,7 @@ def search_item(
     unlike the web search, this does not show external results,
     nor does it parse a url to fetch an item. to do that, use /catalog/fetch.
 
-    without authentication, pages past the site's guest page limit return 401.
+    without an access token, pages past the site's guest page limit return 401.
     """
     query = query.strip()
     if not query:

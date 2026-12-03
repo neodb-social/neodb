@@ -99,8 +99,10 @@ class ExternalSources:
             case _:
                 cache_key = f"search_{category}_{query}"
         # cache_key alone is what query_index stores local result urls
-        # under, so only the external results get the page in their key
-        results_key = f"ext_{cache_key}_p{page}"
+        # under, so only the external results get the page in their key;
+        # the page goes before the query, which ends the key, so no page
+        # key can equal another query's key
+        results_key = f"ext_p{page}_{cache_key}"
         results = cache.get(results_key, None)
         if results is None:
             tasks = FediverseInstance.search_tasks(query, page, category, page_size)

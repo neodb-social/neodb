@@ -6,6 +6,7 @@ from django.conf import settings
 from django.test import Client
 
 from common.models import SiteConfig
+from takahe.utils import Takahe
 from users.models import User
 
 LIMIT = 3
@@ -86,3 +87,29 @@ class TestGuestSearchPageLimit:
         with patch("catalog.apis.query_index", return_value=EMPTY_RESULT):
             response = Client().get(f"/api/catalog/search?query=book&page={LIMIT}")
         assert response.status_code == 200
+
+    def test_api_token_client_not_limited(self):
+        user = User.register(email="apipager@example.com", username="apipager")
+        app = Takahe.get_or_create_app(
+            "Guest Limit Tests",
+            "https://example.org",
+            "https://example.org/callback",
+            owner_pk=user.identity.pk,
+        )
+        token = Takahe.refresh_token(app, user.identity.pk, user.pk)
+        with patch("catalog.apis.query_index", return_value=EMPTY_RESULT) as mocked:
+            response = Client().get(
+                f"/api/catalog/search?query=book&page={LIMIT + 1}",
+                HTTP_AUTHORIZATION=f"Bearer {token}",
+            )
+        assert response.status_code == 200
+        mocked.assert_called_once()
+
+    def test_api_bad_token_refused(self):
+        with patch("catalog.apis.query_index", return_value=EMPTY_RESULT) as mocked:
+            response = Client().get(
+                "/api/catalog/search?query=book",
+                HTTP_AUTHORIZATION="Bearer not-a-token",
+            )
+        assert response.status_code == 401
+        mocked.assert_not_called()
