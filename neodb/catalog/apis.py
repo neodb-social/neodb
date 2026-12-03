@@ -65,7 +65,12 @@ from .recommendation import (
     restore_item,
     similar_items,
 )
-from .search.utils import enqueue_fetch, get_fetch_lock, query_index
+from .search.utils import (
+    enqueue_fetch,
+    get_fetch_lock,
+    guest_page_limit,
+    query_index,
+)
 from .sites.fedi import FediverseInstance
 
 PAGE_SIZE = 20
@@ -227,9 +232,9 @@ class Gallery(Schema):
 
 @api.get(
     "/catalog/search",
-    response={200: SearchResult, 400: Result},
+    response={200: SearchResult, 400: Result, 401: Result},
     summary="Search items in catalog",
-    auth=None,
+    auth=OptionalOAuthAccessTokenAuth(),
     tags=["catalog"],
 )
 def search_item(
@@ -242,17 +247,22 @@ def search_item(
 
     unlike the web search, this does not show external results,
     nor does it parse a url to fetch an item. to do that, use /catalog/fetch.
+
+    without an access token, pages past the site's guest page limit return 401.
     """
     query = query.strip()
     if not query:
         return Status(400, {"message": "Invalid query"})
+    page_limit = guest_page_limit(request.user)
+    if page_limit and page > page_limit:
+        return Status(401, {"message": "Login required for more pages"})
     categories = category.value.split(",") if category else None
     exclude_categories = (
         request.user.preference.hidden_categories
         if not categories and request.user.is_authenticated
         else None
     )
-    items, num_pages, count, _, _ = query_index(
+    items, num_pages, count, _, _, _ = query_index(
         query,
         page=page,
         categories=categories,
@@ -267,9 +277,8 @@ def search_item(
     )
     Rating.attach_to_items(items)
     # Public tags already ride along from the search index (query_index); no
-    # per-request journal_tagmember aggregation here.
-    if request.user.is_authenticated:
-        Mark.attach_to_items(request.user.identity, items, request.user)
+    # per-request journal_tagmember aggregation here. The caller's marks are
+    # not attached: no field of the item schemas reads them.
     return Status(200, {"data": items, "pages": num_pages, "count": count})
 
 

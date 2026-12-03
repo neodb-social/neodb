@@ -5,6 +5,7 @@ Tests for the FediverseInstance site implementation
 import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 from django.core.cache import cache
 
@@ -388,6 +389,34 @@ class TestFediverseInstance:
                 )
 
                 assert results == []
+
+        asyncio.run(run_test())
+
+    def test_peer_search_task_error_status_is_recorded(self):
+        """A non-200 peer response is a recorded failure, not an empty page"""
+
+        async def async_get_401(url, **kwargs):
+            return httpx.Response(
+                401,
+                json={"message": "Login required for more pages"},
+                request=httpx.Request("GET", url),
+            )
+
+        async def run_test():
+            with (
+                patch("httpx.AsyncClient") as mock_client_class,
+                patch("catalog.sites.fedi.record_search_failure") as record,
+            ):
+                mock_client = AsyncMock()
+                mock_client.get = async_get_401
+                mock_client_class.return_value.__aenter__.return_value = mock_client
+
+                results = await FediverseInstance.peer_search_task(
+                    "example.com", "test query", 500
+                )
+
+                assert results == []
+                record.assert_called_once_with("fediverse", "error")
 
         asyncio.run(run_test())
 

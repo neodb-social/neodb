@@ -69,7 +69,7 @@ def test_catalog_search_endpoint(live_server):
     def fake_query_index(query, page, categories, prepare_external, exclude_categories):
         assert query == "Search"
         assert categories == ["book"]
-        return [edition], 1, 1, None, None
+        return [edition], 1, 1, None, None, None
 
     with patch("catalog.apis.query_index", side_effect=fake_query_index):
         response = requests.get(

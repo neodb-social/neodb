@@ -16,6 +16,7 @@ from catalog.models import (
     TVSeason,
     TVShow,
 )
+from catalog.models.item import CREDIT_CHARACTER_MAX_LENGTH, CREDIT_NAME_MAX_LENGTH
 from catalog.models.people import People
 from common.models import uniq
 from common.models.jsondata import decrypt_str, encrypt_str
@@ -402,6 +403,29 @@ class TestSyncCreditsFromMetadata:
         pks = sorted(perf.credits.values_list("pk", flat=True))
         perf.sync_credits_from_metadata()
         assert sorted(perf.credits.values_list("pk", flat=True)) == pks
+
+    def test_overlong_credit_is_cut_to_fit(self):
+        name_max = CREDIT_NAME_MAX_LENGTH
+        character_max = CREDIT_CHARACTER_MAX_LENGTH
+        name = "N" * (name_max + 50)
+        roles = ", ".join(f"Role {i}" for i in range(character_max // 5))
+        assert len(roles) > character_max
+        perf = Performance.objects.create(title="Show")
+        perf.localized_title = [{"lang": "en", "text": "Show"}]
+        perf.actor = [{"name": name, "role": roles}]
+        perf.save()
+        perf.sync_credits_from_metadata()
+        credit = perf.credits.get(role=CreditRole.Actor)
+        assert credit.name == name[:name_max]
+        assert credit.character_name == roles[:character_max]
+        perf.refresh_from_db()
+        assert perf.actor == [{"name": name, "role": roles}]
+        perf.sync_credits_from_metadata()
+        assert list(
+            perf.credits.filter(role=CreditRole.Actor).values_list(
+                "pk", "character_name"
+            )
+        ) == [(credit.pk, roles[:character_max])]
 
     def test_actor_same_person_different_characters_kept(self):
         person = People.objects.create(people_type="person", title="Star")

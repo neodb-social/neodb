@@ -73,7 +73,7 @@ class TestSearchTVShowDedupNoNPlusOne:
             result = CatalogSearchResult(mock_index, cast(Any, response))
             mock_index.search.return_value = result
             with CaptureQueriesContext(connection) as ctx:
-                items, _pages, _total, _facets, _q = query_index(
+                items, _pages, _total, _facets, _q, _error = query_index(
                     "Sample", page=1, prepare_external=False
                 )
         return items, ctx.captured_queries

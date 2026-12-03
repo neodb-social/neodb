@@ -12506,3 +12506,13 @@ msgstr "搜索你的文章，可加过滤条件如 tag:scifi date:2021-09-11..20
 #: common/templates/_header.html:185
 msgid "Content  date:2021-09-11..2022-02"
 msgstr "搜索你的帖文，可加过滤条件如 date:2021-09-11..2022-02"
+
+#: journal/templates/_wrapped_reminder.html:10
+msgid "Your year, in cards"
+msgstr "岁末拾光"
+
+#: journal/templates/_wrapped_reminder.html:12
+#, python-format
+msgid "You finished %(counter)s title in %(year)s."
+msgid_plural "You finished %(counter)s titles in %(year)s."
+msgstr[0] "你在 %(year)s 年标记了 %(counter)s 部作品。"

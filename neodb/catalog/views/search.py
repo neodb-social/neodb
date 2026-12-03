@@ -42,23 +42,11 @@ from ..search import (
     PeopleQueryParser,
     enqueue_fetch,
     get_fetch_lock,
+    guest_page_limit,
     query_index,
     suggest_items,
     suggest_people,
 )
-
-
-def guest_page_limit(request) -> int:
-    """Last result page an anonymous visitor may open, 0 when uncapped.
-
-    Deep pagination is expensive to serve, so crawlers are held to the
-    configured page while signed-in users keep the full result set. The
-    page links stay visible past the limit; opening one sends the visitor
-    to the login page and back to that page after sign-in.
-    """
-    if request.user.is_authenticated:
-        return 0
-    return SiteConfig.system.guest_search_max_pages
 
 
 def default_visible_categories() -> list[ItemCategory]:
@@ -332,11 +320,11 @@ def search(request):
         redir = reverse("common:search") + f'?q=tag:"{tag}"'
         return redirect(redir)
     excl = hidden_categories(request)
-    page_limit = guest_page_limit(request)
+    page_limit = guest_page_limit(request.user)
     if page_limit and p > page_limit:
         return redirect_to_login(request.get_full_path())
     per_page = get_page_size_from_request(request)
-    items, num_pages, __, by_cat, q = query_index(
+    items, num_pages, __, by_cat, q, search_error = query_index(
         keywords, categories, p, exclude_categories=excl, per_page=per_page
     )
     # Include duplicates attached as `dupe_to`: the template renders them
@@ -366,6 +354,7 @@ def search(request):
             "hide_category": hide_category,
             "by_category": by_cat,
             "q": q,
+            "search_error": bool(search_error),
         },
     )
 
@@ -386,7 +375,7 @@ def people_search(request):
     url_response = resolve_url_query(request, keywords)
     if url_response is not None:
         return url_response
-    page_limit = guest_page_limit(request)
+    page_limit = guest_page_limit(request.user)
     if page_limit and p > page_limit:
         return redirect_to_login(request.get_full_path())
     parser = PeopleQueryParser(

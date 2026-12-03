@@ -392,6 +392,9 @@ class FediverseInstance(AbstractSite):
                     headers={"User-Agent": settings.NEODB_USER_AGENT},
                     timeout=2,
                 )
+                # a peer error (e.g. 401 past its guest page limit) is a
+                # failure, not an empty page
+                response.raise_for_status()
                 r = response.json()
             except Exception as e:
                 logger.warning(

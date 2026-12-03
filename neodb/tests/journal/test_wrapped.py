@@ -3041,8 +3041,9 @@ class TestViews:
         fan.force_login(self.fan)
         stranger.force_login(self.stranger)
         deck, year_page = deck_url("owner"), reverse("journal:wrapped", args=[YEAR])
-        # the owner is offered the year page before the deck is made; a visitor only a made deck
-        assert self.home_links(self.owner_client, dec) == [year_page]
+        # the owner is offered the year page before the deck is made, also by the reminder; a visitor
+        # only a made deck
+        assert self.home_links(self.owner_client, dec) == [year_page, year_page]
         assert self.home_links(stranger, dec) == []
         deck_for(self.me, YEAR, create=True)
         assert self.home_links(stranger, dec) == []
@@ -3540,3 +3541,47 @@ class TestViews:
             Client().get(reverse("journal:wrapped_cover", args=["nope"])).status_code
             == 404
         )
+
+
+@pytest.mark.django_db(databases="__all__")
+class TestReminder:
+    @pytest.fixture(autouse=True)
+    def setup_data(self, wrapped_cache):
+        self.user = User.register(email="r1@test.com", username="reminded")
+        self.me = self.user.identity
+        complete(self.me, Edition.objects.create(title="Year Book"), at(3, 3))
+        self.client = Client()
+        self.client.force_login(self.user)
+        self.pages = [reverse("catalog:discover"), reverse("social:feed"), self.me.url]
+
+    def shown(self, url: str, client: Client | None = None) -> bool:
+        return b'id="wr-remind"' in (client or self.client).get(url).content
+
+    def test_front_pages_remind_from_1_december_until_the_deck_is_made(self):
+        with on(datetime.date(YEAR, 11, 30)):
+            assert not self.shown(self.pages[0])
+        with on(datetime.date(YEAR + 1, 1, 31)):
+            assert all(self.shown(p) for p in self.pages)
+            other = User.register(email="r2@test.com", username="other")
+            assert not self.shown(other.identity.url)
+            assert not self.shown(self.pages[0], Client())
+            deck_for(self.me, YEAR, create=True)
+            assert not any(self.shown(p) for p in self.pages)
+        with on(datetime.date(YEAR + 1, 2, 1)):
+            assert not self.shown(self.pages[0])
+
+    def test_a_deleted_title_does_not_count(self):
+        Edition.objects.filter(title="Year Book").update(is_deleted=True)
+        with on(datetime.date(YEAR, 12, 1)):
+            assert not self.shown(self.pages[0])
+
+    def test_a_closed_reminder_stays_closed_for_the_member(self):
+        with on(datetime.date(YEAR, 12, 1)):
+            assert self.shown(self.pages[0])
+            url = reverse("users:close_notice", args=["wrapped"])
+            assert self.client.post(url).status_code == 200
+            other_browser = Client()
+            other_browser.force_login(self.user)
+            assert not any(self.shown(p, other_browser) for p in self.pages)
+        bad = reverse("users:close_notice", args=["nothing"])
+        assert self.client.post(bad).status_code == 404
