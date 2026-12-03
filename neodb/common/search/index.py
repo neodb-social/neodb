@@ -269,6 +269,11 @@ class Index:
             }
         )
 
+    # writes that Typesense did not take, other than rejected docs; replace
+    # and delete swallow their errors, so a caller that needs to know
+    # whether a batch reached the index compares this before and after
+    write_failures: int = 0
+
     def __init__(self):
         self._read_client = self.get_client()
         self._write_client = self.get_client(for_write=True)
@@ -302,6 +307,8 @@ class Index:
         return schema  # type: ignore
 
     def _record_error(self, op: str, reason: str = "error", value: int = 1) -> None:
+        if op in ("replace", "insert", "delete", "patch") and reason != "rejected":
+            self.write_failures += value
         sentry_count(
             "search.error",
             value,

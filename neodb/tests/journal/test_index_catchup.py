@@ -17,8 +17,7 @@ from users.models import User
 @pytest.mark.django_db(databases="__all__")
 class TestJournalIndexCatchup:
     @pytest.fixture(autouse=True)
-    def setup_data(self):
-        cache.delete(JournalIndexCatchup.cache_key())
+    def setup_data(self, isolated_cache):
         self.index = JournalIndex.instance()
         self.index.delete_all()
         self.book = Edition.objects.create(title="Hyperion")
@@ -33,12 +32,13 @@ class TestJournalIndexCatchup:
         )
         old = Mark(self.identity, self.old_book).shelfmember
         assert old is not None
-        QuerySet(ShelfMember).filter(pk=old.pk).update(
-            edited_time=timezone.now() - timedelta(hours=48)
+        two_days_ago = timezone.now() - timedelta(hours=48)
+        QuerySet(ShelfMember).filter(pk=old.pk).update(edited_time=two_days_ago)
+        self.old_comment = Comment.objects.get(owner=self.identity, item=self.old_book)
+        QuerySet(Comment).filter(pk=self.old_comment.pk).update(
+            edited_time=two_days_ago
         )
         self.old_doc_id = str(old.latest_post_id)
-        yield
-        cache.delete(JournalIndexCatchup.cache_key())
 
     def doc_ids(self) -> set[str]:
         ids = self.index.get_doc_ids_by_owner(self.identity.pk)
@@ -75,6 +75,25 @@ class TestJournalIndexCatchup:
         JournalIndexCatchup().run()
 
         assert self.doc_ids() == before
+
+    def test_edited_comment_refreshes_its_mark(self):
+        QuerySet(Comment).filter(pk=self.old_comment.pk).update(
+            edited_time=timezone.now()
+        )
+        self.index.delete_by_owner([self.identity.pk])
+
+        JournalIndexCatchup().run()
+
+        assert self.old_doc_id in self.doc_ids()
+
+    def test_skips_deactivated_owner(self):
+        self.user.is_active = False
+        self.user.save(update_fields=["is_active"])
+        self.index.delete_by_owner([self.identity.pk])
+
+        JournalIndexCatchup().run()
+
+        assert self.doc_ids() == set()
 
     def test_command_restores_lost_docs(self):
         before = self.doc_ids()

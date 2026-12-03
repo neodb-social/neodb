@@ -3,6 +3,7 @@ from collections.abc import Mapping
 from datetime import datetime
 
 from django.db.models import QuerySet
+from rq.timeouts import JobTimeoutException
 
 from common.models import JobManager
 from common.search.catchup import (
@@ -23,6 +24,7 @@ from journal.models import (
     ShelfMember,
 )
 from journal.search import JournalIndex
+from users.models import APIdentity
 
 logger = logging.getLogger(__name__)
 
@@ -44,16 +46,42 @@ def _replace_pieces(index: JournalIndex, piece_ids: list[int]) -> int:
     try:
         index.replace_pieces(piece_ids)
         return 0
+    except JobTimeoutException:
+        raise
     except Exception:
         # find the pieces that fail, so the rest of the batch is still written
         errors = 0
         for piece_id in piece_ids:
             try:
                 index.replace_pieces([piece_id])
+            except JobTimeoutException:
+                raise
             except Exception as e:
                 errors += 1
                 logger.error(f"Error updating index for piece {piece_id}: {e}")
         return errors
+
+
+def _inactive_owners(owner_ids: set[int]) -> set[int]:
+    return set(
+        APIdentity.objects.filter(pk__in=owner_ids)
+        .exclude(APIdentity.active_q())
+        .values_list("pk", flat=True)
+    )
+
+
+def _sibling_marks(pairs: set[tuple[int, int]]) -> list[int]:
+    """Ids of the marks with these (owner_id, item_id) pairs."""
+    if not pairs:
+        return []
+    marks = QuerySet(ShelfMember).filter(
+        owner_id__in={o for o, _ in pairs}, item_id__in={i for _, i in pairs}
+    )
+    return [
+        pk
+        for pk, owner_id, item_id in marks.values_list("pk", "owner_id", "item_id")
+        if (owner_id, item_id) in pairs
+    ]
 
 
 def catchup_journal_index(
@@ -67,29 +95,39 @@ def catchup_journal_index(
 ) -> CatchupResult:
     """Update the journal index for pieces edited since a time.
 
-    replace_pieces() also drops the doc of a piece that no longer has one,
-    such as a comment that now shares its mark's doc. Each class is scanned
-    from ``cursors[class name]`` if given, else from ``since``. Posts without
-    a piece are not covered; `journal idx-sync` adds those.
+    replace_pieces() also drops the doc of a piece that no longer has one.
+    A comment with a mark is indexed within the mark's doc, so the mark of
+    an edited comment is refreshed too. Pieces of deactivated identities are
+    skipped, as idx-sync purges their docs. Each class is scanned from
+    ``cursors[class name]`` if given, else from ``since``. Posts without a
+    piece are not covered; `journal idx-sync` adds those.
     """
     index = JournalIndex.instance()
     result = CatchupResult()
     for cls in INDEXABLE_PIECE_CLASSES:
         name = cls.__name__
         start = (cursors or {}).get(name) or (since, 0)
+        fields = ("owner_id", "item_id") if cls is Comment else ("owner_id",)
         # a plain QuerySet: the ShelfMember manager adds subqueries and a join
         scan = EditedScan(
-            QuerySet(cls), start, batch_size=batch_size, max_rows=max_rows
+            QuerySet(cls), start, fields, batch_size=batch_size, max_rows=max_rows
         )
 
         def handle(rows: list[tuple], name: str = name) -> None:
-            piece_ids = [pk for _, pk in rows]
-            result.counts[name] += len(piece_ids)
-            result.counts["errors"] += _replace_pieces(index, piece_ids)
+            inactive = _inactive_owners({r[2] for r in rows})
+            kept = [r for r in rows if r[2] not in inactive]
+            piece_ids = [r[1] for r in kept]
+            if name == "Comment":
+                piece_ids += _sibling_marks({(r[2], r[3]) for r in kept})
+            result.counts[name] += len(kept)
+            if len(kept) < len(rows):
+                result.counts["skipped (deactivated owner)"] += len(rows) - len(kept)
+            if piece_ids:
+                result.counts["errors"] += _replace_pieces(index, piece_ids)
             if progress:
-                progress(name, len(piece_ids))
+                progress(name, len(rows))
 
-        if not scan.process(name, handle, checkpoint):
+        if not scan.process(name, handle, checkpoint, indexes=[index]):
             result.stopped = True
             return result
         result.cursors[name] = scan.cursor

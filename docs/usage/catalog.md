@@ -69,7 +69,7 @@ neodb-manage crawl <url>  # crawl all recognizable links from a page
 An index write can be lost, for example when Typesense is down or a background job is dropped. The `CatalogIndexCatchup` cron job repairs this. It runs every hour and does what `idx-catchup` does for the items edited since its last good run:
 
 - A run looks back at least 2 hours, so runs overlap.
-- A run checks that the index is available before it starts and after each batch of 1,000 items. It records its progress only after a good check, and stops at the first bad one. The next run continues after the last good batch, so a Typesense outage heals after Typesense comes back.
+- A run checks that the index is available before it starts. After each batch of 1,000 items, it records its progress only if all writes of the batch went through and the index is still available; otherwise it stops. The next run continues after the last good batch, so a Typesense outage heals after Typesense comes back. If the very first run cannot start, the job still records where it must start.
 - A run writes at most 50,000 items. If more items were edited, the next run continues from where the last run stopped.
 - The job looks back at most 7 days. After a longer outage, it logs a warning; run `idx-catchup` with a larger `--hour` to cover the earlier time.
 - The job finds items by their edit time. The mark count and tags in an item's doc change when users mark or tag the item, which does not change the item's edit time. If such an update is lost, the job does not repair it; the next edit of the item, or `idx-rebuild`, does.

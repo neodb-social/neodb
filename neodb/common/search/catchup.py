@@ -12,7 +12,7 @@ never written with a new edited_time; `journal idx-sync` repairs those.
 
 import logging
 from collections import Counter
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
@@ -58,6 +58,8 @@ class EditedScan:
         batch_size: int = 1000,
         max_rows: int | None = None,
     ):
+        if batch_size < 1:
+            raise ValueError(f"batch size must be positive, not {batch_size}")
         self.qs = qs
         self.cursor: Cursor | None = start
         self.fields = fields
@@ -91,14 +93,24 @@ class EditedScan:
         name: str,
         handle: Callable[[list[tuple[Any, ...]]], object],
         checkpoint: Checkpoint | None = None,
+        indexes: Iterable[Index] = (),
     ) -> bool:
         """Call handle() with each batch, and checkpoint() after it.
 
-        Returns False if a checkpoint stopped the scan.
+        With a checkpoint, a batch in which a write to one of the indexes
+        failed stops the scan before its checkpoint, so it is not recorded
+        as done. Returns False if the scan stopped this way.
         """
+        indexes = list(indexes)
         for rows in self:
+            failures = sum(i.write_failures for i in indexes)
             handle(rows)
-            if checkpoint and not checkpoint(name, self.cursor):
+            if not checkpoint:
+                continue
+            if sum(i.write_failures for i in indexes) > failures:
+                logger.warning(f"{name}: index writes failed, stopping")
+                return False
+            if not checkpoint(name, self.cursor):
                 return False
         return not checkpoint or checkpoint(name, self.cursor)
 
@@ -174,8 +186,9 @@ class IndexCatchupJob(BaseJob):
     ) -> CatchupResult:
         raise NotImplementedError
 
-    def start_cursors(self, now: datetime) -> dict[str, Cursor]:
-        saved: dict[str, Cursor] = cache.get(self.cache_key()) or {}
+    def start_cursors(
+        self, now: datetime, saved: Mapping[str, Cursor]
+    ) -> dict[str, Cursor]:
         floor = now - self.LOOKBACK
         oldest = now - self.MAX_LOOKBACK
         cursors: dict[str, Cursor] = {}
@@ -196,12 +209,18 @@ class IndexCatchupJob(BaseJob):
 
     def run(self) -> None:
         name = self.__class__.__name__
+        now = timezone.now()
+        saved: dict[str, Cursor] = cache.get(self.cache_key()) or {}
+        cursors = self.start_cursors(now, saved)
+        missing = {k: v for k, v in cursors.items() if k not in saved}
+        if missing:
+            # record where a first run starts even if it cannot run now, so
+            # an outage from the start is covered when the index is back
+            cache.set(self.cache_key(), {**saved, **missing}, timeout=None)
         index = self.get_index()
         if not index_is_healthy(index):
             logger.warning(f"{name} skipped: index is not available")
             return
-        now = timezone.now()
-        cursors = self.start_cursors(now)
         saved = dict(cursors)
 
         def checkpoint(model: str, cursor: Cursor | None) -> bool:
@@ -214,7 +233,7 @@ class IndexCatchupJob(BaseJob):
         result = self.catchup(cursors, checkpoint)
         if result.stopped:
             logger.warning(
-                f"{name} stopped: index is not available, the next run "
+                f"{name} stopped: index writes failed, the next run "
                 f"continues after the last good batch: {result.summary()}"
             )
         elif result.complete:

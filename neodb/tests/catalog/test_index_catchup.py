@@ -57,6 +57,10 @@ class TestEditedScan:
         assert seen == sorted(m.pk for m in movies)
         assert scan.cursor is None
 
+    def test_batch_size_must_be_positive(self):
+        with pytest.raises(ValueError):
+            EditedScan(QuerySet(Item), (timezone.now(), 0), batch_size=0)
+
     def test_max_rows_stops_with_cursor_and_resumes(self):
         movies = [Movie.objects.create(title=f"M{i}") for i in range(5)]
         same = timezone.now() - timedelta(minutes=5)
@@ -77,8 +81,7 @@ class TestEditedScan:
 @pytest.mark.django_db(databases="__all__")
 class TestCatalogIndexCatchup:
     @pytest.fixture(autouse=True)
-    def mock_index(self):
-        cache.delete(CatalogIndexCatchup.cache_key())
+    def mock_index(self, isolated_cache):
         with (
             patch.object(CatalogIndex, "replace_docs") as self.replace_docs,
             patch.object(CatalogIndex, "delete_docs") as self.delete_docs,
@@ -89,7 +92,6 @@ class TestCatalogIndexCatchup:
             ) as self.healthy,
         ):
             yield
-        cache.delete(CatalogIndexCatchup.cache_key())
 
     def _run(self) -> None:
         for m in (
@@ -136,23 +138,60 @@ class TestCatalogIndexCatchup:
         assert _replaced_ids(self.people_replace_docs) == {person.pk}
         assert person.pk not in _replaced_ids(self.replace_docs)
 
-    def test_unhealthy_index_skips_run_and_keeps_cursor(self):
+    def test_unhealthy_first_run_records_where_to_start(self):
         Movie.objects.create(title="Recent")
         self.healthy.return_value = False
+        before = timezone.now()
 
         self._run()
 
         self.replace_docs.assert_not_called()
-        assert self._saved() is None
+        ts, pk = self._saved()["Item"]
+        assert pk == 0
+        assert before - timedelta(hours=2, minutes=1) < ts < before
+
+        # the next run starts there, not two hours before itself
+        self._run()
+        assert self._saved()["Item"] == (ts, 0)
 
     def test_index_failing_during_run_keeps_cursor(self):
         recent = Movie.objects.create(title="Recent")
+        start = (timezone.now() - timedelta(hours=6), 0)
+        cache.set(CatalogIndexCatchup.cache_key(), {"Item": start})
         self.healthy.side_effect = [True, False]
 
         self._run()
 
         assert recent.pk in _replaced_ids(self.replace_docs)
-        assert self._saved() is None
+        assert self._saved() == {"Item": start}
+
+    def test_failed_write_is_not_checkpointed(self, monkeypatch):
+        monkeypatch.setattr(CatalogIndexCatchup, "BATCH_SIZE", 1)
+        movies = sorted(
+            (Movie.objects.create(title=f"M{i}") for i in range(3)),
+            key=lambda m: m.pk,
+        )
+        _age(5, *movies)
+        movies[0].refresh_from_db()
+        cache.set(
+            CatalogIndexCatchup.cache_key(),
+            {"Item": (timezone.now() - timedelta(hours=6), 0)},
+        )
+        index = CatalogIndex.instance()
+        calls = []
+
+        def replace_docs(docs):
+            calls.append(docs)
+            if len(calls) == 2:
+                # what replace_docs() records when Typesense refuses a write
+                index.write_failures += 1
+            return len(docs)
+
+        self.replace_docs.side_effect = replace_docs
+
+        self._run()
+
+        assert self._saved()["Item"] == (movies[0].edited_time, movies[0].pk)
 
     def test_progress_is_saved_after_each_good_batch(self, monkeypatch):
         monkeypatch.setattr(CatalogIndexCatchup, "BATCH_SIZE", 1)
