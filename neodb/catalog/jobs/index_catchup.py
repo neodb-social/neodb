@@ -11,6 +11,7 @@ from catalog.search import CatalogIndex, PeopleIndex
 from common.models import JobManager
 from common.search.catchup import (
     CatchupResult,
+    Checkpoint,
     Cursor,
     EditedScan,
     IndexCatchupJob,
@@ -44,6 +45,7 @@ def catchup_catalog_index(
     batch_size: int = 1000,
     max_rows: int | None = None,
     progress: Progress | None = None,
+    checkpoint: Checkpoint | None = None,
 ) -> CatchupResult:
     """Update the catalog and people indexes for items edited since a time.
 
@@ -67,7 +69,8 @@ def catchup_catalog_index(
         batch_size=batch_size,
         max_rows=max_rows,
     )
-    for rows in scan:
+
+    def handle(rows: list[tuple]) -> None:
         item_ids: list[int] = []
         people_ids: list[int] = []
         merge_targets: set[int] = set()
@@ -96,6 +99,8 @@ def catchup_catalog_index(
                 logger.error(f"Error updating people index: {e}")
         if progress:
             progress("items", len(rows))
+
+    result.stopped = not scan.process("Item", handle, checkpoint)
     result.cursors["Item"] = scan.cursor
     return result
 
@@ -109,10 +114,13 @@ class CatalogIndexCatchup(IndexCatchupJob):
     def get_index(self) -> CatalogIndex:
         return CatalogIndex.instance()
 
-    def catchup(self, cursors: Mapping[str, Cursor]) -> CatchupResult:
+    def catchup(
+        self, cursors: Mapping[str, Cursor], checkpoint: Checkpoint
+    ) -> CatchupResult:
         return catchup_catalog_index(
             cursors["Item"][0],
             cursors=cursors,
             batch_size=self.BATCH_SIZE,
             max_rows=self.MAX_ROWS,
+            checkpoint=checkpoint,
         )

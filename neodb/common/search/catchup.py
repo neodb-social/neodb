@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
+from django.conf import settings
 from django.core.cache import cache
 from django.db.models import Q, QuerySet
 from django.utils import timezone
@@ -33,6 +34,10 @@ Cursor = tuple[datetime, int]
 # called with a label and the number of rows in each processed batch
 Progress = Callable[[str, int], object]
 
+# called with a model name and its cursor after each batch, and with None
+# when its scan reached the end; returns False to stop the catch-up
+Checkpoint = Callable[[str, Cursor | None], bool]
+
 
 class EditedScan:
     """Iterate rows in (edited_time, pk) order, in batches, from a cursor.
@@ -40,8 +45,9 @@ class EditedScan:
     Keyset paging keeps each batch query cheap with an index on
     edited_time, and it does not skip or repeat rows that share an
     edited_time across a batch boundary. Each batch is a list of
-    ``(edited_time, pk, *fields)`` tuples. When the scan stops, ``cursor``
-    is the last row processed, or None if the scan reached the end.
+    ``(edited_time, pk, *fields)`` tuples. While a batch is processed,
+    ``cursor`` is its last row. When the scan stops, ``cursor`` is the last
+    row processed, or None if the scan reached the end.
     """
 
     def __init__(
@@ -74,11 +80,27 @@ class EditedScan:
                 .values_list("edited_time", "pk", *self.fields)[:limit]
             )
             if rows:
-                yield rows
                 self.rows += len(rows)
                 self.cursor = (rows[-1][0], rows[-1][1])
+                yield rows
             if len(rows) < limit:
                 self.cursor = None
+
+    def process(
+        self,
+        name: str,
+        handle: Callable[[list[tuple[Any, ...]]], object],
+        checkpoint: Checkpoint | None = None,
+    ) -> bool:
+        """Call handle() with each batch, and checkpoint() after it.
+
+        Returns False if a checkpoint stopped the scan.
+        """
+        for rows in self:
+            handle(rows)
+            if checkpoint and not checkpoint(name, self.cursor):
+                return False
+        return not checkpoint or checkpoint(name, self.cursor)
 
 
 @dataclass
@@ -86,6 +108,8 @@ class CatchupResult:
     counts: Counter[str] = field(default_factory=Counter)
     # per scanned model: where its scan stopped, or None if it reached the end
     cursors: dict[str, Cursor | None] = field(default_factory=dict)
+    # a checkpoint stopped the catch-up before the end
+    stopped: bool = False
 
     @property
     def complete(self) -> bool:
@@ -111,13 +135,16 @@ class IndexCatchupJob(BaseJob):
 
     For each model, a cursor in the cache records how far the last run got.
     A run starts at the cursor, or LOOKBACK ago if that is earlier, so runs
-    overlap a little. The cursors are saved only if the index was healthy
-    before and after the run: writes during an outage fail without an
-    error, so the next run covers that time again. A cursor older than
-    MAX_LOOKBACK is moved up to it, with a warning to run idx-catchup.
-    Each model gets at most MAX_ROWS rows per run, oldest first; a run that
-    stops at that limit saves where it stopped, and the next run continues
-    from there.
+    overlap a little. A cursor older than MAX_LOOKBACK is moved up to it,
+    with a warning to run idx-catchup.
+
+    Writes during an outage fail without an error, so the run checks the
+    index before it starts and after each batch. It saves the cursor only
+    after a good check, and stops at the first bad one; the next run covers
+    the rest again. Saving after each batch also keeps the progress of a
+    run that the job timeout stops. Each model gets at most MAX_ROWS rows
+    per run, oldest first, and the next run continues from where it
+    stopped.
     """
 
     INTERVAL = timedelta(hours=1)
@@ -131,6 +158,8 @@ class IndexCatchupJob(BaseJob):
 
     @classmethod
     def get_interval(cls) -> timedelta:
+        if not settings.SEARCH_BACKEND:
+            return timedelta(0)
         return cls.INTERVAL
 
     @classmethod
@@ -140,7 +169,9 @@ class IndexCatchupJob(BaseJob):
     def get_index(self) -> Index:
         raise NotImplementedError
 
-    def catchup(self, cursors: Mapping[str, Cursor]) -> CatchupResult:
+    def catchup(
+        self, cursors: Mapping[str, Cursor], checkpoint: Checkpoint
+    ) -> CatchupResult:
         raise NotImplementedError
 
     def start_cursors(self, now: datetime) -> dict[str, Cursor]:
@@ -170,16 +201,23 @@ class IndexCatchupJob(BaseJob):
             logger.warning(f"{name} skipped: index is not available")
             return
         now = timezone.now()
-        result = self.catchup(self.start_cursors(now))
-        if not index_is_healthy(index):
-            logger.warning(f"{name}: index failed during the run, will retry")
-            return
-        cache.set(
-            self.cache_key(),
-            {k: v or (now, 0) for k, v in result.cursors.items()},
-            timeout=None,
-        )
-        if result.complete:
+        cursors = self.start_cursors(now)
+        saved = dict(cursors)
+
+        def checkpoint(model: str, cursor: Cursor | None) -> bool:
+            if not index_is_healthy(index):
+                return False
+            saved[model] = cursor or (now, 0)
+            cache.set(self.cache_key(), saved, timeout=None)
+            return True
+
+        result = self.catchup(cursors, checkpoint)
+        if result.stopped:
+            logger.warning(
+                f"{name} stopped: index is not available, the next run "
+                f"continues after the last good batch: {result.summary()}"
+            )
+        elif result.complete:
             logger.info(f"{name} finished: {result.summary()}")
         else:
             behind = [k for k, v in result.cursors.items() if v]

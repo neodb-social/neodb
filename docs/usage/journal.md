@@ -28,12 +28,13 @@ The journal index holds the searchable marks, reviews, notes, collections, artic
 
 ### Automatic index catch-up
 
-The `JournalIndexCatchup` cron job runs every hour and does what `idx-catchup` does for the pieces edited since its last good run. It works like the [catalog index catch-up](catalog.md#automatic-index-catch-up): it looks back at least 2 hours, records its progress only if the index is available before and after the run, writes at most 50,000 pieces of each kind per run, and looks back at most 7 days. To disable it, add `JournalIndexCatchup` to `NEODB_DISABLE_CRON_JOBS`.
+The `JournalIndexCatchup` cron job runs every hour and does what `idx-catchup` does for the pieces edited since its last good run. It works like the [catalog index catch-up](catalog.md#automatic-index-catch-up): it looks back at least 2 hours, records its progress only after a batch when the index is available, writes at most 50,000 pieces of each kind per run, and looks back at most 7 days. To disable it, add `JournalIndexCatchup` to `NEODB_DISABLE_CRON_JOBS`.
 
 The catch-up finds changes by their edit time, so it does not repair:
 
 - a piece that was deleted while the index was not available, because the piece is gone from the database;
 - a post that has no piece, such as a plain reply;
-- a piece that was never indexed and was not edited since.
+- a piece that was never indexed and was not edited since;
+- a piece from another server or from an import, if it arrived while the index was not available: such a piece keeps the edit time of its source, which can be older than the time the job looks back to.
 
 `idx-sync` repairs these. It is not run by a cron job: it reads every document of every identity from the index and every indexable piece from the database, so its cost grows with the whole site, not with recent changes. Run it by hand after an index outage that lasted longer than the catch-up window, after a restore, or when search results look incomplete for a user.

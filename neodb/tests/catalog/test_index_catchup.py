@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from django.core.cache import cache
 from django.db.models import QuerySet
+from django.test import override_settings
 from django.utils import timezone
 
 from catalog.jobs.index_catchup import CatalogIndexCatchup
@@ -35,6 +36,11 @@ def _age(hours: float, *items: Item) -> None:
 def test_jobs_are_registered():
     assert JobManager.get("CatalogIndexCatchup") is CatalogIndexCatchup
     assert JobManager.get("JournalIndexCatchup").get_interval() == timedelta(hours=1)
+
+
+def test_jobs_are_off_without_search_backend():
+    with override_settings(SEARCH_BACKEND=None):
+        assert CatalogIndexCatchup.get_interval() == timedelta(0)
 
 
 @pytest.mark.django_db(databases="__all__")
@@ -147,6 +153,28 @@ class TestCatalogIndexCatchup:
 
         assert recent.pk in _replaced_ids(self.replace_docs)
         assert self._saved() is None
+
+    def test_progress_is_saved_after_each_good_batch(self, monkeypatch):
+        monkeypatch.setattr(CatalogIndexCatchup, "BATCH_SIZE", 1)
+        movies = [Movie.objects.create(title=f"M{i}") for i in range(3)]
+        _age(5, *movies)
+        first = min(movies, key=lambda m: m.pk)
+        first.refresh_from_db()
+        cache.set(
+            CatalogIndexCatchup.cache_key(),
+            {"Item": (timezone.now() - timedelta(hours=6), 0)},
+        )
+        # good before the run and after the first batch, then gone
+        self.healthy.side_effect = [True, True, False]
+
+        self._run()
+
+        assert self._saved()["Item"] == (first.edited_time, first.pk)
+
+        self.healthy.side_effect = None
+        self._run()
+        assert {m.pk for m in movies} - {first.pk} <= _replaced_ids(self.replace_docs)
+        assert self._saved()["Item"][0] > timezone.now() - timedelta(minutes=1)
 
     def test_resumes_from_cursor_older_than_lookback(self):
         missed = Movie.objects.create(title="Missed during an outage")

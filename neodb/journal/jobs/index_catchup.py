@@ -7,6 +7,7 @@ from django.db.models import QuerySet
 from common.models import JobManager
 from common.search.catchup import (
     CatchupResult,
+    Checkpoint,
     Cursor,
     EditedScan,
     IndexCatchupJob,
@@ -62,6 +63,7 @@ def catchup_journal_index(
     batch_size: int = 1000,
     max_rows: int | None = None,
     progress: Progress | None = None,
+    checkpoint: Checkpoint | None = None,
 ) -> CatchupResult:
     """Update the journal index for pieces edited since a time.
 
@@ -79,12 +81,17 @@ def catchup_journal_index(
         scan = EditedScan(
             QuerySet(cls), start, batch_size=batch_size, max_rows=max_rows
         )
-        for rows in scan:
+
+        def handle(rows: list[tuple], name: str = name) -> None:
             piece_ids = [pk for _, pk in rows]
             result.counts[name] += len(piece_ids)
             result.counts["errors"] += _replace_pieces(index, piece_ids)
             if progress:
                 progress(name, len(piece_ids))
+
+        if not scan.process(name, handle, checkpoint):
+            result.stopped = True
+            return result
         result.cursors[name] = scan.cursor
     return result
 
@@ -98,10 +105,13 @@ class JournalIndexCatchup(IndexCatchupJob):
     def get_index(self) -> JournalIndex:
         return JournalIndex.instance()
 
-    def catchup(self, cursors: Mapping[str, Cursor]) -> CatchupResult:
+    def catchup(
+        self, cursors: Mapping[str, Cursor], checkpoint: Checkpoint
+    ) -> CatchupResult:
         return catchup_journal_index(
             min(c[0] for c in cursors.values()),
             cursors=cursors,
             batch_size=self.BATCH_SIZE,
             max_rows=self.MAX_ROWS,
+            checkpoint=checkpoint,
         )
