@@ -44,6 +44,7 @@ from .downloaders import (
     DownloaderResponse,
     DownloaderResponse2,
     MockResponse,
+    _request_limits,
     get_mock_mode,
     redact_url,
 )
@@ -253,13 +254,14 @@ class RedisRateLimiter:
 def _retry_after_seconds(
     resp: DownloaderResponse | DownloaderResponse2 | MockResponse | None,
     default: float,
+    cap: float,
 ) -> float:
     value = getattr(resp, "headers", {}).get("Retry-After")
     try:
         wait = float(value) if value else default
     except ValueError:
         wait = default
-    return min(max(wait, 0.0), _MAX_RETRY_AFTER)
+    return min(max(wait, 0.0), cap)
 
 
 class RateLimitedDownloader(BasicDownloader):
@@ -273,6 +275,9 @@ class RateLimitedDownloader(BasicDownloader):
 
     ``rate_limit_timeout`` is how long :meth:`RedisRateLimiter.acquire` may
     wait for a slot; it is distinct from BasicDownloader's HTTP ``timeout``.
+    Inside a ``short_requests()`` block the slot wait, the retry sleep and
+    the number of attempts all stay within its caps, so a linked fetch made
+    on behalf of another one fails fast instead of holding its caller.
     """
 
     def __init__(
@@ -295,13 +300,23 @@ class RateLimitedDownloader(BasicDownloader):
     def _download(
         self, url: str
     ) -> tuple[DownloaderResponse | DownloaderResponse2 | MockResponse | None, int]:
+        slot_wait, max_retries, max_sleep = (
+            self.rate_limit_timeout,
+            self.max_retries,
+            _MAX_RETRY_AFTER,
+        )
+        limits = _request_limits.get()
+        if limits:
+            slot_wait = min(slot_wait, limits[0])
+            max_retries = min(max_retries, max(limits[1] - 1, 0))
+            max_sleep = min(max_sleep, limits[0])
         attempt = 0
         while True:
-            self.limiter.acquire(timeout=self.rate_limit_timeout)
+            self.limiter.acquire(timeout=slot_wait)
             resp, response_type = super()._download(url)
-            if response_type != RESPONSE_QUOTA_EXCEEDED or attempt >= self.max_retries:
+            if response_type != RESPONSE_QUOTA_EXCEEDED or attempt >= max_retries:
                 return resp, response_type
-            wait = _retry_after_seconds(resp, self.retry_wait)
+            wait = _retry_after_seconds(resp, self.retry_wait, max_sleep)
             logger.warning(f"rate limited by {redact_url(url)}, retry in {wait:.0f}s")
             time.sleep(wait)
             attempt += 1

@@ -15,6 +15,7 @@ from catalog.common.downloaders import (
     RESPONSE_INVALID_CONTENT,
     RESPONSE_QUOTA_EXCEEDED,
     DownloadError,
+    short_requests,
 )
 from catalog.common.rate_limit import RateLimitedDownloader, RedisRateLimiter
 from catalog.sites.anilist import anilist_limiter
@@ -232,10 +233,14 @@ def test_steam_store_limiter_rate() -> None:
 class _CountingLimiter(RedisRateLimiter):
     def __init__(self) -> None:
         super().__init__(key="test:unused", rate=1.0)
-        self.calls = 0
+        self.timeouts: list[float] = []
+
+    @property
+    def calls(self) -> int:
+        return len(self.timeouts)
 
     def acquire(self, timeout: float = 15.0) -> None:
-        self.calls += 1
+        self.timeouts.append(timeout)
 
 
 def _response(status: int, headers: dict[str, str] | None = None) -> requests.Response:
@@ -292,6 +297,31 @@ def test_rate_limited_downloader_gives_up_after_max_retries(
     assert exc.value.response_type == RESPONSE_QUOTA_EXCEEDED
     assert limiter.calls == 3
     assert sleeps == [5.0, 5.0]
+
+
+def test_rate_limited_downloader_fails_fast_in_short_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleeps = _serve(monkeypatch, [_response(429), _response(200)])
+    limiter = _CountingLimiter()
+    with short_requests(5.0), pytest.raises(DownloadError) as exc:
+        RateLimitedDownloader("https://example.org/api", limiter).download()
+    assert exc.value.response_type == RESPONSE_QUOTA_EXCEEDED
+    assert limiter.timeouts == [5.0]
+    assert sleeps == []
+
+
+def test_rate_limited_downloader_bounds_retry_in_short_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleeps = _serve(
+        monkeypatch, [_response(429, {"Retry-After": "60"}), _response(200)]
+    )
+    limiter = _CountingLimiter()
+    with short_requests(5.0, retries=2):
+        RateLimitedDownloader("https://example.org/api", limiter).download()
+    assert limiter.timeouts == [5.0, 5.0]
+    assert sleeps == [5.0]
 
 
 def test_rate_limited_downloader_does_not_retry_other_errors(

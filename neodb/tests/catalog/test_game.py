@@ -202,7 +202,9 @@ class TestSteam:
         monkeypatch.setattr(
             steam_store_limiter, "acquire", lambda timeout: calls.append(timeout)
         )
-        site = SiteManager.get_site_by_url("https://store.steampowered.com/app/620")
+        site = SiteManager.get_site_by_url(
+            "https://store.steampowered.com/app/620", detect_redirection=False
+        )
         assert site is not None
         site.scrape()
         assert len(calls) >= len(STEAM_PREFERRED_LANGS)
@@ -349,7 +351,9 @@ class TestBoardGameGeek:
         monkeypatch.setattr(
             bgg_limiter, "acquire", lambda timeout: calls.append(timeout)
         )
-        site = SiteManager.get_site_by_url("https://boardgamegeek.com/boardgame/167791")
+        site = SiteManager.get_site_by_url(
+            "https://boardgamegeek.com/boardgame/167791", detect_redirection=False
+        )
         assert site is not None
         site.scrape()
         assert len(calls) == 1
