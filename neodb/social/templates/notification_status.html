@@ -1,9 +1,8 @@
 <script>
     (function() {
         const hasCrosspostFailure = {{ has_crosspost_failure|yesno:"true,false" }};
-        const needsPasskey = {{ has_passkeys|yesno:"false,true" }} &&
-            !!window.PublicKeyCredential &&
-            !sessionStorage.getItem('passkey_nudge_dismissed');
+        const needsPasskey = {% if has_passkeys or passkey_closed %}false{% else %}true{% endif %} &&
+            !!window.PublicKeyCredential;
         const hasPending = hasCrosspostFailure || needsPasskey;
         function updateStatus() {
             const dots = document.querySelectorAll('.notification-dot:not(.messages-dot)');

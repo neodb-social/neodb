@@ -19,12 +19,14 @@ from users.models import APIdentity
 
 from journal.models import (
     Collection,
+    ShelfType,
     WrappedDeck,
 )
 from journal.models.wrapped import ALL_HIDDEN, AUDIENCES
 
 from .base import (
     _hidden_people,
+    _members,
     year_range,
 )
 from .aggregates import (
@@ -386,6 +388,31 @@ def open_year() -> int | None:
     """The year whose deck can be made now, if any: the home page links to it while the window is open."""
     year = default_year()
     return year if can_make(year) else None
+
+
+def reminder(owner: APIdentity, year: int) -> dict[str, Any] | None:
+    """The reminder for a member who finished titles in the year and has no deck of it yet; it shows the
+    covers of the latest few."""
+    if WrappedDeck.objects.filter(owner=owner, year=year).exists():
+        return None
+    start, end = year_range(year, ZoneInfo(settings.TIME_ZONE))
+    marks = _members().filter(
+        owner=owner,
+        parent__shelf_type=ShelfType.COMPLETE,
+        created_time__gte=start,
+        created_time__lt=end,
+    )
+    count = marks.count()
+    if not count:
+        return None
+    return {
+        "year": year,
+        "count": count,
+        "covers": [
+            m.item for m in marks.select_related("item").order_by("-created_time")[:4]
+        ],
+        "last": make_window(year)[1] - datetime.timedelta(days=1),
+    }
 
 
 def visitor_level(

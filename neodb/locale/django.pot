@@ -12440,3 +12440,14 @@ msgstr[1] ""
 #, python-brace-format
 msgid "{last} to {date}: {a}. {year} so far: {b}."
 msgstr ""
+
+#: journal/templates/_wrapped_reminder.html:10
+msgid "Your year, in cards"
+msgstr ""
+
+#: journal/templates/_wrapped_reminder.html:12
+#, python-format
+msgid "You finished %(counter)s title in %(year)s."
+msgid_plural "You finished %(counter)s titles in %(year)s."
+msgstr[0] ""
+msgstr[1] ""

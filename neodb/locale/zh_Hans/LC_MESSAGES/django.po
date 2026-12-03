@@ -12493,3 +12493,13 @@ msgstr[0] "%(name)s 在 %(year)d 年至今完成了 %(n)d 部作品。"
 #, python-brace-format
 msgid "{last} to {date}: {a}. {year} so far: {b}."
 msgstr "{last} 年截至{date}：{a} 部；{year} 年至今：{b} 部。"
+
+#: journal/templates/_wrapped_reminder.html:10
+msgid "Your year, in cards"
+msgstr "岁末拾光"
+
+#: journal/templates/_wrapped_reminder.html:12
+#, python-format
+msgid "You finished %(counter)s title in %(year)s."
+msgid_plural "You finished %(counter)s titles in %(year)s."
+msgstr[0] "你在 %(year)s 年标记了 %(counter)s 部作品。"
