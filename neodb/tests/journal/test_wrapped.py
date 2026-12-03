@@ -3570,6 +3570,11 @@ class TestReminder:
         with on(datetime.date(YEAR + 1, 2, 1)):
             assert not self.shown(self.pages[0])
 
+    def test_a_deleted_title_does_not_count(self):
+        Edition.objects.filter(title="Year Book").update(is_deleted=True)
+        with on(datetime.date(YEAR, 12, 1)):
+            assert not self.shown(self.pages[0])
+
     def test_a_closed_reminder_stays_closed_for_the_member(self):
         with on(datetime.date(YEAR, 12, 1)):
             assert self.shown(self.pages[0])

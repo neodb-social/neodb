@@ -25,6 +25,8 @@ from journal.models import (
 from journal.models.wrapped import ALL_HIDDEN, AUDIENCES
 
 from .base import (
+    CATEGORIES,
+    _ctype_categories,
     _hidden_people,
     _members,
     year_range,
@@ -396,11 +398,15 @@ def reminder(owner: APIdentity, year: int) -> dict[str, Any] | None:
     if WrappedDeck.objects.filter(owner=owner, year=year).exists():
         return None
     start, end = year_range(year, ZoneInfo(settings.TIME_ZONE))
+    # the titles the deck counts: not deleted, and in its categories
+    ctypes = [ct for ct, c in _ctype_categories().items() if c in CATEGORIES]
     marks = _members().filter(
         owner=owner,
         parent__shelf_type=ShelfType.COMPLETE,
         created_time__gte=start,
         created_time__lt=end,
+        item__is_deleted=False,
+        item__polymorphic_ctype_id__in=ctypes,
     )
     count = marks.count()
     if not count:
