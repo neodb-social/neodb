@@ -1,6 +1,8 @@
 """Personal search scopes: library (pieces of an item), articles and plain
 posts. Each indexed doc belongs to at most one scope."""
 
+from unittest.mock import patch
+
 import pytest
 from django.test import Client
 
@@ -104,6 +106,27 @@ class TestPersonalSearchScopes:
         body = resp.content.decode()
         assert "Your articles <small>(1)</small>" in body
         assert "Your posts <small>(2)</small>" in body
+
+    def test_post_page_shows_scope_counts(self):
+        self._make_article(title="Counted", body="zzqxyz one")
+        self._make_post("zzqxyz two")
+        resp = self.client.get("/search?c=post&q=zzqxyz")
+        assert resp.status_code == 200
+        assert resp.context["search_scope"] == "post"
+        assert resp.context["scope_counts"] == {"library": 0, "article": 1, "post": 1}
+
+    def test_failed_search_skips_counts(self):
+        with (
+            patch.object(JournalIndex, "count_by_scope", side_effect=AssertionError),
+            patch.object(
+                JournalIndex,
+                "search",
+                return_value=self.index._error_result("down"),
+            ),
+        ):
+            resp = self.client.get("/search?c=library&q=zzqxyz")
+        assert resp.status_code == 200
+        assert "scope_counts" not in resp.context
 
     def test_post_scope_counts_only_plain_posts(self):
         self._make_mark("Marked Book", "zzqxyz mark")

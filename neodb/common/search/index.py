@@ -3,7 +3,7 @@ import re
 from functools import cached_property
 from json import JSONDecodeError
 from time import sleep
-from typing import Iterable, List, Self, cast
+from typing import Iterable, List, Self, Sequence, cast
 
 import httpx
 from django.conf import settings
@@ -450,7 +450,7 @@ class Index:
     ) -> SearchResult:
         return self.search_many([query])[0]
 
-    def search_many(self, queries: list[QueryParser]) -> list[SearchResult]:
+    def search_many(self, queries: Sequence[QueryParser]) -> list[SearchResult]:
         """Run several queries in one request; results keep the query order."""
         params = [q.to_search_params() for q in queries]
         if settings.DEBUG:

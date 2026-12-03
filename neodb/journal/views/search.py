@@ -31,7 +31,9 @@ def search(request: AuthedHttpRequest, scope: str = "library") -> HttpResponse:
             context["items"] = r.items
             Item.prefetch_latest_episodes(r.items)
         context["pagination"] = PageLinksGenerator(r.page, r.pages, request.GET)
-        context["scope_counts"] = index.count_by_scope(
-            query, identity, {scope: r.total}
-        )
+        if not r.error:
+            # the counts wait on the same backend; skip them when it failed
+            context["scope_counts"] = index.count_by_scope(
+                query, identity, {scope: r.total}
+            )
     return render(request, "search_journal.html", context)
