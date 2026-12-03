@@ -260,6 +260,10 @@ class CreditRole(models.TextChoices):
     Imprint = "imprint", _("imprint")
 
 
+CREDIT_NAME_MAX_LENGTH = 1000
+CREDIT_CHARACTER_MAX_LENGTH = 500
+
+
 class ItemCredit(models.Model):
     """Links a person to an item with a role. Person FK is optional --
     when null, the credit is ad-hoc (name only, not linked to a People item)."""
@@ -282,9 +286,12 @@ class ItemCredit(models.Model):
         related_name="credited_items",
     )
     role = models.CharField(_("role"), max_length=100, choices=CreditRole.choices)
-    name = models.CharField(_("name"), max_length=1000)
+    name = models.CharField(_("name"), max_length=CREDIT_NAME_MAX_LENGTH)
     character_name = models.CharField(
-        _("character name"), blank=True, default="", max_length=500
+        _("character name"),
+        blank=True,
+        default="",
+        max_length=CREDIT_CHARACTER_MAX_LENGTH,
     )
     order = models.IntegerField(default=0)
 
@@ -1585,6 +1592,10 @@ class Item(PolymorphicModel):
 
         used_pks: set[int] = set()
         for order, (name, character, person) in enumerate(desired):
+            # jsondata keeps the full text; the row holds only what fits, e.g.
+            # one actor credited with dozens of roles in a revue
+            name = name[:CREDIT_NAME_MAX_LENGTH]
+            character = character[:CREDIT_CHARACTER_MAX_LENGTH]
             candidates = existing_by_key.get(_key(name, person.pk if person else None))
             if candidates:
                 # Prefer the row already carrying this character, so one person
