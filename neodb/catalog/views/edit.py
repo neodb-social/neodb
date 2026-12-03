@@ -24,6 +24,8 @@ from common.utils import discord_send, get_uuid_or_404
 from journal.models import update_journal_for_merged_item_task
 from users.models import User
 
+from ..common import ParseError
+from ..common.downloaders import DownloadError
 from ..forms import CatalogForms
 from ..jobs import people_works
 from ..models import (
@@ -578,7 +580,14 @@ def fetch_episodes_for_season_task(item_uuid, user_id):
         if not season:
             return
         episodes = season.episode_uuids
-        IMDB.fetch_episodes_for_season(season)
+        try:
+            IMDB.fetch_episodes_for_season(season)
+        except (DownloadError, ParseError) as e:
+            # an unreachable IMDB is expected; a ParseError means its markup
+            # changed and the parser needs a look
+            log = logger.warning if isinstance(e, DownloadError) else logger.error
+            log(f"failed to fetch episodes for {season}: {e}")
+            return
         season.log_action({"!fetch_tvepisodes": [episodes, season.episode_uuids]})
 
 

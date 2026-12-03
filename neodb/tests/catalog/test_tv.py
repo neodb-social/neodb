@@ -1,3 +1,4 @@
+import logging
 import re
 from unittest import mock
 
@@ -5,10 +6,16 @@ import pytest
 from django.utils import timezone
 
 from catalog.common import ParseError, SiteManager, use_local_response
+from catalog.common.downloaders import (
+    RESPONSE_NETWORK_ERROR,
+    BasicDownloader,
+    DownloadError,
+)
 from catalog.models import ExternalResource, IdType, Movie, TVEpisode, TVSeason, TVShow
 from catalog.sites import tmdb as tmdb_site
 from catalog.sites.imdb import IMDB
 from catalog.sites.tmdb import TMDB_TVSeason
+from catalog.views.edit import fetch_episodes_for_season_task
 
 
 @pytest.mark.django_db(databases="__all__")
@@ -479,6 +486,35 @@ class TestIMDB:
             ),
         ):
             IMDB.get_episode_list("tt0436992", 4)
+
+    @pytest.mark.parametrize(
+        ("error", "level"),
+        [
+            (
+                lambda d: DownloadError(d),
+                logging.WARNING,
+            ),
+            (
+                lambda d: ParseError(d, "episode label"),
+                logging.ERROR,
+            ),
+        ],
+    )
+    def test_fetch_episodes_task_handles_fetch_errors(
+        self, caplog: pytest.LogCaptureFixture, error, level: int
+    ):
+        season = TVSeason.objects.create(title="Season", season_number=1)
+        downloader = BasicDownloader("https://m.imdb.com/title/tt0436992/")
+        downloader.response_type = RESPONSE_NETWORK_ERROR
+        with (
+            mock.patch.object(
+                IMDB, "fetch_episodes_for_season", side_effect=error(downloader)
+            ),
+            caplog.at_level(logging.WARNING, logger="catalog.views.edit"),
+        ):
+            fetch_episodes_for_season_task(season.uuid, None)
+        records = [r for r in caplog.records if r.name == "catalog.views.edit"]
+        assert [r.levelno for r in records] == [level]
 
     @use_local_response
     def test_fetch_episodes_dummy_fallback(self):
