@@ -65,7 +65,12 @@ from .recommendation import (
     restore_item,
     similar_items,
 )
-from .search.utils import enqueue_fetch, get_fetch_lock, query_index
+from .search.utils import (
+    enqueue_fetch,
+    get_fetch_lock,
+    guest_page_limit,
+    query_index,
+)
 from .sites.fedi import FediverseInstance
 
 PAGE_SIZE = 20
@@ -227,7 +232,7 @@ class Gallery(Schema):
 
 @api.get(
     "/catalog/search",
-    response={200: SearchResult, 400: Result},
+    response={200: SearchResult, 400: Result, 401: Result},
     summary="Search items in catalog",
     auth=None,
     tags=["catalog"],
@@ -242,17 +247,22 @@ def search_item(
 
     unlike the web search, this does not show external results,
     nor does it parse a url to fetch an item. to do that, use /catalog/fetch.
+
+    without authentication, pages past the site's guest page limit return 401.
     """
     query = query.strip()
     if not query:
         return Status(400, {"message": "Invalid query"})
+    page_limit = guest_page_limit(request.user)
+    if page_limit and page > page_limit:
+        return Status(401, {"message": "Login required for more pages"})
     categories = category.value.split(",") if category else None
     exclude_categories = (
         request.user.preference.hidden_categories
         if not categories and request.user.is_authenticated
         else None
     )
-    items, num_pages, count, _, _ = query_index(
+    items, num_pages, count, _, _, _ = query_index(
         query,
         page=page,
         categories=categories,

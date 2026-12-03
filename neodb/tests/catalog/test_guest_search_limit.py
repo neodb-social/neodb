@@ -9,8 +9,8 @@ from common.models import SiteConfig
 from users.models import User
 
 LIMIT = 3
-# items, num_pages, count, facets, q
-EMPTY_RESULT = ([], 500, 0, {}, "book")
+# items, num_pages, count, facets, q, error
+EMPTY_RESULT = ([], 500, 0, {}, "book", None)
 
 
 def assert_login_redirect(response, target: str) -> None:
@@ -75,3 +75,14 @@ class TestGuestSearchPageLimit:
         url = f"/search?c=people&q=tolkien&page={LIMIT + 1}"
         response = Client().get(url)
         assert_login_redirect(response, url)
+
+    def test_api_guest_refused_past_limit(self):
+        with patch("catalog.apis.query_index", return_value=EMPTY_RESULT) as mocked:
+            response = Client().get(f"/api/catalog/search?query=book&page={LIMIT + 1}")
+        assert response.status_code == 401
+        mocked.assert_not_called()
+
+    def test_api_guest_allowed_up_to_limit(self):
+        with patch("catalog.apis.query_index", return_value=EMPTY_RESULT):
+            response = Client().get(f"/api/catalog/search?query=book&page={LIMIT}")
+        assert response.status_code == 200
