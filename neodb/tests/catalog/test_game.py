@@ -6,8 +6,11 @@ import pytest
 import requests
 
 from catalog.common import *
+from catalog.common import downloaders
 from catalog.models import Game, IdType, SiteName
+from catalog.sites.bgg import bgg_limiter
 from catalog.sites.igdb import IGDB, _igdb_post, igdb_limiter
+from catalog.sites.steam import STEAM_PREFERRED_LANGS, steam_store_limiter
 from common.models.misc import MISSING_COVER
 
 
@@ -193,6 +196,19 @@ class TestSteam:
         assert "library_600x900.jpg" in site.resource.metadata["cover_image_url"]
         assert site.resource.cover.name != MISSING_COVER
 
+    def test_store_api_is_rate_limited(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(downloaders, "_mock_mode", True)
+        calls = []
+        monkeypatch.setattr(
+            steam_store_limiter, "acquire", lambda timeout: calls.append(timeout)
+        )
+        site = SiteManager.get_site_by_url(
+            "https://store.steampowered.com/app/620", detect_redirection=False
+        )
+        assert site is not None
+        site.scrape()
+        assert len(calls) >= len(STEAM_PREFERRED_LANGS)
+
 
 @pytest.mark.django_db(databases="__all__")
 class TestItch:
@@ -328,6 +344,19 @@ class TestBoardGameGeek:
         assert site.resource.item.platform == ["boardgame"]
         assert site.resource.item.genre[0] == "Economic"
         assert site.resource.item.designer == ["Jacob Fryxelius"]
+
+    def test_xml_api_is_rate_limited(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(downloaders, "_mock_mode", True)
+        calls = []
+        monkeypatch.setattr(
+            bgg_limiter, "acquire", lambda timeout: calls.append(timeout)
+        )
+        site = SiteManager.get_site_by_url(
+            "https://boardgamegeek.com/boardgame/167791", detect_redirection=False
+        )
+        assert site is not None
+        site.scrape()
+        assert len(calls) == 1
 
 
 @pytest.mark.django_db(databases="__all__")

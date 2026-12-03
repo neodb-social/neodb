@@ -7,13 +7,23 @@ import time
 import uuid
 
 import pytest
+import requests
 from django.conf import settings
 
-from catalog.common.rate_limit import RedisRateLimiter
+from catalog.common import downloaders, rate_limit
+from catalog.common.downloaders import (
+    RESPONSE_INVALID_CONTENT,
+    RESPONSE_QUOTA_EXCEEDED,
+    DownloadError,
+    short_requests,
+)
+from catalog.common.rate_limit import RateLimitedDownloader, RedisRateLimiter
 from catalog.sites.anilist import anilist_limiter
+from catalog.sites.bgg import bgg_limiter
 from catalog.sites.igdb import igdb_limiter
 from catalog.sites.musicbrainz import musicbrainz_limiter
 from catalog.sites.openlibrary import _openlibrary_user_agent, openlibrary_limiter
+from catalog.sites.steam import steam_store_limiter
 from common.models import SiteConfig
 
 
@@ -207,6 +217,123 @@ def test_anilist_limiter_is_singleton() -> None:
     assert a.key == "ratelimit:graphql.anilist.co"
     # The live x-ratelimit-limit header has been serving 30/min.
     assert 1.0 / a.interval <= 0.5
+
+
+def test_bgg_limiter_rate() -> None:
+    assert bgg_limiter.key == "ratelimit:boardgamegeek.com"
+    assert 1.0 / bgg_limiter.interval <= 0.2
+
+
+def test_steam_store_limiter_rate() -> None:
+    assert steam_store_limiter.key == "ratelimit:store.steampowered.com"
+    # stay under about 200 requests per 5-minute window
+    assert 300.0 / steam_store_limiter.interval < 200
+
+
+class _CountingLimiter(RedisRateLimiter):
+    def __init__(self) -> None:
+        super().__init__(key="test:unused", rate=1.0)
+        self.timeouts: list[float] = []
+
+    @property
+    def calls(self) -> int:
+        return len(self.timeouts)
+
+    def acquire(self, timeout: float = 15.0) -> None:
+        self.timeouts.append(timeout)
+
+
+def _response(status: int, headers: dict[str, str] | None = None) -> requests.Response:
+    r = requests.Response()
+    r.status_code = status
+    r._content = b'{"ok": true}'
+    r.headers.update(headers or {})
+    return r
+
+
+def _serve(
+    monkeypatch: pytest.MonkeyPatch, responses: list[requests.Response]
+) -> list[float]:
+    monkeypatch.setattr(
+        downloaders,
+        "request_with_checked_redirects",
+        lambda *args, **kwargs: responses.pop(0),
+    )
+    sleeps: list[float] = []
+    monkeypatch.setattr(rate_limit.time, "sleep", sleeps.append)
+    return sleeps
+
+
+def test_rate_limited_downloader_retries_429_after_retry_after(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleeps = _serve(monkeypatch, [_response(429, {"Retry-After": "7"}), _response(200)])
+    limiter = _CountingLimiter()
+    resp = RateLimitedDownloader("https://example.org/api", limiter).download()
+    assert resp.json() == {"ok": True}
+    assert limiter.calls == 2
+    assert sleeps == [7.0]
+
+
+def test_rate_limited_downloader_caps_retry_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleeps = _serve(
+        monkeypatch, [_response(429, {"Retry-After": "86400"}), _response(200)]
+    )
+    RateLimitedDownloader("https://example.org/api", _CountingLimiter()).download()
+    assert sleeps == [rate_limit._MAX_RETRY_AFTER]
+
+
+def test_rate_limited_downloader_gives_up_after_max_retries(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleeps = _serve(monkeypatch, [_response(429) for _ in range(3)])
+    limiter = _CountingLimiter()
+    with pytest.raises(DownloadError) as exc:
+        RateLimitedDownloader(
+            "https://example.org/api", limiter, max_retries=2, retry_wait=5.0
+        ).download()
+    assert exc.value.response_type == RESPONSE_QUOTA_EXCEEDED
+    assert limiter.calls == 3
+    assert sleeps == [5.0, 5.0]
+
+
+def test_rate_limited_downloader_fails_fast_in_short_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleeps = _serve(monkeypatch, [_response(429), _response(200)])
+    limiter = _CountingLimiter()
+    with short_requests(5.0), pytest.raises(DownloadError) as exc:
+        RateLimitedDownloader("https://example.org/api", limiter).download()
+    assert exc.value.response_type == RESPONSE_QUOTA_EXCEEDED
+    assert limiter.timeouts == [5.0]
+    assert sleeps == []
+
+
+def test_rate_limited_downloader_bounds_retry_in_short_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleeps = _serve(
+        monkeypatch, [_response(429, {"Retry-After": "60"}), _response(200)]
+    )
+    limiter = _CountingLimiter()
+    with short_requests(5.0, retries=2):
+        RateLimitedDownloader("https://example.org/api", limiter).download()
+    assert limiter.timeouts == [5.0, 5.0]
+    assert sleeps == [5.0]
+
+
+def test_rate_limited_downloader_does_not_retry_other_errors(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sleeps = _serve(monkeypatch, [_response(404)])
+    limiter = _CountingLimiter()
+    with pytest.raises(DownloadError) as exc:
+        RateLimitedDownloader("https://example.org/api", limiter).download()
+    assert exc.value.response_type == RESPONSE_INVALID_CONTENT
+    assert limiter.calls == 1
+    assert sleeps == []
 
 
 def test_openlibrary_limiter_is_singleton() -> None:

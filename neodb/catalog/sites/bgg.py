@@ -7,10 +7,15 @@ ref: https://boardgamegeek.com/wiki/page/BGG_XML_API2
 import html
 
 from catalog.common import *
+from catalog.common.rate_limit import RateLimitedDownloader, RedisRateLimiter
 from catalog.models import *
 from catalog.models.game import GameReleaseType
 from common.models import SiteConfig
 from common.models.lang import detect_language
+
+# BGG publishes no XML API rate limit; one request every 5 seconds is the
+# commonly advised pace for batch clients.
+bgg_limiter = RedisRateLimiter(key="ratelimit:boardgamegeek.com", rate=0.2)
 
 
 @SiteManager.register
@@ -33,7 +38,11 @@ class BoardGameGeek(AbstractSite):
         headers = None
         if token := SiteConfig.system.bgg_api_token:
             headers = {**BasicDownloader.headers, "Authorization": f"Bearer {token}"}
-        content = BasicDownloader(api_url, headers=headers).download().xml()
+        content = (
+            RateLimitedDownloader(api_url, bgg_limiter, headers=headers)
+            .download()
+            .xml()
+        )
         items = list(content.xpath("/items/item"))
         if not len(items):
             raise ParseError(scraper=self, field="id")

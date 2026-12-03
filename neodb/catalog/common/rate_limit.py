@@ -38,9 +38,21 @@ from typing import TYPE_CHECKING
 
 import django_rq
 
-from .downloaders import get_mock_mode
+from .downloaders import (
+    RESPONSE_QUOTA_EXCEEDED,
+    BasicDownloader,
+    DownloaderResponse,
+    DownloaderResponse2,
+    MockResponse,
+    _request_limits,
+    get_mock_mode,
+    redact_url,
+)
 
 logger = logging.getLogger(__name__)
+
+# a Retry-After beyond this is not worth holding a worker for
+_MAX_RETRY_AFTER = 120.0
 
 if TYPE_CHECKING:
     from redis.client import Script
@@ -237,3 +249,74 @@ class RedisRateLimiter:
                 )
             return
         await asyncio.sleep(wait)
+
+
+def _retry_after_seconds(
+    resp: DownloaderResponse | DownloaderResponse2 | MockResponse | None,
+    default: float,
+    cap: float,
+) -> float:
+    value = getattr(resp, "headers", {}).get("Retry-After")
+    try:
+        wait = float(value) if value else default
+    except ValueError:
+        wait = default
+    return min(max(wait, 0.0), cap)
+
+
+class RateLimitedDownloader(BasicDownloader):
+    """BasicDownloader that takes a ``limiter`` slot before every request.
+
+    A 429 can still come back when the limiter fell open or another client
+    shares our egress IP, so it is retried up to ``max_retries`` times after
+    ``Retry-After`` (or ``retry_wait`` seconds). The budget is small on
+    purpose: against a host that keeps refusing, every item of a batch
+    import pays it.
+
+    ``rate_limit_timeout`` is how long :meth:`RedisRateLimiter.acquire` may
+    wait for a slot; it is distinct from BasicDownloader's HTTP ``timeout``.
+    Inside a ``short_requests()`` block the slot wait, the retry sleep and
+    the number of attempts all stay within its caps, so a linked fetch made
+    on behalf of another one fails fast instead of holding its caller.
+    """
+
+    def __init__(
+        self,
+        url: str,
+        limiter: RedisRateLimiter,
+        headers: dict | None = None,
+        timeout: float | None = None,
+        *,
+        rate_limit_timeout: float = 120.0,
+        max_retries: int = 1,
+        retry_wait: float = 30.0,
+    ):
+        super().__init__(url, headers=headers, timeout=timeout)
+        self.limiter = limiter
+        self.rate_limit_timeout = rate_limit_timeout
+        self.max_retries = max_retries
+        self.retry_wait = retry_wait
+
+    def _download(
+        self, url: str
+    ) -> tuple[DownloaderResponse | DownloaderResponse2 | MockResponse | None, int]:
+        slot_wait, max_retries, max_sleep = (
+            self.rate_limit_timeout,
+            self.max_retries,
+            _MAX_RETRY_AFTER,
+        )
+        limits = _request_limits.get()
+        if limits:
+            slot_wait = min(slot_wait, limits[0])
+            max_retries = min(max_retries, max(limits[1] - 1, 0))
+            max_sleep = min(max_sleep, limits[0])
+        attempt = 0
+        while True:
+            self.limiter.acquire(timeout=slot_wait)
+            resp, response_type = super()._download(url)
+            if response_type != RESPONSE_QUOTA_EXCEEDED or attempt >= max_retries:
+                return resp, response_type
+            wait = _retry_after_seconds(resp, self.retry_wait, max_sleep)
+            logger.warning(f"rate limited by {redact_url(url)}, retry in {wait:.0f}s")
+            time.sleep(wait)
+            attempt += 1
