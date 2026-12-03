@@ -175,4 +175,5 @@ urlpatterns = [
         announcements,
         name="announcements",
     ),
+    path("notice/<str:notice>/close", close_notice_view, name="close_notice"),
 ]

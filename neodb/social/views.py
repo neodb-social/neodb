@@ -32,6 +32,7 @@ from takahe.utils import Takahe
 
 from .templatetags.social_posts import PUBLIC_VISIBILITIES
 from users.models import APIdentity
+from users.notices import notice_closed
 
 PAGE_SIZE = 10
 MAX_UNREAD_DISPLAY = 99
@@ -459,6 +460,7 @@ def unread_notifications_status(request):
         has_unread = False
         has_unread_messages = False
         has_crosspost_failure = False
+        passkey_closed = True
     else:
         has_unread = (
             Takahe.get_events(request.user.identity.pk, _all_notification_types)
@@ -469,6 +471,7 @@ def unread_notifications_status(request):
         has_crosspost_failure = CrosspostRetry.objects.filter(
             user=request.user
         ).exists()
+        passkey_closed = notice_closed(request.user, "passkey")
     return render(
         request,
         "notification_status.html",
@@ -476,5 +479,6 @@ def unread_notifications_status(request):
             "has_unread": has_unread,
             "has_unread_messages": has_unread_messages,
             "has_crosspost_failure": has_crosspost_failure,
+            "passkey_closed": passkey_closed,
         },
     )

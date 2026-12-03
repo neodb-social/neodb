@@ -2,7 +2,7 @@ import json
 
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import BadRequest
-from django.http import Http404, HttpResponseRedirect
+from django.http import Http404, HttpResponse, HttpResponseRedirect
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils.translation import gettext as _
@@ -17,6 +17,7 @@ from common.utils import (
 from takahe.utils import Takahe
 
 from ..models import APIdentity
+from ..notices import NOTICES, close_notice
 from .account import *
 from .data import *
 from common.validators import get_safe_referer_url
@@ -164,6 +165,16 @@ def mark_announcements_read(request: AuthedHttpRequest):
     Takahe.mark_announcements_seen(request.user)
     referer = get_safe_referer_url(request)
     return HttpResponseRedirect(referer)
+
+
+@login_required
+@require_http_methods(["POST"])
+def close_notice_view(request: AuthedHttpRequest, notice: str):
+    if notice not in NOTICES:
+        raise Http404
+    close_notice(request.user, notice)
+    # empty, for the htmx swap that removes the notice
+    return HttpResponse()
 
 
 def announcements(request):

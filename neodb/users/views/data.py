@@ -70,6 +70,7 @@ from takahe.models import InboxMessage
 from takahe.utils import Takahe
 from users.models import Task, User
 from users.models.webhook import has_live_token, remove_webhook
+from users.notices import notice_closed
 
 from common.utils import AuthedHttpRequest
 
@@ -741,7 +742,14 @@ def crossposts(request):
             if item_id in items:
                 setattr(piece, "item", items[item_id])
         retry.reauth_url = _crosspost_reauth_url(request.user, retry.platform)
-    return render(request, "users/crossposts.html", {"retries": retries})
+    return render(
+        request,
+        "users/crossposts.html",
+        {
+            "retries": retries,
+            "passkey_closed": notice_closed(request.user, "passkey"),
+        },
+    )
 
 
 @login_required

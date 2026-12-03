@@ -1,0 +1,31 @@
+{% load i18n %}
+{% load thumb %}
+{% if remind %}
+  <section class="wr-remind" id="wr-remind" aria-labelledby="wr-remind-h">
+    <div class="wr-remind-covers" aria-hidden="true">
+      {% for item in remind.covers %}<img src="{{ item.cover|thumb:'normal' }}" alt="" loading="lazy">{% endfor %}
+    </div>
+    <div class="wr-remind-text">
+      <p class="dc-eyebrow">{% blocktranslate with year=remind.year %}{{ year }} annual summary{% endblocktranslate %}</p>
+      <h2 id="wr-remind-h">{% trans "Your year, in cards" %}</h2>
+      <p>
+        {% blocktranslate with year=remind.year count counter=remind.count %}You finished {{ counter }} title in {{ year }}.{% plural %}You finished {{ counter }} titles in {{ year }}.{% endblocktranslate %}
+        {% blocktranslate with year=remind.year date=remind.last|date:"DATE_FORMAT" %}Make your {{ year }} cards by {{ date }}.{% endblocktranslate %}
+      </p>
+      <a class="wr-pill primary"
+         href="{% url 'journal:wrapped' remind.year %}">
+        <i class="fa-solid fa-wand-magic-sparkles"></i> {% blocktranslate with year=remind.year %}Make my {{ year }} cards{% endblocktranslate %}
+      </a>
+    </div>
+    <span class="wr-remind-year" aria-hidden="true">{{ remind.year }}</span>
+    <button class="wr-remind-close"
+            type="button"
+            title="{% trans 'Dismiss' %}"
+            aria-label="{% trans 'Dismiss' %}"
+            hx-post="{% url 'users:close_notice' 'wrapped' %}"
+            hx-target="#wr-remind"
+            hx-swap="delete">
+      <i class="fa-solid fa-xmark"></i>
+    </button>
+  </section>
+{% endif %}

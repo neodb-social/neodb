@@ -4,6 +4,7 @@
 {% load thumb %}
 {% load duration %}
 {% load discover %}
+{% load wrapped %}
 {% get_current_language as LANGUAGE_CODE %}
 <!DOCTYPE html>
 <html lang="{{ LANGUAGE_CODE }}" class="discover-page nav-page-discover">
@@ -61,6 +62,7 @@
           </details>
         </section>
       {% endif %}
+      {% wrapped_reminder %}
       {% if not request.user.is_authenticated %}
         <section class="dc-hero" id="hero">
           <div class="dc-hero-copy">
