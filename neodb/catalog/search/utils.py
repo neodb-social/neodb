@@ -14,6 +14,7 @@ from catalog.common import (
     DownloadError,
     SiteManager,
 )
+from common.models import SiteConfig
 from common.sentry import count as sentry_count
 from common.sentry import url_domain
 from takahe.search import search_by_ap_url
@@ -23,6 +24,17 @@ from ..models import Edition, Item, TVSeason
 from .index import CatalogIndex, CatalogQueryParser
 
 logger = logging.getLogger(__name__)
+
+
+def guest_page_limit(user) -> int:
+    """Last result page an anonymous visitor may open, 0 when uncapped.
+
+    Deep pagination is expensive to serve, so crawlers are held to the
+    configured page while signed-in users keep the full result set.
+    """
+    if user.is_authenticated:
+        return 0
+    return SiteConfig.system.guest_search_max_pages
 
 
 def query_index(
@@ -39,7 +51,7 @@ def query_index(
         or (isinstance(keywords, str) and len(keywords) < 2)
         or len(keywords) > 100
     ):
-        return [], 0, 0, {}, keywords
+        return [], 0, 0, {}, keywords, None
     args = {}
     if categories:
         args["filter_categories"] = categories
@@ -49,7 +61,7 @@ def query_index(
         args["page_size"] = per_page
     q = CatalogQueryParser(keywords, page, **args)
     if not q:
-        return [], 0, 0, {}, keywords
+        return [], 0, 0, {}, keywords, None
     index = CatalogIndex.instance()
     r = index.search(q)
     keys = {}
@@ -112,7 +124,7 @@ def query_index(
         urls = list(set(cache.get(cache_key, []) + urls))
         cache.set(cache_key, urls, timeout=300)
 
-    return items, r.pages, r.total, r.facet_by_category, q.q
+    return items, r.pages, r.total, r.facet_by_category, q.q, r.error
 
 
 # Hold a url briefly when its fetch is enqueued, then extend to the long TTL

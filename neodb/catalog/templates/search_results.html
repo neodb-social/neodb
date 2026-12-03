@@ -29,15 +29,19 @@
             {% for item in items %}
               {% include "_list_item.html" %}
             {% empty %}
-              <p class="caveat">
-                {% trans "No items matching your search query." %}
-                {% blocktrans %}If you have URL from one of these sites, please put the full URL (e.g. <code>https://www.imdb.com/title/tt2513074/</code>) to the search box and press Enter.{% endblocktrans %}
-                <br>
-                {% for site in sites %}
-                  {% trans site %}
-                  {% if not forloop.last %}/{% endif %}
-                {% endfor %}
-              </p>
+              {% if search_error %}
+                <p class="caveat">{% trans "Search is temporarily unavailable. Please try again later." %}</p>
+              {% else %}
+                <p class="caveat">
+                  {% trans "No items matching your search query." %}
+                  {% blocktrans %}If you have URL from one of these sites, please put the full URL (e.g. <code>https://www.imdb.com/title/tt2513074/</code>) to the search box and press Enter.{% endblocktrans %}
+                  <br>
+                  {% for site in sites %}
+                    {% trans site %}
+                    {% if not forloop.last %}/{% endif %}
+                  {% endfor %}
+                </p>
+              {% endif %}
             {% endfor %}
           </div>
           {% if request.GET.q and request.user.is_authenticated %}
