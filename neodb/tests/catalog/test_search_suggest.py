@@ -313,6 +313,9 @@ class TestSearchSuggestView:
             "q=https%3A%2F%2Fexample.org%2Fx",
             "q=thr&c=journal",
             "q=thr&c=timeline",
+            "q=thr&c=library",
+            "q=thr&c=article",
+            "q=thr&c=post",
             "q=",
         ],
     )

@@ -8,7 +8,7 @@
   <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{{ site_name }} - {% trans "Activities from those you follow" %}</title>
+    <title>{{ site_name }} - {{ request.GET.q }} - {% trans "Search results" %}</title>
     {% include "common_libs.html" %}
   </head>
   <body>
@@ -17,7 +17,7 @@
       <div class="grid__main">
         {% include "search_header.html" %}
         <div class="feed">
-          <div hx-get="{% url 'social:search_data' %}?q={{ request.GET.q }}"
+          <div hx-get="{% url 'social:search_data' %}?q={{ request.GET.q|urlencode }}"
                hx-trigger="intersect once delay:0.1s"
                hx-swap="outerHTML">
             <i class="fa-solid fa-compact-disc fa-spin loading"></i>

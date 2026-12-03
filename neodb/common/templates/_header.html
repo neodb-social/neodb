@@ -58,10 +58,13 @@
             {% endif %}
             <option {% if request.GET.c == 'people' or '/person/' in request.path or '/organization/' in request.path %}selected{% endif %}
                     value="people">{% trans "People & organizations" %}</option>
-            <option {% if request.GET.c == 'journal' %}selected{% endif %}
-                    value="journal">{% trans "Journal" %}</option>
-            <option {% if request.GET.c == 'timeline' %}selected{% endif %}
-                    value="timeline">{% trans "Posts" %}</option>
+            {% if request.user.is_authenticated %}
+              <option {% if request.GET.c == 'library' %}selected{% endif %}
+                      value="library">{% trans "Your library" %}</option>
+              <option {% if request.GET.c == 'article' %}selected{% endif %}
+                      value="article">{% trans "Your articles" %}</option>
+              <option {% if request.GET.c == 'post' %}selected{% endif %} value="post">{% trans "Your posts" %}</option>
+            {% endif %}
           </select>
           <input type="submit" value="" class="fa-solid" />
         </form>
@@ -173,8 +176,12 @@
   <script>
 function _search_cat_change(){
   var val = $('.nav-search select').val();
-  if (['journal', 'timeline'].includes(val)) {
+  if (val === 'library') {
     $('#q').attr('placeholder', "{% trans 'Title or content  category:tv  status:complete  rating:8..10  date:2021-09-11..2022-02' %}");
+  } else if (val === 'article') {
+    $('#q').attr('placeholder', "{% trans 'Title or content  tag:scifi  date:2021-09-11..2022-02' %}");
+  } else if (val === 'post') {
+    $('#q').attr('placeholder', "{% trans 'Content  date:2021-09-11..2022-02' %}");
   } else if (val === 'people') {
     $('#q').attr('placeholder', "{% trans 'Name of a person or company' %}");
   } else {
@@ -214,7 +221,7 @@ _search_cat_change();
 $('.nav-search form[role=search]').on('submit', function (e) {
   var q = ($('#q').val() || '').trim();
   var c = $('.nav-search select[name=c]').val();
-  if (c === 'journal' || c === 'timeline') return;
+  if (['library', 'article', 'post'].includes(c)) return;
   if (!/^https?:\/\//i.test(q)) return;
   e.preventDefault();
   var form = document.getElementById('fetch-url-form');

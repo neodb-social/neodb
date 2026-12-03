@@ -2324,16 +2324,6 @@ msgstr ""
 msgid "People & organizations"
 msgstr ""
 
-#: catalog/templates/search_header.html:82
-#: catalog/templates/search_header.html:84
-msgid "Your journal"
-msgstr ""
-
-#: catalog/templates/search_header.html:88
-#: catalog/templates/search_header.html:90
-msgid "Your timeline"
-msgstr ""
-
 #: catalog/templates/search_header.html:97
 #: journal/templates/add_to_collection.html:14
 msgid "Save as dynamic collection"
@@ -4040,10 +4030,6 @@ msgstr ""
 
 #: common/templates/_header.html:34
 msgid "All items"
-msgstr ""
-
-#: common/templates/_header.html:62
-msgid "Journal"
 msgstr ""
 
 #: common/templates/_header.html:102
@@ -12439,4 +12425,31 @@ msgstr[1] ""
 #: journal/wrapped/text.py:290
 #, python-brace-format
 msgid "{last} to {date}: {a}. {year} so far: {b}."
+msgstr ""
+
+#: catalog/templates/search_header.html:87
+#: catalog/templates/search_header.html:89 common/templates/_header.html:63
+msgid "Your library"
+msgstr ""
+
+#: catalog/templates/search_header.html:94
+#: catalog/templates/search_header.html:96 common/templates/_header.html:65
+msgid "Your articles"
+msgstr ""
+
+#: catalog/templates/search_header.html:101
+#: catalog/templates/search_header.html:103 common/templates/_header.html:67
+msgid "Your posts"
+msgstr ""
+
+#: journal/templates/search_journal.html:29
+msgid "No articles matching your search query."
+msgstr ""
+
+#: common/templates/_header.html:183
+msgid "Title or content  tag:scifi  date:2021-09-11..2022-02"
+msgstr ""
+
+#: common/templates/_header.html:185
+msgid "Content  date:2021-09-11..2022-02"
 msgstr ""

@@ -15,7 +15,7 @@ from rq import Retry
 from catalog.models import Item, item_categories
 from common.models import int_, uniq
 from common.search import Index, QueryParser, SearchResult
-from common.search.index import TYPESENSE_ERRORS
+from common.search.index import TYPESENSE_ERRORS, _backtick
 from takahe.models import Identity as TakaheIdentity
 from takahe.models import Post
 from takahe.utils import Takahe
@@ -31,6 +31,10 @@ if TYPE_CHECKING:
 # ``from journal.models import …`` here would deadlock. The handful of
 # inline ``from journal.models import …`` calls below are deliberate
 # circular-import workarounds, not laziness.
+
+PERSONAL_SEARCH_SCOPES = ("library", "article", "post")
+# old ``c=`` values, kept for links and bookmarks
+PERSONAL_SEARCH_SCOPE_ALIASES = {"journal": "library", "timeline": "post"}
 
 _PIECE_INDEX_QUEUE = "import"
 _PIECE_INDEX_RETRY_INTERVALS = [30, 120, 300]
@@ -190,6 +194,28 @@ class JournalQueryParser(QueryParser):
             return int(start.timestamp()), int(end.timestamp()) - 1
         except ValueError:
             return 0, 0
+
+    def filter_by_scope(self, scope: str):
+        """Limit to one personal search scope; each doc is in at most one."""
+        match scope:
+            case "library":
+                # a collection hit shows the collection itself, so one
+                # with no members still belongs here
+                self.filter_by.setdefault("_", []).append(
+                    f"(item_id:>0 || piece_class:{_backtick('Collection')})"
+                )
+                # posts orphaned by a shelf change carry item fields too;
+                # r.items would dedup them, but total and pagination must
+                # not inflate
+                self.exclude("piece_class", "Post")
+            case "article" | "post":
+                # AND with a ``type:`` filter on piece_class, not replace it
+                cls = "Article" if scope == "article" else "Post"
+                self.filter_by.setdefault("_", []).append(
+                    f"piece_class:{_backtick(cls)}"
+                )
+            case _:
+                raise ValueError(f"unknown search scope {scope}")
 
     def filter_by_owner(self, owner: APIdentity):
         self.filter("owner_id", owner.pk)
@@ -560,3 +586,25 @@ class JournalIndex(Index):
     ) -> JournalSearchResult:
         r = super().search(query)
         return r  # type:ignore
+
+    def count_by_scope(
+        self, query: str, owner: APIdentity, known: dict[str, int] | None = None
+    ) -> dict[str, int]:
+        """Hit count of an owner's query in each personal search scope;
+        ``known`` holds counts the caller already has."""
+        counts = dict(known or {})
+        queries: dict[str, JournalQueryParser] = {}
+        for scope in PERSONAL_SEARCH_SCOPES:
+            if scope in counts:
+                continue
+            q = JournalQueryParser(query, page_size=1)
+            q.filter_by_owner(owner)
+            q.filter_by_scope(scope)
+            if q:
+                queries[scope] = q
+            else:
+                counts[scope] = 0
+        if queries:
+            results = self.search_many(list(queries.values()))
+            counts.update(zip(queries.keys(), (r.total for r in results)))
+        return counts

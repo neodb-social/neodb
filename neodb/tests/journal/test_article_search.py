@@ -1,19 +1,18 @@
-"""Regression tests for the ``item_id > 0`` gate in journal search that
-silently dropped Articles for any query missing ``type:article`` — including
-the tag chips that link from ``/article/<uuid>`` to
-``/search?c=journal&q=tag:"<title>"``."""
+"""Personal search scopes: library (pieces of an item), articles and plain
+posts. Each indexed doc belongs to at most one scope."""
 
 import pytest
 from django.test import Client
 
 from catalog.models import Edition
-from journal.models import Article, Mark, ShelfType
+from journal.models import Article, Collection, Mark, ShelfType
 from journal.search import JournalIndex
+from takahe.utils import Takahe
 from users.models import User
 
 
 @pytest.mark.django_db(databases="__all__")
-class TestArticleJournalSearch:
+class TestPersonalSearchScopes:
     @pytest.fixture(autouse=True)
     def setup_data(self):
         self.index = JournalIndex.instance()
@@ -32,61 +31,111 @@ class TestArticleJournalSearch:
             visibility=0,
         )
 
+    def _make_mark(self, title, comment):
+        book = Edition.objects.create(title=title)
+        Mark(self.identity, book).update(ShelfType.WISHLIST, comment, None, [], 0)
+        return book
+
+    def _make_post(self, content):
+        post = Takahe.post(self.identity.pk, content, Takahe.Visibilities.public)
+        assert post
+        self.index.replace_posts([post])
+        return post
+
     def test_tag_search_surfaces_article(self):
-        """The tag chips on /article/<uuid> link at
-        ``/search?c=journal&q=tag:"foo"``. Before the fix, this gate
-        excluded articles via ``item_id > 0`` and returned nothing."""
         article = self._make_article(
             title="Findable Article",
             body="indexable body content",
             tags=["draftnote"],
         )
-        resp = self.client.get('/search?c=journal&q=tag:"draftnote"')
+        resp = self.client.get('/search?c=article&q=tag:"draftnote"')
         assert resp.status_code == 200
         body = resp.content.decode()
         assert "Findable Article" in body
         assert article.url in body
 
-    def test_free_text_search_surfaces_article(self):
-        """Free-text journal search must also return articles, not just
-        item-keyed pieces."""
-        article = self._make_article(
-            title="Unique Article Title",
-            body="zzqxyz this body has a uniquely findable token",
-        )
-        resp = self.client.get("/search?c=journal&q=zzqxyz")
+    def test_article_scope_excludes_items(self):
+        article = self._make_article(title="Type Filtered", body="alpha beta")
+        self._make_mark("Some Book", "alpha beta gamma")
+        resp = self.client.get("/search?c=article&q=alpha")
         assert resp.status_code == 200
         body = resp.content.decode()
         assert article.url in body
-
-    def test_type_article_filter_still_works(self):
-        """``type:article`` should keep working unchanged."""
-        a1 = self._make_article(title="Type Filtered", body="alpha beta")
-        # An item-keyed Mark should NOT appear when filtering by article.
-        book = Edition.objects.create(title="Some Book")
-        Mark(self.identity, book).update(
-            ShelfType.WISHLIST, "alpha beta gamma", None, [], 0
-        )
-        resp = self.client.get("/search?c=journal&q=type:article alpha")
-        assert resp.status_code == 200
-        body = resp.content.decode()
-        assert a1.url in body
-        # The mark's catalog item shouldn't appear in the article-only view.
         assert "Some Book" not in body
 
-    def test_search_renders_article_teaser_partial(self):
-        """Results should reuse ``_article_teaser.html`` so the rendering
-        matches the timeline (title link + display_summary + word count)."""
-        article = self._make_article(
-            title="Teaser-rendered",
-            body="word " * 50,  # 50 words for predictable word_count
-            tags=["t1"],
-        )
-        resp = self.client.get('/search?c=journal&q=tag:"t1"')
+    def test_library_scope_excludes_articles(self):
+        article = self._make_article(title="Type Filtered", body="alpha beta")
+        self._make_mark("Some Book", "alpha beta gamma")
+        resp = self.client.get("/search?c=library&q=alpha")
         assert resp.status_code == 200
         body = resp.content.decode()
-        # _article_teaser.html renders the title inside an <h4> with an
-        # <a> to the article URL — pin both so the include path can't
-        # silently regress to bespoke markup.
+        assert "Some Book" in body
+        assert article.url not in body
+
+    def test_library_scope_keeps_empty_collection(self):
+        collection = Collection.objects.create(
+            owner=self.identity, title="Zzqxyz shelf of nothing", visibility=0
+        )
+        self.index.replace_pieces([collection.pk])
+        counts = self.index.count_by_scope("zzqxyz", self.identity)
+        assert counts == {"library": 1, "article": 0, "post": 0}
+
+    def test_search_renders_article_teaser_partial(self):
+        """Results reuse ``_article_teaser.html`` so the rendering matches
+        the timeline (title link + display_summary + word count)."""
+        article = self._make_article(
+            title="Teaser-rendered",
+            body="word " * 50,
+            tags=["t1"],
+        )
+        resp = self.client.get('/search?c=article&q=tag:"t1"')
+        assert resp.status_code == 200
+        body = resp.content.decode()
         assert f'href="{article.url}"' in body
         assert "Teaser-rendered" in body
+
+    def test_chips_show_count_of_each_scope(self):
+        self._make_article(title="Counted", body="zzqxyz one")
+        self._make_mark("Counted Book", "zzqxyz two")
+        self._make_post("zzqxyz three")
+        self._make_post("zzqxyz four")
+        resp = self.client.get("/search?c=library&q=zzqxyz")
+        assert resp.context["scope_counts"] == {"library": 1, "article": 1, "post": 2}
+        body = resp.content.decode()
+        assert "Your articles <small>(1)</small>" in body
+        assert "Your posts <small>(2)</small>" in body
+
+    def test_post_scope_counts_only_plain_posts(self):
+        self._make_mark("Marked Book", "zzqxyz mark")
+        self._make_article(title="An article", body="zzqxyz article")
+        self._make_post("zzqxyz plain")
+        counts = self.index.count_by_scope("zzqxyz", self.identity)
+        assert counts == {"library": 1, "article": 1, "post": 1}
+
+    def test_type_filter_applies_in_every_scope(self):
+        self._make_article(title="An article", body="zzqxyz article")
+        self._make_post("zzqxyz plain")
+        counts = self.index.count_by_scope("zzqxyz type:review", self.identity)
+        assert counts == {"library": 0, "article": 0, "post": 0}
+        counts = self.index.count_by_scope("type:article", self.identity)
+        assert counts == {"library": 0, "article": 1, "post": 0}
+
+    def test_post_search_data_returns_plain_posts_only(self):
+        self._make_mark("Marked Book", "zzqxyz mark comment")
+        post = self._make_post("zzqxyz plain post")
+        resp = self.client.get("/timeline/search_data?q=zzqxyz&lastpage=0")
+        assert resp.status_code == 200
+        events = resp.context["events"]
+        assert [e.pk for e in events] == [post.pk]
+
+    def test_old_journal_link_for_articles_redirects_to_article_scope(self):
+        article = self._make_article(title="Old link", body="alpha beta")
+        resp = self.client.get("/search?c=journal&q=type:article alpha", follow=True)
+        assert resp.redirect_chain[0][0].startswith("/search?c=article&")
+        assert article.url in resp.content.decode()
+
+    @pytest.mark.parametrize("old, new", [("journal", "library"), ("timeline", "post")])
+    def test_old_scope_names_redirect(self, old, new):
+        resp = self.client.get(f'/search?c={old}&q=tag:"x"&page=2')
+        assert resp.status_code == 302
+        assert resp["Location"] == f"/search?c={new}&q=tag%3A%22x%22&page=2"

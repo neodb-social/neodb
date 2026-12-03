@@ -186,7 +186,13 @@ def world(request):
 @login_required
 def search(request):
     user = request.user
-    data = {"unread": _unread_count(user)}
+    data = {
+        "unread": _unread_count(user),
+        "search_scope": "post",
+        "scope_counts": JournalIndex.instance().count_by_scope(
+            request.GET.get("q", default=""), user.identity
+        ),
+    }
     return render(request, "search_feed.html", data)
 
 
@@ -197,7 +203,7 @@ def search_data(request):
     page = int_(request.GET.get("lastpage")) + 1
     q = JournalQueryParser(request.GET.get("q", default=""), page, page_size=PAGE_SIZE)
     q.filter_by_owner(request.user.identity)
-    q.filter("post_id", ">0")
+    q.filter_by_scope("post")
     q.sort(["created:desc"])
     index = JournalIndex.instance()
     if q:

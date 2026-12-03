@@ -26,6 +26,7 @@ from journal.jobs.list_sync import extract_items_url
 from journal.models import Collection, Note, Review, Shelf, Tag
 from journal.models.mark import Mark
 from journal.models.rating import Rating
+from journal.search import PERSONAL_SEARCH_SCOPE_ALIASES, PERSONAL_SEARCH_SCOPES
 from users.views import query_identity
 
 from ..common.sites import AbstractSite, SiteManager
@@ -287,7 +288,8 @@ def search_suggest(request):
     keywords = request.GET.get("q", default="").strip()
     if (
         not keywords
-        or category in ("journal", "timeline")
+        or category in PERSONAL_SEARCH_SCOPES
+        or category in PERSONAL_SEARCH_SCOPE_ALIASES
         or re.match(r"^[@＠]|^https?://", keywords)
     ):
         return HttpResponse("")

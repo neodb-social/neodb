@@ -1,3 +1,15 @@
-from .index import JournalIndex, JournalQueryParser, JournalSearchResult
+from .index import (
+    PERSONAL_SEARCH_SCOPE_ALIASES,
+    PERSONAL_SEARCH_SCOPES,
+    JournalIndex,
+    JournalQueryParser,
+    JournalSearchResult,
+)
 
-__all__ = ["JournalIndex", "JournalQueryParser", "JournalSearchResult"]
+__all__ = [
+    "PERSONAL_SEARCH_SCOPE_ALIASES",
+    "PERSONAL_SEARCH_SCOPES",
+    "JournalIndex",
+    "JournalQueryParser",
+    "JournalSearchResult",
+]
