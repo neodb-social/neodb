@@ -17,12 +17,12 @@ from django.utils import timezone
 from tqdm import tqdm
 
 from catalog.common.sites import SiteManager
+from catalog.jobs.index_catchup import catchup_catalog_index
 from catalog.models import (
     Edition,
     ExternalResource,
     IdType,
     Item,
-    ItemCredit,
     People,
     Podcast,
     PodcastEpisode,
@@ -631,52 +631,20 @@ class Command(SiteCommand):
             self.stdout.write(self.style.ERROR("--hour parameter is required"))
             return
         cutoff_time = timezone.now() - timedelta(hours=hours)
-        # deleted and merged items are kept: soft delete and merge both save,
-        # and update_index() drops their docs (People included, via dispatch)
-        items = Item.objects.filter(edited_time__gte=cutoff_time).order_by("pk")
-        total_count = items.count()
-        self.stdout.write(f"Found {total_count} items edited since: {cutoff_time}")
-        indexed = removed = errors = 0
-        with tqdm(total=total_count, desc="Updating index") as pbar:
-            for item in items.iterator():
-                try:
-                    item.update_index()
-                    if item.is_deleted or item.merged_to_item_id:
-                        removed += 1
-                    else:
-                        indexed += 1
-                except Exception as e:
-                    errors += 1
-                    logger.error(f"Error updating index for item {item.pk}: {e}")
-                pbar.update(1)
-        self.stdout.write(
-            f"{indexed} items indexed, {removed} removed, {errors} errors."
-        )
-        # credit_count in a people doc changes when credits are linked or
-        # moved, which saves neither the person nor any timestamped row, so
-        # refresh people credited on items edited in the window, and people
-        # that took over credits from a person merged in the window
-        credited = (
-            ItemCredit.objects.filter(
-                item__edited_time__gte=cutoff_time, person__isnull=False
+        self.stdout.write(f"Updating items edited since: {cutoff_time}")
+        with tqdm(desc="Updating index") as pbar:
+            r = catchup_catalog_index(
+                cutoff_time,
+                batch_size=batch_size,
+                progress=lambda _, n: pbar.update(n),
             )
-            .exclude(person__edited_time__gte=cutoff_time)
-            .values_list("person_id", flat=True)
-        )
-        merge_targets = (
-            People.objects.filter(merged_from_items__edited_time__gte=cutoff_time)
-            .exclude(edited_time__gte=cutoff_time)
-            .values_list("pk", flat=True)
-        )
-        person_ids = sorted(set(credited) | set(merge_targets))
-        people_index = PeopleIndex.instance()
-        for i in tqdm(range(0, len(person_ids), batch_size), desc="Updating people"):
-            try:
-                people_index.replace_people(person_ids[i : i + batch_size])
-            except Exception as e:
-                logger.error(f"Error updating people index: {e}")
+        c = r.counts
         self.stdout.write(
-            f"{len(person_ids)} credited or merge-target people refreshed."
+            f"{c['indexed']} items indexed, {c['removed']} removed, "
+            f"{c['errors']} errors."
+        )
+        self.stdout.write(
+            f"{c['people refreshed']} credited or merge-target people refreshed."
         )
 
     # Item-side IdTypes whose scrapers emit People entries in related_resources.

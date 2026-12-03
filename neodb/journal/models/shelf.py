@@ -383,6 +383,7 @@ class ShelfMember(ListMember):
         unique_together = [["owner", "item"]]
         indexes = [
             models.Index(fields=["parent_id", "visibility", "created_time"]),
+            models.Index(fields=["edited_time"], name="shelfmember_edited_time_idx"),
         ]
 
     @property

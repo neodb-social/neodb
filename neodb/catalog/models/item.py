@@ -482,7 +482,8 @@ class Item(PolymorphicModel):
 
     class Meta:
         indexes = [
-            models.Index(fields=["primary_lookup_id_type", "primary_lookup_id_value"])
+            models.Index(fields=["primary_lookup_id_type", "primary_lookup_id_value"]),
+            models.Index(fields=["edited_time"], name="item_edited_time_idx"),
         ]
 
     def is_deletable(self):

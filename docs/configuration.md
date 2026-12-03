@@ -141,7 +141,7 @@ Rebuild search index
 neodb-manage catalog idx-rebuild
 ```
 
-There are [more commands](usage/catalog.md) available to manage the catalog; also take a look at [Manage Accounts](accounts.md) to learn how to create an admin/staff account, create an invitation code and more.
+There are [more commands](usage/catalog.md) available to manage the catalog, and [commands for the journal index](usage/journal.md); also take a look at [Manage Accounts](accounts.md) to learn how to create an admin/staff account, create an invitation code and more.
 
 
 ## Run PostgreSQL/Redis/Typesense without Docker

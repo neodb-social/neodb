@@ -103,6 +103,7 @@ class Note(Content):
         indexes = [
             models.Index(fields=["owner", "item", "created_time"]),
             models.Index(fields=["remote_id"], name="note_remote_id_idx"),
+            models.Index(fields=["edited_time"], name="note_edited_time_idx"),
         ]
 
     @property

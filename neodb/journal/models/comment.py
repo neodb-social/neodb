@@ -26,6 +26,7 @@ class Comment(Content):
     class Meta:
         indexes = [
             models.Index(fields=["remote_id"], name="comment_remote_id_idx"),
+            models.Index(fields=["edited_time"], name="comment_edited_time_idx"),
         ]
 
     @property

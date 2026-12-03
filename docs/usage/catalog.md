@@ -58,3 +58,21 @@ neodb-manage crawl <url>  # crawl all recognizable links from a page
 - `neodb-manage catalog idx-get`: View one document in the index
   - Requires `--url` to specify which item to retrieve
   - Example: `neodb-manage catalog idx-get --url "https://example.com/item/123"`
+
+- `neodb-manage catalog idx-catchup`: Update the index for items edited in the last X hours
+  - Requires `--hour`; `--batch-size` sets how many items are written at once
+  - Also refreshes people credited on those items, and drops the docs of deleted and merged items
+  - Example: `neodb-manage catalog idx-catchup --hour 24`
+
+### Automatic index catch-up
+
+An index write can be lost, for example when Typesense is down or a background job is dropped. The `CatalogIndexCatchup` cron job repairs this. It runs every hour and does what `idx-catchup` does for the items edited since its last good run:
+
+- A run looks back at least 2 hours, so runs overlap.
+- If the index is not available before or after a run, the run does not record its progress. The next run covers that time again, so a Typesense outage heals after Typesense comes back.
+- A run writes at most 50,000 items. If more items were edited, the next run continues from where the last run stopped.
+- The job looks back at most 7 days. After a longer outage, it logs a warning; run `idx-catchup` with a larger `--hour` to cover the earlier time.
+
+To disable the job, add `CatalogIndexCatchup` to `NEODB_DISABLE_CRON_JOBS`, or to "Disable cron jobs" in Site Settings > Advanced.
+
+The [journal index](journal.md#index-management) has a similar job.
