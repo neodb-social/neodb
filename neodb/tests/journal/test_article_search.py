@@ -128,6 +128,16 @@ class TestPersonalSearchScopes:
         assert resp.status_code == 200
         assert "scope_counts" not in resp.context
 
+    def test_blank_query_sends_no_count_request(self):
+        with patch.object(JournalIndex, "search_many", side_effect=AssertionError):
+            assert self.index.count_by_scope("  ", self.identity) == {}
+            assert self.index.count_by_scope("", self.identity, {"post": 3}) == {
+                "post": 3
+            }
+            resp = self.client.get("/search?c=post&q=")
+        assert resp.status_code == 200
+        assert resp.context["scope_counts"] == {}
+
     def test_post_scope_counts_only_plain_posts(self):
         self._make_mark("Marked Book", "zzqxyz mark")
         self._make_article(title="An article", body="zzqxyz article")

@@ -593,6 +593,9 @@ class JournalIndex(Index):
         """Hit count of an owner's query in each personal search scope;
         ``known`` holds counts the caller already has."""
         counts = dict(known or {})
+        if not query.strip():
+            # a blank query is a list of everything, not a search; no counts
+            return counts
         queries: dict[str, JournalQueryParser] = {}
         for scope in PERSONAL_SEARCH_SCOPES:
             if scope in counts:
