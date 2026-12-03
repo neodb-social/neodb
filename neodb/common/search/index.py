@@ -3,7 +3,7 @@ import re
 from functools import cached_property
 from json import JSONDecodeError
 from time import sleep
-from typing import Iterable, List, Self, cast
+from typing import Iterable, List, Self, Sequence, cast
 
 import httpx
 from django.conf import settings
@@ -448,13 +448,17 @@ class Index:
         self,
         query: QueryParser,
     ) -> SearchResult:
-        params = query.to_search_params()
+        return self.search_many([query])[0]
+
+    def search_many(self, queries: Sequence[QueryParser]) -> list[SearchResult]:
+        """Run several queries in one request; results keep the query order."""
+        params = [q.to_search_params() for q in queries]
         if settings.DEBUG:
             logger.debug(f"Typesense: search {self.name} {params}")
         try:
             # use multi_search as typesense limits query size for normal search
             r = self._read_client.multi_search.perform(
-                cast(MultiSearchRequestSchema, {"searches": [params]}),
+                cast(MultiSearchRequestSchema, {"searches": params}),
                 cast(
                     MultiSearchCommonParameters,
                     {"collection": self.read_collection.name},
@@ -463,20 +467,21 @@ class Index:
         except TYPESENSE_ERRORS as e:
             logger.error(f"Typesense: error {e}")
             self._record_error("search")
-            return self._error_result(str(e))
+            return [self._error_result(str(e)) for _ in queries]
         results = r.get("results") if isinstance(r, dict) else None
         if (
             not isinstance(results, list)
-            or not results
-            or not isinstance(results[0], dict)
+            or len(results) != len(queries)
+            or not all(isinstance(x, dict) for x in results)
         ):
             logger.error(f"Typesense: search {self.name} invalid response {r}")
             self._record_error("search", "invalid_response")
-            return self._error_result("invalid response")
-        sr = self.search_result_class(self, results[0])
-        if sr.error:
-            logger.error(f"Typesense: search error {sr.error}")
-            self._record_error("search", "result_error")
-        elif settings.DEBUG:
-            logger.debug(f"Typesense: search result {sr}")
-        return sr
+            return [self._error_result("invalid response") for _ in queries]
+        srs = [self.search_result_class(self, x) for x in results]
+        for sr in srs:
+            if sr.error:
+                logger.error(f"Typesense: search error {sr.error}")
+                self._record_error("search", "result_error")
+            elif settings.DEBUG:
+                logger.debug(f"Typesense: search result {sr}")
+        return srs

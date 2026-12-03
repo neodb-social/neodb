@@ -139,7 +139,7 @@
             {% if request.user.is_authenticated and request.user.identity == collection.owner %}
               {% if collection.is_dynamic %}
                 <span>
-                  <a href="{% url 'common:search' %}?c=journal&amp;q={{ collection.query|urlencode }}">{% trans "Query" %}</a>
+                  <a href="{% url 'common:search' %}?c=library&amp;q={{ collection.query|urlencode }}">{% trans "Query" %}</a>
                 </span>
               {% endif %}
               <span>

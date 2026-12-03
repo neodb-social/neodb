@@ -2320,16 +2320,6 @@ msgstr "演出"
 msgid "People & organizations"
 msgstr "人物与团体"
 
-#: catalog/templates/search_header.html:82
-#: catalog/templates/search_header.html:84
-msgid "Your journal"
-msgstr "你的记录"
-
-#: catalog/templates/search_header.html:88
-#: catalog/templates/search_header.html:90
-msgid "Your timeline"
-msgstr "你的帖文"
-
 #: catalog/templates/search_header.html:97
 #: journal/templates/add_to_collection.html:14
 msgid "Save as dynamic collection"
@@ -4037,10 +4027,6 @@ msgstr "标题、创作者、ISBN、站外条目链接、@用户名、@用户名
 #: common/templates/_header.html:34
 msgid "All items"
 msgstr "全部"
-
-#: common/templates/_header.html:62
-msgid "Journal"
-msgstr "记录"
 
 #: common/templates/_header.html:102
 msgid "Explore"
@@ -12493,6 +12479,33 @@ msgstr[0] "%(name)s 在 %(year)d 年至今完成了 %(n)d 部作品。"
 #, python-brace-format
 msgid "{last} to {date}: {a}. {year} so far: {b}."
 msgstr "{last} 年截至{date}：{a} 部；{year} 年至今：{b} 部。"
+
+#: catalog/templates/search_header.html:87
+#: catalog/templates/search_header.html:89 common/templates/_header.html:63
+msgid "Your library"
+msgstr "你的记录"
+
+#: catalog/templates/search_header.html:94
+#: catalog/templates/search_header.html:96 common/templates/_header.html:65
+msgid "Your articles"
+msgstr "你的文章"
+
+#: catalog/templates/search_header.html:101
+#: catalog/templates/search_header.html:103 common/templates/_header.html:67
+msgid "Your posts"
+msgstr "你的帖文"
+
+#: journal/templates/search_journal.html:29
+msgid "No articles matching your search query."
+msgstr "无文章匹配。"
+
+#: common/templates/_header.html:183
+msgid "Title or content  tag:scifi  date:2021-09-11..2022-02"
+msgstr "搜索你的文章，可加过滤条件如 tag:scifi date:2021-09-11..2022-02"
+
+#: common/templates/_header.html:185
+msgid "Content  date:2021-09-11..2022-02"
+msgstr "搜索你的帖文，可加过滤条件如 date:2021-09-11..2022-02"
 
 #: journal/templates/_wrapped_reminder.html:10
 msgid "Your year, in cards"

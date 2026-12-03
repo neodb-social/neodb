@@ -2,24 +2,30 @@
 <section>
   <details open>
     <summary>{% trans "Search filters" %}</summary>
-    <li>
-      <code>status:complete</code> - {% trans "Filter by one of these statuses" %}: <code>wishlist</code> / <code>progress</code> / <code>complete</code> / <code>dropped</code>
-    </li>
-    <li>
-      <code>rating:6..8</code> - {% trans "Filter by rating range" %}
-    </li>
-    <li>
-      <code>rating:0</code> - {% trans "Filter unrated" %}
-    </li>
-    <li>
-      <code>tag:scifi</code> - {% trans "Filter by tag" %}
-    </li>
-    <li>
-      <code>category:tv</code> - {% trans "Filter by one of these categories" %}: <code>movie</code> / <code>tv</code> / <code>book</code> / <code>music</code> / <code>game</code> / <code>podcast</code> / <code>performance</code>
-    </li>
-    <li>
-      <code>type:note</code> - {% trans "Filter by one of these types" %}:  <code>mark</code> / <code>comment</code> / <code>review</code> / <code>collection</code> / <code>note</code>
-    </li>
+    {% if search_scope == "library" %}
+      <li>
+        <code>status:complete</code> - {% trans "Filter by one of these statuses" %}: <code>wishlist</code> / <code>progress</code> / <code>complete</code> / <code>dropped</code>
+      </li>
+      <li>
+        <code>rating:6..8</code> - {% trans "Filter by rating range" %}
+      </li>
+      <li>
+        <code>rating:0</code> - {% trans "Filter unrated" %}
+      </li>
+    {% endif %}
+    {% if search_scope != "post" %}
+      <li>
+        <code>tag:scifi</code> - {% trans "Filter by tag" %}
+      </li>
+    {% endif %}
+    {% if search_scope == "library" %}
+      <li>
+        <code>category:tv</code> - {% trans "Filter by one of these categories" %}: <code>movie</code> / <code>tv</code> / <code>book</code> / <code>music</code> / <code>game</code> / <code>podcast</code> / <code>performance</code>
+      </li>
+      <li>
+        <code>type:note</code> - {% trans "Filter by one of these types" %}:  <code>mark</code> / <code>comment</code> / <code>review</code> / <code>collection</code> / <code>note</code>
+      </li>
+    {% endif %}
     <li>
       <code>date:2021-9-11</code> - {% trans "Filter by date" %}
     </li>
@@ -29,8 +35,14 @@
     <li>
       <code>date:2022..2023</code> - {% trans "Filter by date range" %}
     </li>
-    <li>
-      <code>sort:date</code> - {% trans "Sort by one of these fields" %}: <code>date</code> ({% trans "from new to old" %}) / <code>rating</code> ({% trans "from high to low" %})
-    </li>
+    {% if search_scope == "library" %}
+      <li>
+        <code>sort:date</code> - {% trans "Sort by one of these fields" %}: <code>date</code> ({% trans "from new to old" %}) / <code>rating</code> ({% trans "from high to low" %})
+      </li>
+    {% elif search_scope == "article" %}
+      <li>
+        <code>sort:date</code> - {% trans "Sort by one of these fields" %}: <code>date</code> ({% trans "from new to old" %})
+      </li>
+    {% endif %}
   </details>
 </section>

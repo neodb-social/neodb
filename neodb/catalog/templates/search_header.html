@@ -83,22 +83,29 @@
       </li>
       {% if user.is_authenticated %}
         <li>
-          {% if request.GET.c == "journal" %}
-            <a class="on" aria-current="page">{% trans "Your journal" %}</a>
+          {% if search_scope == "library" %}
+            <a class="on" aria-current="page">{% trans "Your library" %}{% if scope_counts.library %} <small>({{ scope_counts.library }})</small>{% endif %}</a>
           {% else %}
-            <a href="?q={{ request.GET.q|urlencode }}&amp;c=journal">{% trans "Your journal" %}</a>
+            <a href="?q={{ request.GET.q|urlencode }}&amp;c=library">{% trans "Your library" %}{% if scope_counts.library %} <small>({{ scope_counts.library }})</small>{% endif %}</a>
           {% endif %}
         </li>
         <li>
-          {% if request.GET.c == "timeline" %}
-            <a class="on" aria-current="page">{% trans "Your timeline" %}</a>
+          {% if search_scope == "article" %}
+            <a class="on" aria-current="page">{% trans "Your articles" %}{% if scope_counts.article %} <small>({{ scope_counts.article }})</small>{% endif %}</a>
           {% else %}
-            <a href="?q={{ request.GET.q|urlencode }}&amp;c=timeline">{% trans "Your timeline" %}</a>
+            <a href="?q={{ request.GET.q|urlencode }}&amp;c=article">{% trans "Your articles" %}{% if scope_counts.article %} <small>({{ scope_counts.article }})</small>{% endif %}</a>
+          {% endif %}
+        </li>
+        <li>
+          {% if search_scope == "post" %}
+            <a class="on" aria-current="page">{% trans "Your posts" %}{% if scope_counts.post %} <small>({{ scope_counts.post }})</small>{% endif %}</a>
+          {% else %}
+            <a href="?q={{ request.GET.q|urlencode }}&amp;c=post">{% trans "Your posts" %}{% if scope_counts.post %} <small>({{ scope_counts.post }})</small>{% endif %}</a>
           {% endif %}
         </li>
       {% endif %}
     </ul>
-    {% if request.GET.c == "journal" %}
+    {% if search_scope == "library" %}
       <span class="action">
         <span>
           <a href="#"

@@ -13,6 +13,7 @@ from boofilsic import __version__
 from catalog.common.sites import SiteManager
 from catalog.views import people_search as catalog_people_search, discover
 from catalog.views import search as catalog_search
+from journal.search import PERSONAL_SEARCH_SCOPE_ALIASES, JournalQueryParser
 from journal.views import search as journal_search
 from social.views import search as timeline_search
 from takahe.models import Domain
@@ -65,10 +66,18 @@ def me(request):
 
 
 def search(request):
-    match request.GET.get("c", default="all").strip().lower():
-        case "journal":
-            return journal_search(request)
-        case "timeline":
+    category = request.GET.get("c", default="all").strip().lower()
+    if category in PERSONAL_SEARCH_SCOPE_ALIASES:
+        params = request.GET.copy()
+        params["c"] = PERSONAL_SEARCH_SCOPE_ALIASES[category]
+        types = JournalQueryParser(params.get("q", "")).parsed_fields.get("type")
+        if category == "journal" and types and "article" in types.split(","):
+            params["c"] = "article"
+        return redirect(reverse("common:search") + "?" + params.urlencode())
+    match category:
+        case "library" | "article":
+            return journal_search(request, category)
+        case "post":
             return timeline_search(request)
         case "people":
             return catalog_people_search(request)

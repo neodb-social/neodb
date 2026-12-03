@@ -24,7 +24,13 @@
             {% include "_list_item.html" %}
           {% empty %}
             {% if not articles %}
-              <p class="empty">{% trans "No items matching your search query." %}</p>
+              <p class="empty">
+                {% if search_scope == "article" %}
+                  {% trans "No articles matching your search query." %}
+                {% else %}
+                  {% trans "No items matching your search query." %}
+                {% endif %}
+              </p>
             {% endif %}
           {% endfor %}
         </div>
