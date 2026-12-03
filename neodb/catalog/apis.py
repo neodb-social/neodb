@@ -277,9 +277,8 @@ def search_item(
     )
     Rating.attach_to_items(items)
     # Public tags already ride along from the search index (query_index); no
-    # per-request journal_tagmember aggregation here.
-    if request.user.is_authenticated:
-        Mark.attach_to_items(request.user.identity, items, request.user)
+    # per-request journal_tagmember aggregation here. The caller's marks are
+    # not attached: no field of the item schemas reads them.
     return Status(200, {"data": items, "pages": num_pages, "count": count})
 
 
