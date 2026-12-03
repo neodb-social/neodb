@@ -4,6 +4,7 @@ import dateparser
 from django.conf import settings
 
 from catalog.common import *
+from catalog.common.rate_limit import RateLimitedDownloader, RedisRateLimiter
 from catalog.models import *
 from common.models import SiteConfig, parse_partial_date
 from common.models.lang import SITE_PREFERRED_LANGUAGES
@@ -12,6 +13,10 @@ from journal.models.renderers import html_to_text
 from .igdb import search_igdb_by_3p_url
 
 _logger = logging.getLogger(__name__)
+
+# the store API is undocumented; it answers 429 once about 200 requests land in
+# a 5-minute window, and scrape() makes one request per preferred language
+steam_store_limiter = RedisRateLimiter(key="ratelimit:store.steampowered.com", rate=0.6)
 
 
 def _get_preferred_languages():
@@ -53,7 +58,11 @@ class Steam(AbstractSite):
             "Accept": "application/json",
             "Accept-Language": STEAM_PREFERRED_LANGS[lang],
         }
-        return BasicDownloader(api_url, headers=headers).download().json()
+        return (
+            RateLimitedDownloader(api_url, steam_store_limiter, headers=headers)
+            .download()
+            .json()
+        )
 
     def scrape(self):
         i = search_igdb_by_3p_url(self.url)
