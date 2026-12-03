@@ -209,6 +209,8 @@ class SearchService:
         """
         Returns all possible results for a search
         """
+        # No text status search here: neodb serves it from its journal
+        # index as GET /api/me/search?scope=post, which takahe cannot reach.
         results = {
             "identities": self.search_identities_handle(),
             "hashtags": self.search_hashtags(),

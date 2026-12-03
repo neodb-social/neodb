@@ -6,6 +6,7 @@ from .review import *  # noqa
 from .shelf import *  # noqa
 from .tag import *  # noqa
 from .post import *  # noqa
+from .search import *  # noqa
 
 from journal.models import Article, Collection, Note, Piece, Review, ShelfMember
 
