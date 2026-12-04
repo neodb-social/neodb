@@ -161,10 +161,11 @@ def _list_sync_args_from_post(piece):
     post = piece.latest_post
     if not post or not isinstance(post.type_data, dict):
         return None, None
-    related = (post.type_data.get("object") or {}).get("relatedWith") or []
-    if not related or not isinstance(related[0], dict):
+    related = (post.type_data.get("object") or {}).get("relatedWith")
+    # compaction on receipt stores a one-entry list as the bare object
+    envelope = related[0] if isinstance(related, list) and related else related
+    if not isinstance(envelope, dict):
         return None, None
-    envelope = related[0]
     items_url = extract_items_url(envelope)
     inline_items_raw = envelope.get("orderedItems")
     inline_items = inline_items_raw if isinstance(inline_items_raw, list) else None

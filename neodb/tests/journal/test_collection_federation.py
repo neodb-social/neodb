@@ -45,7 +45,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from catalog.models import Edition, ExternalResource, IdType, Item, Movie
-from catalog.views.search import resolve_url_query
+from catalog.views.search import _list_sync_args_from_post, resolve_url_query
 from journal.models import Collection
 from takahe.models import Post
 from users.models import User
@@ -397,6 +397,27 @@ class TestRemoteCollectionUrlPaste:
         args = gq.return_value.enqueue.call_args.args
         assert args[3] == items_url
         assert args[4] is None
+
+    @pytest.mark.parametrize("as_list", [True, False])
+    def test_list_sync_args_read_list_and_single_envelope(self, as_list):
+        # JSON-LD compaction stores a one-entry ``relatedWith`` as a bare
+        # object, so a post received from a peer holds either form.
+        envelope = _shelf_envelope(
+            "https://remote.example/collection/dddddddddddddddddddddd",
+            self.identity,
+            name="Single",
+        )
+        piece = MagicMock()
+        piece.latest_post.type_data = {
+            "object": {"relatedWith": [envelope] if as_list else envelope}
+        }
+        assert _list_sync_args_from_post(piece) == (envelope["first"], None)
+
+    @pytest.mark.parametrize("related", [None, [], "x", ["x"], 3])
+    def test_list_sync_args_ignore_malformed_envelope(self, related):
+        piece = MagicMock()
+        piece.latest_post.type_data = {"object": {"relatedWith": related}}
+        assert _list_sync_args_from_post(piece) == (None, None)
 
     def test_resolve_url_skips_enqueue_when_cache_empty(self):
         # ``_list_sync_args_from_post`` returns ``(None, None)`` when
