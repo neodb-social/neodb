@@ -231,7 +231,10 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
             if self.pk and hasattr(self, "metadata"):
                 # An edit may have replaced the remote note since the request
                 # loaded this piece. Withdraw the last committed remote IDs.
-                self._lock_crosspost_metadata()
+                try:
+                    self._lock_crosspost_metadata()
+                except self.DoesNotExist:
+                    return 0, {}
             self.delete_from_timeline()
             self.delete_crossposts()
         self.delete_index()
@@ -666,12 +669,7 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
             or (metadata.get("shared_link") or "").rsplit("/", 1)[-1]
         )
         if note_id and self.owner.user_id:
-            account = self.owner.user.mastodon
-            publisher = withdrawals.publisher(metadata)
-            key = account.withdrawal_key if account and account.is_misskey else None
-            if publisher:
-                key = [self.owner.user_id, *publisher]
-            if key:
+            if key := self._misskey_withdrawal_key(metadata):
                 withdrawals.schedule(key, note_id, self.pk)
                 metadata.pop("mastodon_id", None)
         # record keys are derived here while the piece still exists so the
@@ -727,6 +725,16 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         self, update_mode: int = 0, platforms: list[str] | None = None
     ):
         """update_mode: 0 update if exists otherwise create; 1: delete if exists and create; 2: only create"""
+        if (
+            update_mode != 2
+            and (platforms is None or "mastodon" in platforms)
+            and self.owner.user_id
+            and (
+                self.visibility != VisibilityType.Public
+                or self.owner.user.preference.post_public_mode == 4
+            )
+        ):
+            self._queue_narrowed_misskey_copy()
         # keep the legacy payload shape when not filtering by platform, so
         # queued jobs stay compatible with workers across deploys
         args = (update_mode,) if platforms is None else (update_mode, platforms)
@@ -1104,8 +1112,51 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
             )
         return True
 
+    def _misskey_withdrawal_key(self, metadata):
+        if origin := withdrawals.publisher(metadata):
+            return [self.owner.user_id, *origin]
+        account = self.owner.user.mastodon
+        return account.withdrawal_key if account and account.is_misskey else None
+
+    def _misskey_audience_may_have_narrowed(self):
+        return (
+            self.visibility > self.metadata.get("mastodon_visibility", 0)
+            or self.visibility == VisibilityType.Private
+            or (
+                self.visibility == VisibilityType.Public
+                and self.owner.user.preference.post_public_mode == 4
+            )
+        )
+
+    @transaction.atomic
+    def _queue_narrowed_misskey_copy(self):
+        # Record the withdrawal before handing publication to RQ. If Redis
+        # goes offline while the worker runs, cleanup is already durable.
+        if not self._misskey_withdrawal_key(getattr(self, "metadata", {}) or {}):
+            return
+        try:
+            self._lock_crosspost_metadata()
+        except self.DoesNotExist:
+            return
+        metadata = self.metadata
+        note_id = (
+            metadata.get("mastodon_id")
+            or (metadata.get("shared_link") or "").rsplit("/", 1)[-1]
+        )
+        if not note_id or not self._misskey_audience_may_have_narrowed():
+            return
+        account_key = self._misskey_withdrawal_key(metadata)
+        if not account_key:
+            return
+        withdrawals.schedule(account_key, note_id, self.pk, background=True)
+        self._forget_fediverse_copy()
+        self.save(
+            update_fields=["metadata"], post_when_save=False, index_when_save=False
+        )
+
     def _forget_fediverse_copy(self):
         for key in (
+            "shared_link",
             "mastodon_id",
             "mastodon_url",
             "mastodon_visibility",
@@ -1152,13 +1203,9 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
                         mastodon.domain,
                         mastodon.uid,
                     ]
-                elif params.get("update_id") and (
-                    self.visibility > self.metadata.get("mastodon_visibility", 0)
-                    or self.visibility == VisibilityType.Private
-                    or (
-                        self.visibility == VisibilityType.Public
-                        and self.owner.user.preference.post_public_mode == 4
-                    )
+                elif (
+                    params.get("update_id")
+                    and self._misskey_audience_may_have_narrowed()
                 ):
                     # A rejected edit must still withdraw a copy whose audience
                     # can now be too broad, including changed direct recipients.

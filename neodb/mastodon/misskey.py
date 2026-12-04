@@ -148,7 +148,7 @@ class MisskeyClient:
                 )
         return graph
 
-    def _note_url(self, note_id: str) -> str:
+    def note_url(self, note_id: str) -> str:
         return f"https://{self.domain}/notes/{quote(note_id, safe='')}"
 
     def renote(self, url: str, uid: str, public_mode: int = 0) -> None:
@@ -161,7 +161,7 @@ class MisskeyClient:
         if not isinstance(note, dict):
             raise RequestAborted(_("Misskey did not resolve the post to a note."))
         note_id = _id(note)
-        if url not in (note.get("uri"), note.get("url"), self._note_url(note_id)):
+        if url not in (note.get("uri"), note.get("url"), self.note_url(note_id)):
             raise RequestAborted(
                 _("{domain} returned a different post.").format(domain=self.domain)
             )
@@ -193,7 +193,7 @@ class MisskeyClient:
             note_id = _id(note)
         except RequestAborted as exc:
             raise self._unknown_create_result() from exc
-        return {"id": note_id, "url": self._note_url(note_id)}
+        return {"id": note_id, "url": self.note_url(note_id)}
 
     def delete_note(self, note_id: str) -> None:
         self._call("notes/delete", {"noteId": note_id}, missing_note_ok=True)
@@ -226,10 +226,15 @@ class MisskeyClient:
             payload["replyId"] = reply_id
         if audience == "specified":
             # Misskey requires recipient IDs independently of mentions in the text.
-            mentions = FediverseHtmlParser(escape(text), find_mentions=True).mentions
+            plain_text = " ".join(text.splitlines())
+            mentions = FediverseHtmlParser(
+                escape(plain_text), find_mentions=True
+            ).mentions
             recipients = []
-            for handle in sorted(mentions):
+            for handle in sorted({mention.rstrip(".") for mention in mentions}):
                 username, _, host = handle.partition("@")
+                if not username:
+                    continue
                 user = self._call(
                     "users/show", {"username": username, "host": host or None}
                 )

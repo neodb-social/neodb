@@ -30,12 +30,19 @@ def _member(account_key, note_id, piece_id):
     return json.dumps([account_key, note_id, piece_id], separators=(",", ":"))
 
 
-def schedule(account_key, note_id, piece_id=None):
+def schedule(account_key, note_id, piece_id=None, *, background=False):
     """Journal callers hold the piece lock until its metadata change commits."""
     member = _member(account_key, note_id, piece_id)
     redis = django_rq.get_connection("mastodon")
     redis.zadd(PENDING_KEY, {member: time()})
-    transaction.on_commit(partial(attempt, member), robust=True)
+    if background:
+        transaction.on_commit(
+            lambda: django_rq.get_queue("mastodon").enqueue(attempt, member),
+            robust=True,
+        )
+    else:
+        transaction.on_commit(partial(attempt, member), robust=True)
+    return member
 
 
 def retain(account_key, note_id, piece_id):
@@ -72,10 +79,31 @@ def attempt(member):
                 metadata.get("mastodon_id")
                 or (metadata.get("shared_link") or "").rsplit("/", 1)[-1]
             )
-            if tracked == note_id and (publisher(metadata) or origin) == origin:
-                redis.zrem(PENDING_KEY, member)
-                return
+            if tracked == note_id:
+                tracked_origin = publisher(metadata)
+                if tracked_origin is None and piece.owner.user_id:
+                    linked = piece.owner.user.mastodon
+                    url = metadata.get("mastodon_url") or metadata.get("shared_link")
+                    if (
+                        linked
+                        and linked.is_misskey
+                        and (not url or url == linked._misskey.note_url(note_id))
+                    ):
+                        tracked_origin = [linked.domain, linked.uid]
+                if tracked_origin is not None and tracked_origin == origin:
+                    redis.zrem(PENDING_KEY, member)
+                    return
     if redis.zscore(PENDING_KEY, member) is None:
+        return
+    if account is None and isinstance(account_key, int):
+        # PR preview builds stored only a local PK. Once that row is gone,
+        # keep the ID for manual cleanup without retrying an impossible lookup.
+        logger.error(
+            "Misskey note %s needs manual deletion: former account row %s is gone",
+            note_id,
+            account_key,
+        )
+        redis.zadd(PENDING_KEY, {member: float("inf")}, xx=True)
         return
     if account is None:
         # Re-linking the original identity can restore its credentials.

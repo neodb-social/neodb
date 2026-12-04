@@ -51,7 +51,7 @@ Follow us on [Fediverse](https://mastodon.online/@neodb), [Atmosphere](https://b
     * eligible items, e.g. podcasts and albums, are playable in feed
   + micro-blogging: post status/photos and interact with them
   + login with other Fediverse identity and import social graph
-    * supported servers: Mastodon/Pleroma/Firefish/GoToSocial/Pixelfed/Friendica/Takahē
+    * supported servers: Mastodon/Misskey/Pleroma/Firefish/GoToSocial/Pixelfed/Friendica/Takahē
   + login with Bluesky / ATProto identity and import social graph
   + login with threads.net (requires app verification by Meta)
   + share collections and reviews to Fediverse/Atmosphere/Threads

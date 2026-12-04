@@ -29,15 +29,7 @@ Most configuration settings can be managed through the web-based Site Settings p
 
 Settings configured in the UI take effect immediately (within 30 seconds) without restarting the server. Values set in the UI override `.env` values. If a setting has not been configured in the UI, the `.env` value is used as fallback.
 
-The Mastodon login setting in Site Settings > Access also covers Misskey. It is enabled by default. When a user enters a new server domain, NeoDB tries Mastodon first and falls back to native Misskey OAuth. Existing linked accounts can still be used by signed-in users when this login option is disabled.
-
-Misskey accounts use the same crossposting and relationship sync preferences. Accounts linked with profile-only access can grant the additional permissions under Account > Fediverse > Refresh Misskey permissions. Editing a crossposted Misskey note replaces the original and gives the edited note a new URL.
-
-Enable persistence on the Redis server configured by `NEODB_REDIS_URL`. NeoDB stores pending Misskey deletions there. Losing those records on restart can leave remote notes online. The bundled Compose service mounts Redis’s data directory and enables RDB snapshots with `--save 60 1`. Restore Redis service before retrying a local deletion that failed to record its pending withdrawal, and let pending withdrawals finish before rolling back to a version without Misskey support.
-
-If Misskey rejects a deletion for lack of permission, check **Site Settings → Advanced → Mastodon client scope**. Include `write:statuses` (or the broader `write`) so NeoDB can request Misskey’s `write:notes`. Then have the user refresh permissions for the account that published the note. If they disconnected that account, they can link it again to resume pending deletions.
-
-If publishing times out without returning a note ID, check the Misskey account before retrying. Misskey may already have published the note, and NeoDB needs its ID to withdraw it automatically.
+Mastodon login is enabled by default. It can be disabled in Site Settings > Access without affecting Mastodon accounts already linked to signed-in users.
 
 Before creating the first admin, configure `NEODB_EMAIL_URL` and `NEODB_EMAIL_FROM` in `.env` so the account can receive its login code. After an admin is available, email delivery can be managed in Site Settings > Access. A database value takes priority over the bootstrap `.env` value. Supported email URL formats include:
 

@@ -410,7 +410,7 @@ def test_specified_recipients_media_and_reply(linked_misskey, native_api):
     ]
     file = ("photo.png", b"image", "image/png")
     linked_misskey.post(
-        "Hello @mio@other.example",
+        "Hello @mio@other.example.\nThanks!",
         VisibilityType.Private,
         reply_to_id="parent",
         spoiler_text="Spoiler",
@@ -424,7 +424,7 @@ def test_specified_recipients_media_and_reply(linked_misskey, native_api):
         and upload.kwargs["data"]["isSensitive"] == "true"
     )
     assert create.kwargs["json"] == {
-        "text": "Hello @mio@other.example",
+        "text": "Hello @mio@other.example.\nThanks!",
         "visibility": "specified",
         "localOnly": False,
         "replyId": "parent",
@@ -900,3 +900,109 @@ def test_edit_after_account_change_keeps_colliding_remote_ids_separate(
     assert piece.metadata["mastodon_publisher"] == [DOMAIN, "reader"]
     [entry] = withdrawal_queue.zrange(withdrawals.PENDING_KEY, 0, -1)
     assert json.loads(entry) == [[user.pk, DOMAIN, "former"], "same", piece.pk]
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_multiline_direct_note_resolves_only_plain_text_mentions(
+    linked_misskey, native_api
+):
+    from journal.models.common import VisibilityType
+
+    native_api.side_effect = [
+        response(200, {"id": "alice-id"}),
+        response(200, {"createdNote": {"id": "direct"}}),
+    ]
+    text = "@alice\nI loved this. Thanks @alice."
+    linked_misskey.post(text, VisibilityType.Private)
+    lookup, create = native_api.call_args_list
+    assert lookup.kwargs["json"] == {"username": "alice", "host": None}
+    assert create.kwargs["json"]["text"] == text
+    assert create.kwargs["json"]["visibleUserIds"] == ["alice-id"]
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_deleting_an_already_removed_piece_is_a_noop(linked_misskey, native_api):
+    from catalog.models import Edition
+    from journal.models import Comment
+
+    piece = Comment.objects.create(
+        owner=linked_misskey.user.identity, item=Edition.objects.create(title="Stale")
+    )
+    stale = Comment.objects.get(pk=piece.pk)
+    piece.delete()
+    assert stale.delete() == (0, {})
+    native_api.assert_not_called()
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_narrowed_copy_is_withdrawn_if_publishing_worker_loses_redis(
+    linked_misskey, native_api, withdrawal_queue, monkeypatch
+):
+    from redis.exceptions import ConnectionError
+    from catalog.models import Edition
+    from journal.models import Comment
+
+    piece = Comment.objects.create(
+        owner=linked_misskey.user.identity,
+        item=Edition.objects.create(title="Narrower audience"),
+        visibility=1,
+        metadata={
+            "mastodon_id": "public",
+            "mastodon_visibility": 0,
+            "mastodon_publisher": [DOMAIN, "reader"],
+        },
+    )
+    queue = Mock()
+    monkeypatch.setattr(django_rq, "get_queue", lambda name: queue)
+    piece.sync_to_social_accounts(1, ["mastodon"])
+    [entry] = withdrawal_queue.zrange(withdrawals.PENDING_KEY, 0, -1)
+    assert json.loads(entry) == [linked_misskey.withdrawal_key, "public", piece.pk]
+    job, *args = queue.enqueue.call_args.args
+    with monkeypatch.context() as outage:
+        outage.setattr(django_rq, "get_connection", Mock(side_effect=ConnectionError()))
+        native_api.side_effect = [
+            response(200, {"createdNote": {"id": "replacement"}}),
+            response(204, None),
+        ]
+        job(*args)
+    native_api.side_effect = [response(204, None)]
+    withdrawals.retry_due()
+    assert native_api.call_args.kwargs["json"] == {"noteId": "public"}
+    assert not withdrawal_queue.zcard(withdrawals.PENDING_KEY)
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_matching_id_on_classic_mastodon_keeps_former_withdrawal(
+    linked_misskey, withdrawal_queue, native_api
+):
+    from catalog.models import Edition
+    from journal.models import Comment
+
+    user = linked_misskey.user
+    old_key = linked_misskey.withdrawal_key
+    linked_misskey.delete()
+    MastodonAccount.objects.create(
+        user=user, domain="classic.example", uid="bob", handle="bob@classic.example"
+    )
+    piece = Comment.objects.create(
+        owner=user.identity,
+        item=Edition.objects.create(title="Same ID"),
+        metadata={"mastodon_id": "1", "mastodon_url": "https://classic.example/@bob/1"},
+    )
+    entry = withdrawals.schedule(old_key, "1", piece.pk)
+    withdrawals.attempt(entry)
+    assert withdrawal_queue.zscore(withdrawals.PENDING_KEY, entry) is not None
+    native_api.assert_not_called()
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_unrecoverable_preview_withdrawal_keeps_id_for_manual_cleanup(
+    linked_misskey, withdrawal_queue, native_api, caplog
+):
+    old_pk = linked_misskey.pk
+    linked_misskey.delete()
+    entry = withdrawals.schedule(old_pk, "old-note")
+    withdrawals.retry_due()
+    assert "old-note needs manual deletion" in caplog.text
+    assert withdrawal_queue.zscore(withdrawals.PENDING_KEY, entry) == float("inf")
+    native_api.assert_not_called()
