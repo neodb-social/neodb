@@ -85,9 +85,8 @@ def test_to_ap_omits_policy_for_remote_identity(
 @pytest.mark.django_db
 def test_policy_survives_canonicalisation(identity: Identity, config_system):
     """
-    The terms are not declared in our outbound context, so they only reach the
-    wire because the ActivityStreams context maps unknown terms via @vocab.
-    Mastodon reads actors as plain JSON, so the key has to come out unchanged.
+    Mastodon reads actors as plain JSON, so the key has to come out unchanged,
+    and the public collection in a form that Mastodon and GoToSocial accept.
     """
     identity.discoverable = True
     # The factory supplies a keypair directly, bypassing generate_keys()

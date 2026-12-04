@@ -698,6 +698,24 @@ DEFAULT_EXTENSION_TERMS = {
     "conversation": {"@id": "ostatus:conversation", "@type": "@id"},
     "litepub": "http://litepub.social/ns#",
     "directMessage": "litepub:directMessage",
+    # As in Mastodon's CONTEXT_EXTENSION_MAP. Mastodon compacts LD-signed
+    # activities with its own context, so a key it defines and we do not
+    # comes back as a blank-node key. quoteUrl stays undefined: Mastodon has
+    # no term for it, so its catch-all gives the bare key back.
+    "featuredTags": {"@id": "toot:featuredTags", "@type": "@id"},
+    "attributionDomains": {"@id": "toot:attributionDomains", "@container": "@set"},
+    "quote": {"@id": "https://w3id.org/fep/044f#quote", "@type": "@id"},
+    "quoteUri": "http://fedibird.com/ns#quoteUri",
+    "_misskey_quote": "https://misskey-hub.net/ns#_misskey_quote",
+    "gts": "https://gotosocial.org/ns#",
+    "interactionPolicy": {"@id": "gts:interactionPolicy", "@type": "@id"},
+    "canFeature": {"@id": "https://w3id.org/fep/7aa9#canFeature", "@type": "@id"},
+    "canQuote": {"@id": "gts:canQuote", "@type": "@id"},
+    "automaticApproval": {"@id": "gts:automaticApproval", "@type": "@id"},
+    "QuoteAuthorization": "https://w3id.org/fep/044f#QuoteAuthorization",
+    "FeatureAuthorization": "https://w3id.org/fep/7aa9#FeatureAuthorization",
+    "interactingObject": {"@id": "gts:interactingObject", "@type": "@id"},
+    "interactionTarget": {"@id": "gts:interactionTarget", "@type": "@id"},
 }
 
 # An LD signature covers the expanded graph only: not the sender's term
