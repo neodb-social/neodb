@@ -73,7 +73,7 @@ from .review import (
     review_translate,
     user_review_list,
 )
-from .search import search
+from .search import collection_search, search
 from .shelf_ap import shelf_ap_items, shelf_ap_retrieve
 from .tag import user_tag_edit, user_tag_list, user_tag_member_list
 from .wrapped import (
@@ -159,6 +159,7 @@ __all__ = [
     "review_retrieve",
     "review_translate",
     "user_review_list",
+    "collection_search",
     "search",
     "user_tag_edit",
     "user_tag_list",

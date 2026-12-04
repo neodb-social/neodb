@@ -24,7 +24,8 @@ from users.models.apidentity import APIdentity
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
-    from journal.models import Piece
+    from journal.models import Collection, Piece
+    from users.models import User
 
 # NB: ``journal.models.common`` and ``journal.models.collection`` import
 # ``JournalIndex`` from this module at top level, so any top-level
@@ -262,6 +263,75 @@ class JournalQueryParser(QueryParser):
             self.filter("visibility", [0, 1])
         else:
             self.filter("visibility", 0)
+
+
+class CollectionQueryParser(JournalQueryParser):
+    """Query collections of any owner, as far as the viewer may see them."""
+
+    # the other journal fields stay in the text, so a typed ``type:`` cannot
+    # replace the piece_class filter
+    fields = ["category", "date", "sort"]
+    # max_weight ranks a hit by its heaviest matching field before the match
+    # score, so a title or description match always precedes one that only
+    # matches a member item
+    default_search_params = {
+        "query_by": "content, item_title",
+        "query_by_weights": "2,1",
+        "text_match_type": "max_weight",
+        "sort_by": "_text_match:desc,created:desc",
+        "per_page": 20,
+        "highlight_fields": "",
+        "include_fields": "piece_id",
+    }
+
+    def __init__(self, query: str, page: int = 1, page_size: int = 0):
+        super().__init__(query, page, page_size)
+        self.filter("piece_class", "Collection")
+
+    def is_valid(self):
+        return bool(self.q) and super().is_valid()
+
+    def filter_by_viewer(
+        self, viewer: APIdentity | None, following: list[int] | None = None
+    ):
+        """Mirror ``q_piece_visible_to_user`` for collections.
+
+        The owner lists are narrowed to accounts that own a collection the
+        filter can act on, which keeps the filter short for any follow count.
+        ``following``: the viewer's follow ids, when the caller already has them.
+        """
+        from journal.models import Collection  # circular; see header
+
+        restricted = set(
+            TakaheIdentity.objects.filter(restriction__gt=0).values_list(
+                "pk", flat=True
+            )
+        )
+        if not viewer:
+            self.filter("visibility", 0)
+            excluded = restricted | set(
+                Collection.objects.filter(visibility=0, owner__anonymous_viewable=False)
+                .values_list("owner_id", flat=True)
+                .distinct()
+            )
+        else:
+            if following is None:
+                following = viewer.following
+            filters = ["visibility:0", f"owner_id:{viewer.pk}"]
+            owners = sorted(
+                Collection.objects.filter(visibility=1, owner_id__in=following)
+                .values_list("owner_id", flat=True)
+                .distinct()
+            )
+            if owners:
+                owner_ids = ",".join(str(pk) for pk in owners)
+                filters.append(f"(visibility:1 && owner_id:[{owner_ids}])")
+            self.filter_by.setdefault("_", []).append(f"({' || '.join(filters)})")
+            excluded = set(viewer.ignoring) | (
+                restricted - set(following) - {viewer.pk}
+            )
+        if excluded:
+            self.exclude("owner_id", sorted(excluded))
 
 
 class JournalSearchResult(SearchResult):
@@ -611,3 +681,34 @@ class JournalIndex(Index):
             results = self.search_many(list(queries.values()))
             counts.update(zip(queries.keys(), (r.total for r in results)))
         return counts
+
+
+def search_collections(
+    viewing_user: "User", query: str, page: int = 1, page_size: int = 0
+) -> "tuple[list[Collection], JournalSearchResult | None]":
+    """Collections matching ``query`` that ``viewing_user`` may see, best first.
+
+    The result is None when the query has no keyword. The index is updated
+    from a queue, so visibility is checked again in the database; a page may
+    hold fewer collections than the index counted.
+    """
+    from journal.models import Collection  # circular; see header
+    from journal.models.common import q_piece_visible_to_user  # circular
+
+    q = CollectionQueryParser(query, page, page_size)
+    if not q:
+        return [], None
+    viewer = viewing_user.identity if viewing_user.is_authenticated else None
+    following = viewer.following if viewer else None
+    q.filter_by_viewer(viewer, following)
+    r = JournalIndex.instance().search(q)
+    ids = [
+        pk for hit in r.response.get("hits", []) for pk in hit["document"]["piece_id"]
+    ]
+    by_pk = (
+        Collection.objects.filter(pk__in=ids)
+        .filter(q_piece_visible_to_user(viewing_user, following))
+        .select_related("owner")
+        .in_bulk()
+    )
+    return [by_pk[pk] for pk in ids if pk in by_pk], r

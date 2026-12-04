@@ -12464,3 +12464,7 @@ msgid "You finished %(counter)s title in %(year)s."
 msgid_plural "You finished %(counter)s titles in %(year)s."
 msgstr[0] ""
 msgstr[1] ""
+
+#: journal/templates/search_results_collections.html:29
+msgid "No collections matching your search query."
+msgstr ""
