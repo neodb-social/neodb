@@ -135,7 +135,7 @@ def test_related_with_jsonld_on_post_and_delivery(identity: Identity, config_sys
             "relatedWith": [_RATING_AP],
         }
     }
-    ns = "https://neodb.social/ns#"
+    ns = "https://neodb.net/ns#"
     as_ns = "https://www.w3.org/ns/activitystreams#"
     outbox = {"type": "OrderedCollection", "orderedItems": [post.to_ap()]}
     for document in (post.to_ap(), post.to_create_ap(), post.to_update_ap(), outbox):

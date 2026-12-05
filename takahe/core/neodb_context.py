@@ -1,7 +1,7 @@
 """JSON-LD terms shared by the NeoDB and Takahē applications."""
 
 ACTIVITYSTREAMS = "https://www.w3.org/ns/activitystreams"
-NEODB = "https://neodb.social/ns#"
+NEODB = "https://neodb.net/ns#"
 
 JOURNAL_TERMS = {
     "neodb": NEODB,

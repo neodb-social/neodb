@@ -87,8 +87,8 @@ reviews):
   `Game`, `Podcast`, `PodcastEpisode`, `Performance`, `PerformanceProduction`,
   and `href` links to the item.
 
-NeoDB terms expand under `https://neodb.social/ns#`. For example,
-a rating in `relatedWith` has type `https://neodb.social/ns#Rating` and
+NeoDB terms expand under `https://neodb.net/ns#`. For example,
+a rating in `relatedWith` has type `https://neodb.net/ns#Rating` and
 `withRegardTo` identifies its catalog item by IRI. The enclosing post retains
 its ActivityStreams type. The inline context travels with the post and its
 Create and Update activities.

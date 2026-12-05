@@ -593,7 +593,7 @@ def test_item_api_localizes_credit_names(live_server):
     assert {c["role"]: c["name"] for c in ap["credits"]}["director"] == zh_name
     assert ap["director"] == [zh_name]
     graph = jsonld.expand(ap)[0]
-    ns = "https://neodb.social/ns#"
+    ns = "https://neodb.net/ns#"
     assert graph["@id"] == movie.absolute_url
     assert graph["@type"] == [ns + "Movie"]
     assert graph[ns + "actor"] == [{"@value": "Name Only Actor"}]
