@@ -12510,7 +12510,7 @@ msgid "This post is still being sent to other servers. Try again in a minute."
 msgstr ""
 
 #: journal/templates/action_make_private_post.html:12
-msgid "Make this post private, together with the mark, review or collection it belongs to? Its posts are removed from other servers and from the timelines of your followers, and copies posted to your linked accounts are deleted. You cannot undo this: if you make it public again, it is published as a new post."
+msgid "Make this post private, together with the mark, review or collection it belongs to? Its posts are removed from other servers and from the timelines of your followers, and copies posted to your linked accounts are deleted, except those on Threads. You cannot undo this: if you make it public again, it is published as a new post."
 msgstr ""
 
 #: journal/templates/action_make_private_post.html:12

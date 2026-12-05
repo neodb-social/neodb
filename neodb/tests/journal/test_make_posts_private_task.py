@@ -123,29 +123,53 @@ def test_an_unchanged_comment_does_not_keep_an_old_post(user, book, fake_queue):
     assert Post.objects.get(pk=completed.pk).visibility == Takahe.Visibilities.public
 
 
-def test_failed_index_writes_are_retried(user, fake_queue, monkeypatch):
+def test_refused_index_writes_are_retried(user, fake_queue, monkeypatch):
     review = Review.update_item_review(
         Edition.objects.create(title="Indexed"), user.identity, "Old", "Body", 0
     )
     assert review
     _age(review.latest_post)
-    calls = []
+    loose = Takahe.post(user.identity.pk, "loose", Takahe.Visibilities.public)
+    _age(loose)
+    calls: list[tuple] = []
     replace_docs = JournalIndex.replace_docs
 
-    def flaky(self, docs):
-        calls.append(len(docs))
-        if len(calls) == 1:
-            raise RuntimeError("index busy")
+    def refuse_once(self, docs):
+        # like a busy Typesense: logged and left out of the count
+        key = tuple(sorted(doc["id"] for doc in docs))
+        calls.append(key)
+        if calls.count(key) == 1:
+            return 0
         return replace_docs(self, docs)
 
-    monkeypatch.setattr(JournalIndex, "replace_docs", flaky)
+    monkeypatch.setattr(JournalIndex, "replace_docs", refuse_once)
 
     task = _run(MakePostsPrivate.start(user, "1y"))
 
     assert task.state == MakePostsPrivate.States.complete
-    assert len(calls) >= 2
+    assert loose and (str(loose.pk),) in calls
+    assert len(set(calls)) == 2
+    assert all(calls.count(key) == 2 for key in calls)
     assert task.metadata["unindexed_pieces"] == []
     assert task.metadata["unindexed_posts"] == []
+
+
+def test_index_retries_are_capped_per_step(user, fake_queue, monkeypatch):
+    sent: list[int] = []
+
+    def reindex(post_ids):
+        sent.append(len(post_ids))
+        return True
+
+    monkeypatch.setattr("journal.jobs.make_private.reindex_loose_posts", reindex)
+    task = MakePostsPrivate.start(user, "1y")
+    task.metadata.update(unindexed_posts=list(range(1, 251)), index_tries=4)
+
+    task._retry_index()
+
+    assert sent == [MakePostsPrivate.INDEX_RETRY_BATCH]
+    assert task.metadata["unindexed_posts"] == list(range(201, 251))
+    assert task.metadata["index_tries"] == 0
 
 
 def test_all_posts_includes_recent_ones(user, book, fake_queue):
@@ -215,6 +239,44 @@ def test_a_post_still_being_sent_is_reported(user, fake_queue):
     assert task.state == MakePostsPrivate.States.complete
     assert task.metadata["skipped"] == 1
     assert "Try again later" in task.message
+
+
+def test_a_piece_still_being_sent_is_reported(user, fake_queue):
+    review = Review.update_item_review(
+        Edition.objects.create(title="Sending"), user.identity, "Old", "Body", 0
+    )
+    assert review
+    post = review.latest_post
+    assert post
+    _age(post)
+    task = MakePostsPrivate.start(user, "1y")
+    Post.objects.filter(pk=post.pk).update(state="new")
+    MakePostsPrivate._step(task.pk)
+    MakePostsPrivate._step(task.pk)
+    MakePostsPrivate._step(task.pk)
+
+    task.refresh_from_db()
+    assert task.state == MakePostsPrivate.States.complete
+    assert task.metadata["pieces"] == 0
+    assert task.metadata["skipped"] == 1
+    assert Review.objects.get(pk=review.pk).visibility == 0
+    assert Post.objects.get(pk=post.pk).visibility == Takahe.Visibilities.public
+
+
+def test_a_task_that_cannot_be_queued_is_not_left_running(
+    user, fake_queue, monkeypatch
+):
+    def refuse(*args, **kwargs):
+        raise ConnectionError("redis is down")
+
+    monkeypatch.setattr(fake_queue, "enqueue", refuse)
+
+    with pytest.raises(ConnectionError):
+        MakePostsPrivate.start(user, "1y")
+
+    task = MakePostsPrivate.objects.get(user=user)
+    assert task.state == MakePostsPrivate.States.failed
+    assert MakePostsPrivate.running(user) is None
 
 
 def test_views_start_stop_and_report(user, fake_queue):

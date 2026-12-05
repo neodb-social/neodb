@@ -415,12 +415,13 @@ class PostStates(StateGraph):
         return cls.deleted_fanned_out
 
     @classmethod
-    def handle_made_private(cls, instance: "Post"):
+    def handle_made_private(cls, instance: "Post", wait: bool = True):
         """
         NeoDB has already set the post to mentioned-only, so nobody else sees
         it here. Retract it everywhere else, and keep the row, its replies and
         likes for the author:
-        - Send a Delete to everyone the post could have reached when public
+        - Send a Delete to everyone a public post of the author reaches now:
+          followers, mentions and those who interacted with it
         - Drop Create/Update deliveries not sent yet
         - Remove it from other people's timelines and bookmarks
         - Undo boosts and pins, which cannot point at a private post
@@ -431,15 +432,17 @@ class PostStates(StateGraph):
         from .post_interaction import PostInteraction, PostInteractionStates
         from .timeline_event import TimelineEvent
 
-        FanOut.transition_perform_queryset(
-            FanOut.objects.filter(
-                subject_post=instance,
-                type__in=[FanOut.Types.post, FanOut.Types.post_edited],
-                state=FanOutStates.new,
-            ),
-            FanOutStates.skipped,
+        pending = FanOut.objects.filter(
+            subject_post=instance,
+            type__in=[FanOut.Types.post, FanOut.Types.post_edited],
+            state=FanOutStates.new,
         )
-        # The earlier visibility is gone, so reach a superset of its audience.
+        # a Create being sent now could land after the Delete
+        if wait and pending.filter(state_locked_until__gt=timezone.now()).exists():
+            return None
+        FanOut.transition_perform_queryset(pending, FanOutStates.skipped)
+        # The earlier visibility is gone, so send to the widest audience it
+        # has now. A server whose last follow ended since is not reached.
         # The Tombstone carries no content, so extra recipients learn nothing.
         document = instance.to_retract_ap()
         FanOut.objects.bulk_create(
@@ -1301,13 +1304,15 @@ class Post(StatorModel):
                 language = self.author.config_identity.preferred_posting_language
             self.language = language
             self.edited = timezone.now()
-            mentions = self.mentions_from_content(content, self.author)
-            # create_local names the parent's author on every reply; a
-            # private reply reaches nobody it does not name
-            reply_to = self.in_reply_to_post()
-            if reply_to:
-                mentions.add(reply_to.author)
-            self.mentions.set(mentions)
+            # a direct or narrowed post keeps the audience it has: an edit
+            # must not add anyone to it
+            if self.visibility != Post.Visibilities.mentioned:
+                mentions = self.mentions_from_content(content, self.author)
+                # create_local names the parent's author on every reply
+                reply_to = self.in_reply_to_post()
+                if reply_to:
+                    mentions.add(reply_to.author)
+                self.mentions.set(mentions)
             self.emojis.set(Emoji.emojis_from_content(content, None))
             self.attachments.set(attachments or [])
             if question is not None or self.type == Post.Types.question:

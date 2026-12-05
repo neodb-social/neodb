@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 import pytest
 from django.test import Client
 from django.urls import reverse
@@ -106,6 +108,43 @@ def test_a_post_still_being_delivered_is_left_alone(user, book, monkeypatch):
     assert withdrawn == []
 
 
+def _two_mark_posts(user, book) -> tuple[ShelfMember, Post, Post]:
+    mark = Mark(user.identity, book)
+    mark.update(ShelfType.WISHLIST, "want it", None, [], 0)
+    mark.update(ShelfType.COMPLETE, "loved it", 8, [], 0)
+    _settle(user.identity.pk)
+    member = _member(user, book)
+    latest = _latest(member)
+    older = Post.objects.filter(author_id=user.identity.pk).exclude(pk=latest.pk).get()
+    return member, latest, older
+
+
+def test_an_edit_begun_after_the_check_keeps_the_piece_public(user, book, monkeypatch):
+    member, latest, older = _two_mark_posts(user, book)
+    monkeypatch.setattr(Takahe, "posts_in_delivery", staticmethod(lambda pks: False))
+    Post.objects.filter(pk=latest.pk).update(state="edited")
+
+    assert member.make_private() == (False, [older.pk])
+
+    member.refresh_from_db()
+    assert member.visibility == 0
+    assert Post.objects.get(pk=latest.pk).visibility == Takahe.Visibilities.public
+
+
+def test_an_older_post_begun_after_the_check_does_not_hold_the_piece(
+    user, book, monkeypatch
+):
+    member, latest, older = _two_mark_posts(user, book)
+    monkeypatch.setattr(Takahe, "posts_in_delivery", staticmethod(lambda pks: False))
+    Post.objects.filter(pk=older.pk).update(state="edited")
+
+    assert member.make_private() == (True, [latest.pk])
+
+    member.refresh_from_db()
+    assert member.visibility == 2
+    assert Post.objects.get(pk=older.pk).visibility == Takahe.Visibilities.public
+
+
 def test_plain_post_goes_private_alone(user):
     post = Takahe.post(user.identity.pk, "hello", Takahe.Visibilities.followers)
     other = Takahe.post(user.identity.pk, "still public", Takahe.Visibilities.public)
@@ -212,6 +251,19 @@ def test_delete_stops_waiting_after_the_last_attempt(user, fake_queue):
 
     assert Post.objects.get(pk=post.pk).state == "deleted"
     assert _deferred_deletes(fake_queue) == []
+
+
+def test_delete_waits_longer_each_time(user, fake_queue):
+    post = Takahe.post(user.identity.pk, "hello", Takahe.Visibilities.public)
+    assert post
+    _settle(user.identity.pk)
+    make_post_private(post)
+
+    for attempt in (0, 3, 9):
+        Takahe.delete_posts([post.pk], attempt)
+
+    delays = [kw["delay"] for f, _, kw in fake_queue.jobs if f is delete_posts_later]
+    assert delays == [timedelta(minutes=m) for m in (1, 8, 60)]
 
 
 def test_making_a_private_piece_public_publishes_a_new_post(user, book, fake_queue):

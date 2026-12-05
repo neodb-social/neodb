@@ -81,6 +81,7 @@ class MakePostsPrivate(Task):
     RETRACTING_LIMIT = 200
     STALE_AFTER = timedelta(hours=1)
     INDEX_TRIES = 10
+    INDEX_RETRY_BATCH = 200
 
     @classmethod
     def running(cls, user: User) -> Self | None:
@@ -105,7 +106,14 @@ class MakePostsPrivate(Task):
         task = cls.create(user, scope=scope, cutoff=cutoff.isoformat())
         task.message = _("Starting.")
         task.save(update_fields=["message"])
-        task.enqueue()
+        try:
+            task.enqueue()
+        except Exception:
+            # else the page shows it running until it goes stale
+            task.state = cls.States.failed
+            task.message = _("Failed. Try again later.")
+            task.save(update_fields=["state", "message"])
+            raise
         return task
 
     def stop(self) -> None:
@@ -272,8 +280,12 @@ class MakePostsPrivate(Task):
             went_private, narrowed = root.make_private(batch=True)
             if went_private:
                 changed.append(root)
-            # a post skipped here is older than the cutoff, so the posts
-            # phase tries it again and counts it then
+            else:
+                # the piece stays public, so the posts phase keeps its
+                # latest post and does not count it
+                meta["skipped"] += 1
+            # any other post skipped here is older than the cutoff, so the
+            # posts phase tries it again and counts it then
             self._count(set(), narrowed)
         if changed:
             meta["pieces"] += len(changed)
@@ -325,26 +337,38 @@ class MakePostsPrivate(Task):
             meta["unindexed_posts"] = [*meta["unindexed_posts"], *narrowed]
 
     def _retry_index(self) -> None:
+        """Retry a part of the docs left out, so a busy index does not get
+        more each step. Progress gives the done phase its tries again."""
         meta = self.metadata
-        if meta["unindexed_posts"] and reindex_loose_posts(meta["unindexed_posts"]):
-            meta["unindexed_posts"] = []
-        if meta["unindexed_pieces"]:
-            pieces = list(Piece.objects.filter(pk__in=meta["unindexed_pieces"]))
-            meta["unindexed_pieces"] = []
-            self._index(pieces)
+        size = self.INDEX_RETRY_BATCH
+        posts = meta["unindexed_posts"][:size]
+        if posts and reindex_loose_posts(posts):
+            meta["unindexed_posts"] = meta["unindexed_posts"][size:]
+            meta["index_tries"] = 0
+        pieces = meta["unindexed_pieces"][:size]
+        if pieces:
+            meta["unindexed_pieces"] = meta["unindexed_pieces"][size:]
+            if self._index(list(Piece.objects.filter(pk__in=pieces))):
+                meta["index_tries"] = 0
 
-    def _index(self, pieces: list[Piece]) -> None:
+    def _index(self, pieces: list[Piece]) -> bool:
+        """Returns whether the index took every doc."""
         index = JournalIndex.instance()
         docs = {p.pk: doc for p in pieces if (doc := index.piece_to_doc(p))}
         if not docs:
-            return
+            return True
         try:
             index.delete_by_piece(list(docs))
-            index.replace_docs(list(docs.values()))
+            # a refused write is logged and left out of the count, not raised
+            written = index.replace_docs(list(docs.values()))
         except Exception as e:
             logger.error(f"{self} indexing error {e}")
+            written = 0
+        if written < len(docs):
             meta = self.metadata
             meta["unindexed_pieces"] = [*meta["unindexed_pieces"], *docs]
+            return False
+        return True
 
     def _sync_changed(self, pieces: list[Piece]) -> None:
         self._index(pieces)
