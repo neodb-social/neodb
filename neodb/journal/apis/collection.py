@@ -15,6 +15,7 @@ from ninja.files import UploadedFile
 from ninja.pagination import paginate
 
 from catalog.models import Item, ItemSchema
+from catalog.search import guest_page_limit
 from common.api import (
     INVALID_PAGE,
     OptionalOAuthAccessTokenAuth,
@@ -309,7 +310,7 @@ def get_user_collection(request, collection_uuid: str):
 
 @api.get(
     "/collection/search",
-    response={200: CollectionListSchema, 400: Result},
+    response={200: CollectionListSchema, 400: Result, 401: Result, 503: Result},
     summary="Search collections",
     tags=["collection"],
     auth=OptionalOAuthAccessTokenAuth(),
@@ -323,12 +324,19 @@ def search_collection(request, query: str, page: int = 1):
     collections and followers-only collections of followed users.
 
     count and pages are estimated, the actual data may be less
+
+    without an access token, pages past the site's guest page limit return 401.
     """
     if page < 1:
         return INVALID_PAGE
+    page_limit = guest_page_limit(request.user)
+    if page_limit and page > page_limit:
+        return Status(401, {"message": "Login required for more pages"})
     collections, r = search_collections(request.user, query, page)
     if r is None:
         return Status(400, {"message": "Invalid query"})
+    if r.error:
+        return Status(503, {"message": "Search is temporarily unavailable"})
     prefetch_latest_posts(collections)
     Collection.attach_item_count_by_category(collections)
     _prefetch_collection_owners(collections)

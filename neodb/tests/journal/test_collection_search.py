@@ -1,3 +1,5 @@
+import importlib
+
 import pytest
 from django.contrib.auth.models import AnonymousUser
 from django.test import Client
@@ -92,6 +94,7 @@ class TestCollectionSearch:
     def test_query_cannot_widen_scope(self):
         assert not CollectionQueryParser("")
         assert not CollectionQueryParser("date:2020..2030")
+        assert not CollectionQueryParser("* sort:date")
         q = CollectionQueryParser("dune type:review")
         assert q.filter_by["piece_class"] == ["Collection"]
 
@@ -116,6 +119,25 @@ class TestCollectionSearch:
         assert response.status_code == 400
         response = client.get("/api/collection/search", {"query": "dune", "page": 0})
         assert response.status_code == 400
+
+    def test_guest_page_limit(self, monkeypatch):
+        # journal.views.search is the view function; fetch the module
+        views = importlib.import_module("journal.views.search")
+        monkeypatch.setattr(views, "guest_page_limit", lambda u: 1)
+        monkeypatch.setattr("journal.apis.collection.guest_page_limit", lambda u: 1)
+        client = Client()
+        params = {"c": "collection", "q": "dune", "page": 2}
+        assert client.get("/search", params).status_code == 302
+        response = client.get("/api/collection/search", {"query": "dune", "page": 2})
+        assert response.status_code == 401
+
+    def test_api_reports_backend_failure(self, monkeypatch):
+        failed = JournalIndex.instance()._error_result("down")
+        monkeypatch.setattr(
+            "journal.apis.collection.search_collections", lambda *a: ([], failed)
+        )
+        response = Client().get("/api/collection/search", {"query": "dune"})
+        assert response.status_code == 503
 
     def test_web_signed_in_follower(self):
         self._collection("Dune followers", visibility=1)

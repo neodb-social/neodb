@@ -6,7 +6,7 @@ from django.http import HttpRequest, HttpResponse
 from django.shortcuts import render
 
 from catalog.models import Item
-from common.models import SiteConfig
+from catalog.search import guest_page_limit
 from common.models.misc import int_
 from common.utils import (
     AuthedHttpRequest,
@@ -48,10 +48,7 @@ def search(request: AuthedHttpRequest, scope: str = "library") -> HttpResponse:
 
 def collection_search(request: HttpRequest) -> HttpResponse:
     page = int_(request.GET.get("page"), 1)
-    # same cap as catalog search: deep pages are for signed-in users
-    page_limit = (
-        0 if request.user.is_authenticated else SiteConfig.system.guest_search_max_pages
-    )
+    page_limit = guest_page_limit(request.user)
     if page_limit and page > page_limit:
         return redirect_to_login(request.get_full_path())
     collections, r = search_collections(

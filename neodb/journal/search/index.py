@@ -287,7 +287,8 @@ class CollectionQueryParser(JournalQueryParser):
         self.filter("piece_class", "Collection")
 
     def is_valid(self):
-        return bool(self.q) and super().is_valid()
+        # a bare ``*`` matches every document, which is a listing, not a search
+        return bool(self.q.strip("* ")) and super().is_valid()
 
     def filter_by_viewer(
         self, viewer: APIdentity | None, following: list[int] | None = None
