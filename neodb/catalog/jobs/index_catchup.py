@@ -1,6 +1,7 @@
 from collections.abc import Mapping
 from datetime import datetime, timedelta
 from itertools import batched
+from time import sleep
 
 from django.contrib.contenttypes.models import ContentType
 from django.db.models import QuerySet
@@ -77,7 +78,10 @@ def catchup_catalog_index(
         )
         refresh = sorted((credited | merge_targets) - set(people_ids))
         result.counts["people refreshed"] += len(refresh)
-        for chunk in batched(people_ids + refresh, batch_size):
+        for n, chunk in enumerate(batched(people_ids + refresh, batch_size)):
+            # a batch of items can credit many more people than items
+            if n and pause:
+                sleep(pause)
             result.counts["errors"] += replace_each(
                 people_index.replace_people, list(chunk), "person"
             )

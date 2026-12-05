@@ -197,8 +197,10 @@ class IndexCatchupJob(BaseJob):
     that reaches the end records its start time less OVERLAP, so the next
     run also covers rows saved by a transaction that committed late. A run
     stopped before the end records the last row it processed, and the next
-    run continues right after it. A cursor older than MAX_LOOKBACK is moved
-    up to it, with a warning to run idx-catchup.
+    run continues right after it; it does not go back for a late commit
+    behind that cursor, which stays stale only if its live write was lost
+    too. A cursor older than MAX_LOOKBACK is moved up to it, with a warning
+    to run idx-catchup.
 
     Writes during an outage fail without an error, so the run checks the
     index before it starts and after each batch. It saves the cursor only
@@ -291,6 +293,11 @@ class IndexCatchupJob(BaseJob):
         cursors = self.start_cursors(now, saved)
         missing = {k: v for k, v in cursors.items() if k not in saved}
         if missing:
+            logger.warning(
+                f"{name}: no saved progress for {', '.join(missing)}, starting "
+                f"{self.LOOKBACK} back; if the cache was cleared, run idx-catchup "
+                "to cover the time before"
+            )
             # record where a first run starts even if it cannot run now, so
             # an outage from the start is covered when the index is back
             cache.set(self.cache_key(), {**saved, **missing}, timeout=None)

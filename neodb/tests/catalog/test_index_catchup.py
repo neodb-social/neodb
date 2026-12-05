@@ -9,7 +9,7 @@ from django.db.models import QuerySet
 from django.test import override_settings
 from django.utils import timezone
 
-from catalog.jobs.index_catchup import CatalogIndexCatchup
+from catalog.jobs.index_catchup import CatalogIndexCatchup, catchup_catalog_index
 from catalog.models import CreditRole, Item, ItemCredit, Movie, People, PeopleType
 from catalog.search import CatalogIndex, PeopleIndex
 from common.models import JobManager
@@ -268,6 +268,42 @@ class TestCatalogIndexCatchup:
         finished = [r for r in caplog.records if "finished" in r.getMessage()]
         assert finished[0].levelno == logging.WARNING
         assert "1 errors" in finished[0].getMessage()
+
+    def test_pauses_between_people_chunks(self, monkeypatch):
+        movie = Movie.objects.create(title="Edited")
+        people = [
+            People.objects.create(
+                metadata={"localized_name": [{"lang": "en", "text": name}]},
+                people_type=PeopleType.PERSON,
+            )
+            for name in ("A", "B")
+        ]
+        for person in people:
+            ItemCredit.objects.create(
+                item=movie, person=person, role=CreditRole.Director, name="x"
+            )
+        _age(48, *people)
+        sleeps: list[float] = []
+        monkeypatch.setattr("catalog.jobs.index_catchup.sleep", sleeps.append)
+        monkeypatch.setattr("common.search.catchup.sleep", sleeps.append)
+
+        catchup_catalog_index(
+            timezone.now() - timedelta(hours=1), batch_size=1, pause=0.5
+        )
+
+        # one batch of items, then two chunks of people
+        assert sleeps == [0.5]
+        assert _replaced_ids(self.people_replace_docs) == {p.pk for p in people}
+
+    def test_run_without_saved_progress_warns(self, caplog):
+        with caplog.at_level(logging.WARNING):
+            self._run()
+        assert "no saved progress for Item" in caplog.text
+
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            self._run()
+        assert "no saved progress" not in caplog.text
 
     def test_unhealthy_first_run_records_where_to_start(self):
         Movie.objects.create(title="Recent")
