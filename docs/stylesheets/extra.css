@@ -108,9 +108,9 @@
 .nd-server-head { display: flex; align-items: center; gap: var(--nd-s2); flex-wrap: wrap; }
 .nd-server-host { font-size: .75rem; color: var(--md-primary-fg-color); }
 .nd-server-desc { font-size: .75rem; color: var(--md-default-fg-color--light); }
-.nd-server-meta { font-size: .65rem; color: var(--md-default-fg-color--lighter); margin-top: auto; }
-.nd-tag { font-size: .6rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding: .1em .55em; border-radius: 999px; background: var(--md-primary-fg-color); color: #fff; }
-.nd-tag-beta { background: #e8590c; }
+.nd-server-meta { font-size: .65rem; color: var(--md-default-fg-color--light); margin-top: auto; }
+.nd-tag { font-size: .6rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding: .1em .55em; border-radius: 999px; background: var(--md-primary-fg-color); color: var(--md-primary-bg-color); }
+.nd-tag-beta { background: #c2410c; color: #fff; }
 
 @media screen and (max-width: 59.9375em) {
   .nd-hero { gap: var(--nd-s6); }

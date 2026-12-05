@@ -64,28 +64,28 @@ def server_text(servers: list[dict]) -> str:
 
 
 def fill_servers(site: Path) -> None:
-    servers = json.loads(SERVERS_SOURCE.read_text())["servers"]
+    servers = json.loads(SERVERS_SOURCE.read_text(encoding="utf-8"))["servers"]
     page = site / "servers/index.html"
-    content = page.read_text()
+    content = page.read_text(encoding="utf-8")
     block = f"<p>{PLACEHOLDER}</p>"
     if block not in content:
         sys.exit(f"{page}: {block} not found")
-    page.write_text(content.replace(block, server_cards(servers)))
+    page.write_text(content.replace(block, server_cards(servers)), encoding="utf-8")
 
     index = site / "search.json"
     if index.exists():
-        data = json.loads(index.read_text())
+        data = json.loads(index.read_text(encoding="utf-8"))
         text = server_text(servers)
         for item in data.get("items", []):
             if PLACEHOLDER in item.get("text", ""):
                 item["text"] = item["text"].replace(PLACEHOLDER, text)
-        index.write_text(json.dumps(data, ensure_ascii=False))
+        index.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
 
 def main() -> None:
     site = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "site"
     fill_servers(site)
-    with open(site / "ns.jsonld", "w") as f:
+    with open(site / "ns.jsonld", "w", encoding="utf-8") as f:
         json.dump(ns_context(), f, indent=2)
         f.write("\n")
 
