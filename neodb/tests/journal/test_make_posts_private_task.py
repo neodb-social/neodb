@@ -8,6 +8,7 @@ from django.utils import timezone
 from catalog.models import Edition
 from journal.jobs.make_private import MakePostsPrivate
 from journal.models import Collection, Mark, PiecePost, Review, ShelfType
+from journal.search import JournalIndex
 from takahe.models import Post
 from takahe.utils import Takahe
 from tests.conftest import FakeQueue
@@ -103,6 +104,48 @@ def test_older_posts_go_private_and_newer_pieces_keep_theirs(user, book, fake_qu
     assert task.metadata["posts"] == 3
     assert task.metadata["pieces"] == 2
     assert "3" in task.message
+
+
+def test_an_unchanged_comment_does_not_keep_an_old_post(user, book, fake_queue):
+    mark = Mark(user.identity, book)
+    mark.update(ShelfType.WISHLIST, "same words", 6, [], 0)
+    wished = mark.shelfmember.latest_post if mark.shelfmember else None
+    _age(wished)
+    Mark(user.identity, book).update(ShelfType.COMPLETE, "same words", 6, [], 0)
+    member = Mark(user.identity, book).shelfmember
+    assert member and wished
+    completed = member.latest_post
+    assert completed and completed.pk != wished.pk
+
+    _run(MakePostsPrivate.start(user, "1y"))
+
+    assert Post.objects.get(pk=wished.pk).visibility == Takahe.Visibilities.mentioned
+    assert Post.objects.get(pk=completed.pk).visibility == Takahe.Visibilities.public
+
+
+def test_failed_index_writes_are_retried(user, fake_queue, monkeypatch):
+    review = Review.update_item_review(
+        Edition.objects.create(title="Indexed"), user.identity, "Old", "Body", 0
+    )
+    assert review
+    _age(review.latest_post)
+    calls = []
+    replace_docs = JournalIndex.replace_docs
+
+    def flaky(self, docs):
+        calls.append(len(docs))
+        if len(calls) == 1:
+            raise RuntimeError("index busy")
+        return replace_docs(self, docs)
+
+    monkeypatch.setattr(JournalIndex, "replace_docs", flaky)
+
+    task = _run(MakePostsPrivate.start(user, "1y"))
+
+    assert task.state == MakePostsPrivate.States.complete
+    assert len(calls) >= 2
+    assert task.metadata["unindexed_pieces"] == []
+    assert task.metadata["unindexed_posts"] == []
 
 
 def test_all_posts_includes_recent_ones(user, book, fake_queue):

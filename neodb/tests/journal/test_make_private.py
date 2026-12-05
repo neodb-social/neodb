@@ -88,14 +88,22 @@ def test_a_comment_post_makes_the_whole_mark_private(user, book):
     assert Rating.objects.get(owner=user.identity, item=book).visibility == 2
 
 
-def test_a_post_still_being_delivered_is_left_alone(user, book):
+def test_a_post_still_being_delivered_is_left_alone(user, book, monkeypatch):
+    withdrawn = []
+    monkeypatch.setattr(
+        Piece, "withdraw_crossposts", lambda self: withdrawn.append(self.pk)
+    )
     Mark(user.identity, book).update(ShelfType.COMPLETE, "fine", None, [], 0)
-    post = _latest(_member(user, book))
+    member = _member(user, book)
+    post = _latest(member)
     Post.objects.filter(pk=post.pk).update(state="new")
 
-    assert make_post_private(post) == []
+    assert make_post_private(post, withdraw_crossposts=True) == []
     post.refresh_from_db()
     assert post.visibility == Takahe.Visibilities.public
+    member.refresh_from_db()
+    assert member.visibility == 0
+    assert withdrawn == []
 
 
 def test_plain_post_goes_private_alone(user):
