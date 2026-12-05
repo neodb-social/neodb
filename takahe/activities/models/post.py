@@ -243,6 +243,8 @@ class PostStates(StateGraph):
     question_open = State(try_interval=300, attempt_immediately=False)
     # A local post NeoDB narrowed to its author: retract it from everyone else
     made_private = State(try_interval=300)
+    # Retracted: its edits reach no one, not even a parent or quoted author
+    retracted = State(externally_progressed=True)
 
     new.transitions_to(fanned_out)
     new.transitions_to(question_open)
@@ -264,8 +266,8 @@ class PostStates(StateGraph):
     question_open.transitions_to(made_private)
     fanned_out.transitions_to(made_private)
     edited_fanned_out.transitions_to(made_private)
-    made_private.transitions_to(fanned_out)
-    made_private.transitions_to(question_open)
+    made_private.transitions_to(retracted)
+    retracted.transitions_to(deleted)
 
     @classmethod
     def targets_fan_out(cls, post: "Post", type_: str) -> None:
@@ -417,9 +419,9 @@ class PostStates(StateGraph):
     @classmethod
     def handle_made_private(cls, instance: "Post", wait: bool = True):
         """
-        NeoDB has already set the post to mentioned-only, so nobody else sees
-        it here. Retract it everywhere else, and keep the row, its replies and
-        likes for the author:
+        NeoDB has already set the post to mentioned-only, so here only the
+        author and the people it mentions see it. Retract it everywhere else,
+        and keep the row, its replies and likes for the author:
         - Send a Delete to everyone a public post of the author reaches now:
           followers, mentions and those who interacted with it
         - Drop Create/Update deliveries not sent yet
@@ -481,9 +483,8 @@ class PostStates(StateGraph):
         instance.calculate_stats()
         instance.recalculate_parent_stats()
         publish_post(instance, "status.update")
-        if cls.needs_question_tracking(instance):
-            return cls.question_open
-        return cls.fanned_out
+        # an open poll is no longer tracked: its tallies would reach others
+        return cls.retracted
 
     @classmethod
     def handle_edited(cls, instance: "Post"):
@@ -1290,7 +1291,16 @@ class Post(StatorModel):
         with transaction.atomic():
             # Serialize against concurrent vote handling, which also
             # rewrites type_data
-            Post.objects.select_for_update().get(pk=self.pk)
+            locked = Post.objects.select_for_update().get(pk=self.pk)
+            # a narrowing committed since this post was loaded must survive
+            for field in (
+                "visibility",
+                "state",
+                "state_changed",
+                "state_next_attempt",
+                "state_locked_until",
+            ):
+                setattr(self, field, getattr(locked, field))
             # Strip all HTML and apply linebreaks filter
             parser = FediverseHtmlParser(linebreaks_filter(content), find_hashtags=True)
             self.content = parser.html
@@ -1304,9 +1314,9 @@ class Post(StatorModel):
                 language = self.author.config_identity.preferred_posting_language
             self.language = language
             self.edited = timezone.now()
-            # a direct or narrowed post keeps the audience it has: an edit
-            # must not add anyone to it
-            if self.visibility != Post.Visibilities.mentioned:
+            # a narrowed post keeps the audience it has: an edit must not add
+            # anyone to it
+            if self.state not in [PostStates.made_private, PostStates.retracted]:
                 mentions = self.mentions_from_content(content, self.author)
                 # create_local names the parent's author on every reply
                 reply_to = self.in_reply_to_post()
@@ -1328,8 +1338,8 @@ class Post(StatorModel):
                 attachment.name = attrs.description
                 attachment.save()
 
-            # a pending retraction leaves no one else to send the edit to
-            if self.state != PostStates.made_private:
+            # a retraction, done or pending, leaves no one to send the edit to
+            if self.state not in [PostStates.made_private, PostStates.retracted]:
                 self.transition_perform(PostStates.edited)
         self.neodb_sync_local(self.in_reply_to_post(), content, False)
 

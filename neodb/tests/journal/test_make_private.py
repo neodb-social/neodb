@@ -218,6 +218,23 @@ def test_editing_a_private_mark_keeps_its_post(user, book):
     assert "better now" in latest.content
 
 
+def test_editing_a_copy_loaded_before_narrowing_keeps_it(user):
+    post = Takahe.post(user.identity.pk, "hello", Takahe.Visibilities.public)
+    assert post
+    _settle(user.identity.pk)
+    stale = Post.objects.get(pk=post.pk)
+    make_post_private(post)
+
+    stale.edit_local("edited", "", "")
+
+    post = Post.objects.get(pk=stale.pk)
+    assert post.visibility == Takahe.Visibilities.mentioned
+    assert post.state == "made_private"
+    Post.objects.filter(pk=post.pk).update(state="retracted")
+    post.edit_local("edited again", "", "")
+    assert Post.objects.get(pk=post.pk).state == "retracted"
+
+
 def _deferred_deletes(queue: FakeQueue) -> list[tuple]:
     return [(f, args) for f, args, _ in queue.jobs if f is delete_posts_later]
 
@@ -272,7 +289,7 @@ def test_making_a_private_piece_public_publishes_a_new_post(user, book, fake_que
     _settle(user.identity.pk)
     old = _latest(review)
     review.make_private()
-    Post.objects.filter(pk=old.pk).update(state="fanned_out")
+    Post.objects.filter(pk=old.pk).update(state="retracted")
 
     review = Review.update_item_review(book, user.identity, "Title", "Body", 0)
     assert review

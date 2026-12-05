@@ -1689,7 +1689,17 @@ class Post(models.Model):
         post_type: str | None = None,
         content_is_html: bool = False,
     ):
-        with transaction.atomic():
+        with transaction.atomic(using="takahe"):
+            locked = Post.objects.select_for_update().get(pk=self.pk)
+            # a narrowing committed since this post was loaded must survive
+            for field in (
+                "visibility",
+                "state",
+                "state_changed",
+                "state_next_attempt",
+                "state_locked_until",
+            ):
+                setattr(self, field, getattr(locked, field))
             # Strip all HTML and apply linebreaks filter to plain text
             parser = FediverseHtmlParser(
                 content if content_is_html else linebreaks_filter(content),
@@ -1735,8 +1745,8 @@ class Post(models.Model):
                 attachment.name = attrs.description
                 attachment.save()
 
-            # a pending retraction leaves no one else to send the edit to
-            if self.state == "made_private":
+            # a retraction, done or pending, leaves no one to send the edit to
+            if self.state in ["made_private", "retracted"]:
                 return
             self.state = "edited"
             self.state_changed = timezone.now()
