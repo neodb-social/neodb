@@ -34,7 +34,7 @@ The context also maps `sensitive` to the ActivityStreams extension
 | `Rating`{#Rating} | A grade for a catalog item. Properties: `value`, `best`, `worst`, `withRegardTo`. |
 | `Comment`{#Comment} | A short comment on a catalog item. The text is in `content`. Optional properties: `relatedWithItemPosition`, `relatedWithItemPositionType`. |
 | `Review`{#Review} | A long review of a catalog item. The title is in `name` and the Markdown body is in `content`, with `mediaType` `text/markdown`. |
-| `Shelf`{#Shelf} | The envelope of a list: a collection that a user curates, or a shelf that holds the items with one status. The members are in an `OrderedCollection` that `first` and `last` link to. A shelf has `shelfType`. A dynamic collection has `query`. |
+| `Shelf`{#Shelf} | The envelope of a list: a collection that a user curates, or a shelf that holds the items with one status. `first` and `last` link to the first and last `OrderedCollectionPage` of its members. A shelf has `shelfType`. A dynamic collection has `query`. |
 | `ShelfItem`{#ShelfItem} | One member of a list. Properties: `withRegardTo`, `collection`, `post`, `commentText`. |
 
 A reading note has the ActivityStreams type `Note`, with `withRegardTo` and

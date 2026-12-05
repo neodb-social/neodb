@@ -12,8 +12,8 @@ def ns_context(root: Path) -> dict:
     assert spec and spec.loader
     terms = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(terms)
-    # Outbound posts merge the two term sets the same way; "as" makes the
-    # file usable without the ActivityStreams context before it.
+    # Outbound posts merge the two term sets the same way. "as" only lets
+    # "sensitive" expand; unprefixed AS terms still need the AS context.
     return {
         "@context": {
             "as": terms.ACTIVITYSTREAMS + "#",
