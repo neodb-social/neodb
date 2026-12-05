@@ -1324,11 +1324,12 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         return ids
 
     def make_private(
-        self, withdraw_crossposts: bool = False, send_webhook: bool = True
+        self, withdraw_crossposts: bool = False, batch: bool = False
     ) -> tuple[bool, list[int]]:
         """Narrow this piece and every post it made to the owner, without
         posting again: takahe retracts the posts from other servers. Returns
-        whether anything changed, and the ids of the posts narrowed."""
+        whether anything changed, and the ids of the posts narrowed. With
+        batch, the caller updates the index and webhooks for many pieces."""
         if not self.local:
             raise ValueError(f"{self} is not local")
         pieces = [self, *self.private_siblings()]
@@ -1351,8 +1352,8 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         if not withdraw_crossposts:
             for piece in pieces:
                 piece.sync_bluesky_records()
-        self.update_index()
-        if send_webhook:
+        if not batch:
+            self.update_index()
             self.sync_to_webhooks("update")
         return True, narrowed
 

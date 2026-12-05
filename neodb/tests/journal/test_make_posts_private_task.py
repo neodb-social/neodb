@@ -1,0 +1,203 @@
+from datetime import timedelta
+
+import pytest
+from django.test import Client
+from django.urls import reverse
+from django.utils import timezone
+
+from catalog.models import Edition
+from journal.jobs.make_private import MakePostsPrivate
+from journal.models import Collection, Mark, PiecePost, Review, ShelfType
+from takahe.models import Post
+from takahe.utils import Takahe
+from tests.conftest import FakeQueue
+from users.models import User
+
+pytestmark = pytest.mark.django_db(databases="__all__")
+
+OLD = timedelta(days=400)
+
+
+def _age(post: Post | None) -> None:
+    assert post
+    Post.objects.filter(pk=post.pk).update(published=timezone.now() - OLD)
+
+
+def _settle(identity_pk: int) -> None:
+    """Stator does not run in tests; finish what it would do."""
+    Post.objects.filter(author_id=identity_pk).exclude(
+        state__in=["deleted", "deleted_fanned_out"]
+    ).update(state="fanned_out")
+
+
+def _steps(queue: FakeQueue) -> list[tuple]:
+    return [(args, kw) for f, args, kw in queue.jobs if f == MakePostsPrivate._step]
+
+
+def _run(task: MakePostsPrivate) -> MakePostsPrivate:
+    for _ in range(50):
+        _settle(task.user.identity.pk)
+        MakePostsPrivate._step(task.pk)
+        task.refresh_from_db()
+        if task.state != MakePostsPrivate.States.started:
+            return task
+    raise AssertionError("task did not finish")
+
+
+@pytest.fixture
+def user():
+    return User.register(email="bulk@example.com", username="bulker")
+
+
+@pytest.fixture
+def book():
+    return Edition.objects.create(title="Bulk Book")
+
+
+def test_older_posts_go_private_and_newer_pieces_keep_theirs(user, book, fake_queue):
+    identity = user.identity
+    old_book = Edition.objects.create(title="Old Book")
+    review = Review.update_item_review(old_book, identity, "Old", "Body", 0)
+    assert review
+    _age(review.latest_post)
+    Review.objects.filter(pk=review.pk).update(created_time=timezone.now() - OLD)
+    mark = Mark(identity, book)
+    mark.update(ShelfType.WISHLIST, "want it", None, [], 0)
+    wished = mark.shelfmember.latest_post if mark.shelfmember else None
+    _age(wished)
+    Mark(identity, book).update(ShelfType.COMPLETE, "read it", None, [], 0)
+    member = Mark(identity, book).shelfmember
+    assert member
+    completed = member.latest_post
+    assert wished and completed and wished.pk != completed.pk
+    collection = Collection.objects.create(owner=identity, title="Imported")
+    # like an imported piece, which never posted
+    PiecePost.objects.filter(piece=collection).delete()
+    Collection.objects.filter(pk=collection.pk).update(
+        created_time=timezone.now() - OLD
+    )
+    old_post = Takahe.post(identity.pk, "old", Takahe.Visibilities.public)
+    new_post = Takahe.post(identity.pk, "new", Takahe.Visibilities.public)
+    _age(old_post)
+    assert old_post and new_post
+
+    task = _run(MakePostsPrivate.start(user, "1y"))
+
+    assert task.state == MakePostsPrivate.States.complete
+    assert task.metadata["skipped"] == 0
+    private = Takahe.Visibilities.mentioned
+    public = Takahe.Visibilities.public
+    for post, visibility in [
+        (review.latest_post, private),
+        (wished, private),
+        (old_post, private),
+        (completed, public),
+        (new_post, public),
+    ]:
+        assert post
+        assert Post.objects.get(pk=post.pk).visibility == visibility, post.content
+    assert Review.objects.get(pk=review.pk).visibility == 2
+    assert Collection.objects.get(pk=collection.pk).visibility == 2
+    member.refresh_from_db()
+    assert member.visibility == 0
+    assert task.metadata["posts"] == 3
+    assert task.metadata["pieces"] == 2
+    assert "3" in task.message
+
+
+def test_all_posts_includes_recent_ones(user, book, fake_queue):
+    Mark(user.identity, book).update(ShelfType.COMPLETE, "fine", None, [], 0)
+    post = Takahe.post(user.identity.pk, "today", Takahe.Visibilities.public)
+    assert post
+
+    task = _run(MakePostsPrivate.start(user, "all"))
+
+    assert task.state == MakePostsPrivate.States.complete
+    assert not Post.objects.filter(author_id=user.identity.pk).exclude(
+        visibility=Takahe.Visibilities.mentioned
+    )
+    member = Mark(user.identity, book).shelfmember
+    assert member and member.visibility == 2
+
+
+def test_next_step_waits_for_the_retraction(user, fake_queue):
+    post = Takahe.post(user.identity.pk, "old", Takahe.Visibilities.public)
+    assert post
+    _age(post)
+    _settle(user.identity.pk)
+    task = MakePostsPrivate.start(user, "1y")
+    MakePostsPrivate._step(task.pk)
+    MakePostsPrivate._step(task.pk)
+    assert Post.objects.get(pk=post.pk).state == "made_private"
+
+    MakePostsPrivate._step(task.pk)
+
+    task.refresh_from_db()
+    assert task.state == MakePostsPrivate.States.started
+    assert "Waiting" in task.message
+    args, kw = _steps(fake_queue)[-1]
+    assert kw["delay"] == MakePostsPrivate.WAIT_DELAY
+    job_ids = [kw["job_id"] for _args, kw in _steps(fake_queue)]
+    assert len(job_ids) == len(set(job_ids))
+
+
+def test_stopped_task_does_no_more_work(user, fake_queue):
+    post = Takahe.post(user.identity.pk, "old", Takahe.Visibilities.public)
+    assert post
+    _age(post)
+    _settle(user.identity.pk)
+    task = MakePostsPrivate.start(user, "1y")
+    task.stop()
+
+    MakePostsPrivate._step(task.pk)
+
+    task.refresh_from_db()
+    assert task.state == MakePostsPrivate.States.failed
+    assert task.message == "Cancelled."
+    assert Post.objects.get(pk=post.pk).visibility == Takahe.Visibilities.public
+    assert len(_steps(fake_queue)) == 1
+
+
+def test_a_post_still_being_sent_is_reported(user, fake_queue):
+    post = Takahe.post(user.identity.pk, "old", Takahe.Visibilities.public)
+    assert post
+    _age(post)
+    task = MakePostsPrivate.start(user, "1y")
+    Post.objects.filter(pk=post.pk).update(state="new")
+    MakePostsPrivate._step(task.pk)
+    MakePostsPrivate._step(task.pk)
+    MakePostsPrivate._step(task.pk)
+
+    task.refresh_from_db()
+    assert task.state == MakePostsPrivate.States.complete
+    assert task.metadata["skipped"] == 1
+    assert "Try again later" in task.message
+
+
+def test_views_start_stop_and_report(user, fake_queue):
+    client = Client()
+    client.force_login(user, backend="mastodon.auth.OAuth2Backend")
+    hx = {"HTTP_HX_REQUEST": "true"}
+
+    assert (
+        "Make past posts private" in client.get(reverse("users:data")).content.decode()
+    )
+    url = reverse("users:make_posts_private")
+    assert client.post(url, {"scope": "forever"}, **hx).status_code == 400
+    response = client.post(url, {"scope": "3m"}, **hx)
+    assert reverse("users:make_posts_private_stop") in response.content.decode()
+    client.post(url, {"scope": "all"}, **hx)
+    task = MakePostsPrivate.objects.get(user=user)
+    assert task.metadata["scope"] == "3m"
+    assert len(_steps(fake_queue)) == 1
+
+    response = client.post(reverse("users:make_posts_private_stop"), **hx)
+    assert url in response.content.decode()
+    task.refresh_from_db()
+    assert task.state == MakePostsPrivate.States.failed
+
+    status = client.get(
+        reverse("users:user_task_status", args=["journal.makepostsprivate"]), **hx
+    )
+    assert status["HX-Retarget"] == "#make-private-section"
+    assert "Cancelled." in status.content.decode()

@@ -92,6 +92,13 @@
                class="secondary outline">{% trans "Import/export social graph" %}</a>
           </section>
         </article>
+        <article id="make-private">
+          <h5>{% trans "Make past posts private" %}</h5>
+          <p>
+            <small>{% trans "Posts are deleted from other servers and removed from the timelines of your followers; you can still see them. Marks, reviews, collections and notes become private too, unless they have a newer post. Copies posted to your linked accounts are not deleted. You cannot undo this: if you make something public again, it is published as a new post." %}</small>
+          </p>
+          <div id="make-private-section">{% include "users/_make_private_section.html" %}</div>
+        </article>
       </div>
       {% include "_sidebar.html" with show_profile=1 identity=request.user.identity annual_summary_years=years %}
     </main>
