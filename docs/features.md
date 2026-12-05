@@ -50,7 +50,7 @@ NeoDB has various features, and you may imagine it as a mix of Mastodon, Goodrea
     - every activity can be set as viewable to self/follower-only/public
     - eligible items, e.g. podcasts and albums, are playable in feed
   - log in with other Fediverse identities and import social graph
-    - supported servers: Mastodon/Pleroma/Firefish/GoToSocial/Pixelfed/Friendica/Takahē
+    - supported servers: Mastodon/Misskey/Pleroma/Firefish/GoToSocial/Pixelfed/Friendica/Takahē
   - log in with Bluesky / ATProto identity and import social graph
   - log in with threads.net (requires app verification by Meta)
   - share collections and reviews to Fediverse/Bluesky/Threads

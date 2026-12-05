@@ -1,4 +1,33 @@
+import importlib.util
 import json
+from pathlib import Path
+
+NS_CONTEXT_SOURCE = "takahe/core/neodb_context.py"
+
+
+def ns_context(root: Path) -> dict:
+    spec = importlib.util.spec_from_file_location(
+        "neodb_context", root / NS_CONTEXT_SOURCE
+    )
+    assert spec and spec.loader
+    terms = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(terms)
+    # Outbound posts merge the two term sets the same way. "as" only lets
+    # "sensitive" expand; unprefixed AS terms still need the AS context.
+    return {
+        "@context": {
+            "as": terms.ACTIVITYSTREAMS + "#",
+            **terms.JOURNAL_TERMS,
+            **terms.POST_TERMS,
+        }
+    }
+
+
+def on_post_build(config, **kwargs):
+    root = Path(config.config_file_path).parent
+    with open(Path(config.site_dir) / "ns.jsonld", "w") as f:
+        json.dump(ns_context(root), f, indent=2)
+        f.write("\n")
 
 
 def on_page_markdown(markdown, page, config, **kwargs):
