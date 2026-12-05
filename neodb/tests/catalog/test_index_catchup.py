@@ -1,5 +1,5 @@
 import logging
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -9,11 +9,16 @@ from django.db.models import QuerySet
 from django.test import override_settings
 from django.utils import timezone
 
-from catalog.jobs.index_catchup import CatalogIndexCatchup, _replace_items
+from catalog.jobs.index_catchup import CatalogIndexCatchup
 from catalog.models import CreditRole, Item, ItemCredit, Movie, People, PeopleType
 from catalog.search import CatalogIndex, PeopleIndex
 from common.models import JobManager
-from common.search.catchup import EditedScan
+from common.search.catchup import (
+    EditedScan,
+    IndexCatchupJob,
+    catchup_index,
+    replace_each,
+)
 
 
 def _replaced_ids(mock_replace_docs: MagicMock) -> set[int]:
@@ -44,6 +49,34 @@ def test_jobs_are_off_without_search_backend():
         assert CatalogIndexCatchup.get_interval() == timedelta(0)
 
 
+def test_jobs_start_at_their_own_minute_past_the_hour():
+    hour = timedelta(hours=1)
+    journal = JobManager.get("JournalIndexCatchup")
+    with patch(
+        "django.utils.timezone.now",
+        return_value=datetime(2026, 1, 1, 12, 5, tzinfo=UTC),
+    ):
+        assert CatalogIndexCatchup.delay_to_slot(hour) == timedelta(minutes=5)
+        assert CatalogIndexCatchup.get_first_run_delay(hour) == timedelta(minutes=5)
+        assert journal.get_first_run_delay(hour) == timedelta(minutes=35)
+        with patch.object(CatalogIndexCatchup, "_enqueue") as enqueue:
+            CatalogIndexCatchup.schedule()
+        enqueue.assert_called_once_with(hour, timedelta(minutes=5))
+    # a run that starts on time schedules the next one a full hour later
+    with patch(
+        "django.utils.timezone.now",
+        return_value=datetime(2026, 1, 1, 12, 10, tzinfo=UTC),
+    ):
+        assert CatalogIndexCatchup.delay_to_slot(hour) == hour
+
+
+def test_job_index_does_not_retry_writes():
+    job_index = catchup_index(CatalogIndex, retry_writes=False)
+    assert job_index is not CatalogIndex.instance()
+    assert job_index._write_client.config.num_retries == 0
+    assert catchup_index(CatalogIndex, retry_writes=True) is CatalogIndex.instance()
+
+
 def test_import_errors_that_may_pass_later_count_as_write_failures():
     index = CatalogIndex.instance()
     before = index.write_failures
@@ -63,14 +96,14 @@ def test_lost_database_connection_is_not_skipped_as_a_bad_row():
     index = MagicMock()
     index.replace_items.side_effect = OperationalError("connection lost")
     with pytest.raises(OperationalError):
-        _replace_items(index, [1, 2])
+        replace_each(index.replace_items, [1, 2], "item")
     index.replace_items.assert_called_once_with([1, 2])
 
 
 def test_bad_row_is_skipped_and_counted():
     index = MagicMock()
     index.replace_items.side_effect = [ValueError("bad"), None, ValueError("bad")]
-    assert _replace_items(index, [1, 2]) == 1
+    assert replace_each(index.replace_items, [1, 2], "item") == 1
 
 
 @pytest.mark.django_db(databases="__all__")
@@ -107,11 +140,26 @@ class TestEditedScan:
         rest = EditedScan(QuerySet(Item), first.cursor, batch_size=2)
         assert [pk for rows in rest for _, pk in rows] == pks[3:]
 
+    def test_pauses_between_batches_only(self, monkeypatch):
+        movies = [Movie.objects.create(title=f"M{i}") for i in range(3)]
+        same = timezone.now() - timedelta(minutes=5)
+        Item.objects.filter(pk__in=[m.pk for m in movies]).update(edited_time=same)
+        sleeps: list[float] = []
+        monkeypatch.setattr("common.search.catchup.sleep", sleeps.append)
+
+        scan = EditedScan(
+            QuerySet(Item), (same - timedelta(seconds=1), 0), batch_size=1
+        )
+        scan.process("Item", lambda rows: None, pause=0.5)
+
+        assert sleeps == [0.5, 0.5]
+
 
 @pytest.mark.django_db(databases="__all__")
 class TestCatalogIndexCatchup:
     @pytest.fixture(autouse=True)
-    def mock_index(self, isolated_cache):
+    def mock_index(self, isolated_cache, monkeypatch):
+        monkeypatch.setattr(IndexCatchupJob, "PAUSE", 0)
         with (
             patch.object(CatalogIndex, "replace_docs") as self.replace_docs,
             patch.object(CatalogIndex, "delete_docs") as self.delete_docs,
@@ -149,8 +197,28 @@ class TestCatalogIndexCatchup:
         assert recent.pk in _replaced_ids(self.replace_docs)
         assert gone.pk in _deleted_ids(self.delete_docs)
         assert old.pk not in _replaced_ids(self.replace_docs)
-        saved = self._saved()
-        assert saved["Item"][0] >= before
+        ts, pk = self._saved()["Item"]
+        # the next run also covers rows that committed late
+        assert pk == 0
+        assert before - CatalogIndexCatchup.OVERLAP <= ts
+        assert ts <= timezone.now() - CatalogIndexCatchup.OVERLAP
+
+    def test_next_run_overlaps_the_last_run_only_a_little(self):
+        before_last_run = Movie.objects.create(title="Indexed by the last run")
+        _age(1, before_last_run)
+        saved_late = Movie.objects.create(title="Saved just before the last run")
+        _age(25 / 60, saved_late)
+        # the last run started 20 minutes ago and reached the end
+        cache.set(
+            CatalogIndexCatchup.cache_key(),
+            {"Item": (timezone.now() - timedelta(minutes=30), 0)},
+        )
+
+        self._run()
+
+        replaced = _replaced_ids(self.replace_docs)
+        assert saved_late.pk in replaced
+        assert before_last_run.pk not in replaced
 
     def test_refreshes_credited_people(self):
         person = People.objects.create(
@@ -167,6 +235,39 @@ class TestCatalogIndexCatchup:
 
         assert _replaced_ids(self.people_replace_docs) == {person.pk}
         assert person.pk not in _replaced_ids(self.replace_docs)
+
+    def test_bad_person_does_not_drop_the_others(self, monkeypatch, caplog):
+        good, bad = (
+            People.objects.create(
+                metadata={"localized_name": [{"lang": "en", "text": name}]},
+                people_type=PeopleType.PERSON,
+            )
+            for name in ("Good", "Bad")
+        )
+        movie = Movie.objects.create(title="Edited")
+        for person in (good, bad):
+            ItemCredit.objects.create(
+                item=movie, person=person, role=CreditRole.Director, name="x"
+            )
+        _age(48, good, bad)
+        person_to_doc = PeopleIndex.person_to_doc
+
+        def failing_person_to_doc(cls, person):
+            if person.pk == bad.pk:
+                raise ValueError("bad person")
+            return person_to_doc(person)
+
+        monkeypatch.setattr(
+            PeopleIndex, "person_to_doc", classmethod(failing_person_to_doc)
+        )
+
+        with caplog.at_level(logging.INFO):
+            self._run()
+
+        assert _replaced_ids(self.people_replace_docs) == {good.pk}
+        finished = [r for r in caplog.records if "finished" in r.getMessage()]
+        assert finished[0].levelno == logging.WARNING
+        assert "1 errors" in finished[0].getMessage()
 
     def test_unhealthy_first_run_records_where_to_start(self):
         Movie.objects.create(title="Recent")
@@ -197,6 +298,11 @@ class TestCatalogIndexCatchup:
 
     def test_failed_write_is_not_checkpointed(self, monkeypatch):
         monkeypatch.setattr(CatalogIndexCatchup, "BATCH_SIZE", 1)
+        # write through the shared index, whose failure count the test bumps
+        monkeypatch.setattr(
+            "catalog.jobs.index_catchup.catchup_index",
+            lambda cls, retry_writes: cls.instance(),
+        )
         movies = sorted(
             (Movie.objects.create(title=f"M{i}") for i in range(3)),
             key=lambda m: m.pk,
@@ -243,7 +349,9 @@ class TestCatalogIndexCatchup:
         self.healthy.side_effect = None
         self._run()
         assert {m.pk for m in movies} - {first.pk} <= _replaced_ids(self.replace_docs)
-        assert self._saved()["Item"][0] > timezone.now() - timedelta(minutes=1)
+        ts, pk = self._saved()["Item"]
+        assert pk == 0
+        assert ts > timezone.now() - CatalogIndexCatchup.OVERLAP - timedelta(minutes=1)
 
     def test_resumes_from_cursor_older_than_lookback(self):
         missed = Movie.objects.create(title="Missed during an outage")
@@ -298,4 +406,25 @@ class TestCatalogIndexCatchup:
         self._run()
         second = _replaced_ids(self.replace_docs)
         assert {m.pk for m in movies} <= first | second
-        assert self._saved()["Item"][0] > timezone.now() - timedelta(minutes=1)
+        assert self._saved()["Item"][1] == 0
+
+    def test_capped_run_resumes_inside_a_burst(self, monkeypatch):
+        monkeypatch.setattr(CatalogIndexCatchup, "MAX_ROWS", 2)
+        monkeypatch.setattr(CatalogIndexCatchup, "BATCH_SIZE", 1)
+        movies = sorted(
+            (Movie.objects.create(title=f"M{i}") for i in range(3)),
+            key=lambda m: m.pk,
+        )
+        # a burst within the overlap: going back from the cursor would read
+        # the same capped rows again in every run
+        _age(1 / 60, *movies)
+        cache.set(
+            CatalogIndexCatchup.cache_key(),
+            {"Item": (timezone.now() - timedelta(minutes=30), 0)},
+        )
+
+        self._run()
+        assert _replaced_ids(self.replace_docs) == {m.pk for m in movies[:2]}
+
+        self._run()
+        assert _replaced_ids(self.replace_docs) == {movies[2].pk}

@@ -66,11 +66,12 @@ neodb-manage crawl <url>  # crawl all recognizable links from a page
 
 ### Automatic index catch-up
 
-An index write can be lost, for example when Typesense is down or a background job is dropped. The `CatalogIndexCatchup` cron job repairs this. It runs every hour and does what `idx-catchup` does for the items edited since its last good run:
+An index write can be lost, for example when Typesense is down or a background job is dropped. The `CatalogIndexCatchup` cron job repairs this. It runs every hour at 10 minutes past the hour and does what `idx-catchup` does for the items edited since its last good run:
 
-- A run looks back at least 2 hours, so runs overlap.
-- A run checks that the index is available before it starts. After each batch of 1,000 items, it records its progress only if all writes of the batch went through and the index is still available; otherwise it stops. The next run continues after the last good batch, so a Typesense outage heals after Typesense comes back. If the very first run cannot start, the job still records where it must start.
-- A run writes at most 50,000 items. If more items were edited, the next run continues from where the last run stopped.
+- A run starts where the last run stopped. After a run that reached the end, the next run also goes back 10 minutes, for items saved by a transaction that committed late. The first run looks back 2 hours.
+- A run checks that the index is available before it starts. After each batch of 200 items, it records its progress only if Typesense took all writes of the batch and the index is still available; otherwise it stops. The next run continues after the last good batch, so a Typesense outage heals after Typesense comes back. If the very first run cannot start, the job still records where it must start.
+- If the doc of one item cannot be built, for example because of bad data, the job logs an error and skips that item, because a retry would fail the same way. It does not stop the run. After you fix the cause, run `idx-catchup` for the time since the error.
+- So that the job does not add to the load of a busy Typesense, it waits 1 second between batches, and it does not retry a failed write at once; the next run does. A run writes at most 10,000 items, so a burst of edits is spread over several runs; the next run continues from where the last run stopped.
 - The job looks back at most 7 days. After a longer outage, it logs a warning; run `idx-catchup` with a larger `--hour` to cover the earlier time.
 - The job finds items by their edit time. The mark count and tags in an item's doc change when users mark or tag the item, which does not change the item's edit time. If such an update is lost, the job does not repair it; the next edit of the item, or `idx-rebuild`, does.
 

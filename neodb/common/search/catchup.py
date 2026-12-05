@@ -15,6 +15,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from time import sleep
 from typing import Any
 
 from django.conf import settings
@@ -31,10 +32,43 @@ from .index import Index
 logger = logging.getLogger(__name__)
 
 # Errors that the per-row handlers pass on: the job timeout, and a lost
-# database connection, which says nothing about the rows. Other errors in a
-# row are logged and the row is skipped, since a retry would fail the same
-# way and stop every later row from being indexed.
+# database connection, which says nothing about the rows. Typesense errors do
+# not reach the handlers: Index counts them in write_failures, which stops the
+# scan before its checkpoint. What is left is an error in building a doc from
+# a row, such as bad data; the row is logged and skipped, since a retry would
+# fail the same way and keep every later row from the index.
 RETRY_LATER = (JobTimeoutException, OperationalError, InterfaceError)
+
+
+def replace_each(
+    replace: Callable[[list[int]], object], ids: list[int], kind: str
+) -> int:
+    """Call replace() with all ids, or with each id alone if that raises, so
+    a bad row does not keep the others from the index. Returns the number of
+    ids that failed."""
+    try:
+        replace(ids)
+        return 0
+    except RETRY_LATER:
+        raise
+    except Exception:
+        errors = 0
+        for pk in ids:
+            try:
+                replace([pk])
+            except RETRY_LATER:
+                raise
+            except Exception as e:
+                errors += 1
+                logger.error("Error updating index for %s %s: %s", kind, pk, e)
+        return errors
+
+
+def catchup_index[T: Index](cls: type[T], retry_writes: bool) -> T:
+    """The index for a catch-up to write to. A job that retries in its next
+    run gets a client that does not retry a failed write itself."""
+    return cls.instance() if retry_writes else cls(write_retries=0)
+
 
 # (edited_time, pk) of the last row processed; a scan continues after it
 Cursor = tuple[datetime, int]
@@ -102,15 +136,20 @@ class EditedScan:
         handle: Callable[[list[tuple[Any, ...]]], object],
         checkpoint: Checkpoint | None = None,
         indexes: Iterable[Index] = (),
+        pause: float = 0,
     ) -> bool:
         """Call handle() with each batch, and checkpoint() after it.
 
         With a checkpoint, a batch in which a write to one of the indexes
         failed stops the scan before its checkpoint, so it is not recorded
-        as done. Returns False if the scan stopped this way.
+        as done. Returns False if the scan stopped this way. ``pause`` is
+        the number of seconds to wait between batches, which leaves
+        Typesense room for live writes.
         """
         indexes = list(indexes)
-        for rows in self:
+        for n, rows in enumerate(self):
+            if n and pause:
+                sleep(pause)
             failures = sum(i.write_failures for i in indexes)
             handle(rows)
             if not checkpoint:
@@ -154,24 +193,34 @@ class IndexCatchupJob(BaseJob):
     """Re-index rows edited since the last good run.
 
     For each model, a cursor in the cache records how far the last run got.
-    A run starts at the cursor, or LOOKBACK ago if that is earlier, so runs
-    overlap a little. A cursor older than MAX_LOOKBACK is moved up to it,
-    with a warning to run idx-catchup.
+    A run starts at the cursor; the first run starts LOOKBACK ago. A run
+    that reaches the end records its start time less OVERLAP, so the next
+    run also covers rows saved by a transaction that committed late. A run
+    stopped before the end records the last row it processed, and the next
+    run continues right after it. A cursor older than MAX_LOOKBACK is moved
+    up to it, with a warning to run idx-catchup.
 
     Writes during an outage fail without an error, so the run checks the
     index before it starts and after each batch. It saves the cursor only
     after a good check, and stops at the first bad one; the next run covers
     the rest again. Saving after each batch also keeps the progress of a
-    run that the job timeout stops. Each model gets at most MAX_ROWS rows
-    per run, oldest first, and the next run continues from where it
-    stopped.
+    run that the job timeout stops.
+
+    The run must not make a busy Typesense worse: it writes small batches
+    with a PAUSE between them, does not retry a failed write at once (the
+    next run does), and writes at most MAX_ROWS rows per model, so a burst
+    of edits is spread over several runs. Each job starts at OFFSET past
+    the hour, so the catalog and journal jobs do not write at the same time.
     """
 
     INTERVAL = timedelta(hours=1)
+    OFFSET = timedelta(0)
     LOOKBACK = timedelta(hours=2)
+    OVERLAP = timedelta(minutes=10)
     MAX_LOOKBACK = timedelta(days=7)
-    BATCH_SIZE = 1000
-    MAX_ROWS = 50_000
+    BATCH_SIZE = 200
+    PAUSE = 1.0
+    MAX_ROWS = 10_000
 
     # names of the scanned models, the keys of CatchupResult.cursors
     model_names: list[str] = []
@@ -181,6 +230,29 @@ class IndexCatchupJob(BaseJob):
         if not settings.SEARCH_BACKEND:
             return timedelta(0)
         return cls.INTERVAL
+
+    @classmethod
+    def delay_to_slot(cls, interval: timedelta) -> timedelta:
+        """Time to the next start at OFFSET past a multiple of the interval.
+
+        A run that starts late, for example when all workers are busy,
+        still schedules the next run at its own slot, so the jobs keep apart.
+        """
+        step = interval.total_seconds()
+        t = timezone.now().timestamp() - cls.OFFSET.total_seconds()
+        return timedelta(seconds=step - t % step)
+
+    @classmethod
+    def get_first_run_delay(cls, interval: timedelta) -> timedelta:
+        return cls.delay_to_slot(interval)
+
+    @classmethod
+    def schedule(cls, now: bool = False) -> None:
+        interval = cls.get_enabled_interval()
+        if now or interval is None:
+            super().schedule(now=now)
+            return
+        cls._enqueue(interval, cls.delay_to_slot(interval))
 
     @classmethod
     def cache_key(cls) -> str:
@@ -197,14 +269,11 @@ class IndexCatchupJob(BaseJob):
     def start_cursors(
         self, now: datetime, saved: Mapping[str, Cursor]
     ) -> dict[str, Cursor]:
-        floor = now - self.LOOKBACK
         oldest = now - self.MAX_LOOKBACK
         cursors: dict[str, Cursor] = {}
         for name in self.model_names:
-            cursor = saved.get(name)
-            if cursor is None or cursor[0] > floor:
-                cursor = (floor, 0)
-            elif cursor[0] < oldest:
+            cursor = saved.get(name) or (now - self.LOOKBACK, 0)
+            if cursor[0] < oldest:
                 logger.warning(
                     f"{self.__class__.__name__}: {name} last indexed up to "
                     f"{cursor[0]}, which is more than {self.MAX_LOOKBACK} ago; "
@@ -234,7 +303,7 @@ class IndexCatchupJob(BaseJob):
         def checkpoint(model: str, cursor: Cursor | None) -> bool:
             if not index_is_healthy(index):
                 return False
-            saved[model] = cursor or (now, 0)
+            saved[model] = cursor or (now - self.OVERLAP, 0)
             cache.set(self.cache_key(), saved, timeout=None)
             return True
 
@@ -245,7 +314,8 @@ class IndexCatchupJob(BaseJob):
                 f"continues after the last good batch: {result.summary()}"
             )
         elif result.complete:
-            logger.info(f"{name} finished: {result.summary()}")
+            level = logging.WARNING if result.counts["errors"] else logging.INFO
+            logger.log(level, f"{name} finished: {result.summary()}")
         else:
             behind = [k for k, v in result.cursors.items() if v]
             logger.warning(

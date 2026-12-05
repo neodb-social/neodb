@@ -255,28 +255,30 @@ class Index:
         return cls._instance
 
     @classmethod
-    def get_client(cls, for_write: bool = False) -> Client:
+    def get_client(
+        cls, for_write: bool = False, num_retries: int | None = None
+    ) -> Client:
         # Reads are on the request path, so they must never retry: on a timeout
         # the client retries the identical (slow) query immediately with no
         # backoff, turning one slow search into a burst of consecutive HTTP
         # calls that both stalls the page and piles load onto an already-slow
         # Typesense. Writes run in background jobs where
         # durability matters more than latency, so they retry a couple of times.
-        return Client(
-            {
-                **settings.TYPESENSE_CONNECTION,
-                "num_retries": 2 if for_write else 0,
-            }
-        )
+        if num_retries is None:
+            num_retries = 2 if for_write else 0
+        return Client({**settings.TYPESENSE_CONNECTION, "num_retries": num_retries})
 
     # writes that Typesense did not take, other than rejected docs; replace
     # and delete swallow their errors, so a caller that needs to know
     # whether a batch reached the index compares this before and after
     write_failures: int = 0
 
-    def __init__(self):
+    def __init__(self, write_retries: int | None = None):
+        """``write_retries``: for a caller that retries a failed write itself;
+        a retried import of a big batch that timed out lands on Typesense
+        again while it still applies the first one."""
         self._read_client = self.get_client()
-        self._write_client = self.get_client(for_write=True)
+        self._write_client = self.get_client(for_write=True, num_retries=write_retries)
 
     def _get_collection(self, for_write=False) -> Collection:
         collection_id = self.name + ("_write" if for_write else "_read")

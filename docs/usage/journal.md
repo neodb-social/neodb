@@ -28,7 +28,7 @@ The journal index holds the searchable marks, reviews, notes, collections, artic
 
 ### Automatic index catch-up
 
-The `JournalIndexCatchup` cron job runs every hour and does what `idx-catchup` does for the pieces edited since its last good run. It works like the [catalog index catch-up](catalog.md#automatic-index-catch-up): it looks back at least 2 hours, records its progress only after a batch whose writes all went through, writes at most 50,000 pieces of each kind per run, and looks back at most 7 days. When a comment is part of a mark, it also refreshes the mark. It skips the pieces of deactivated identities, whose docs `idx-sync` purges. To disable it, add `JournalIndexCatchup` to `NEODB_DISABLE_CRON_JOBS`.
+The `JournalIndexCatchup` cron job runs every hour at 40 minutes past the hour, half an hour after the catalog job, and does what `idx-catchup` does for the pieces edited since its last good run. It works like the [catalog index catch-up](catalog.md#automatic-index-catch-up): it starts where the last run stopped, records its progress only after a batch whose writes Typesense took, skips a piece whose doc cannot be built, writes at most 10,000 pieces of each kind per run, and looks back at most 7 days. When a comment is part of a mark, it also refreshes the mark. It skips the pieces of deactivated identities, whose docs `idx-sync` purges. To disable it, add `JournalIndexCatchup` to `NEODB_DISABLE_CRON_JOBS`.
 
 The catch-up finds changes by their edit time, so it does not repair:
 

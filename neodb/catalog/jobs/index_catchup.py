@@ -1,6 +1,5 @@
-import logging
 from collections.abc import Mapping
-from datetime import datetime
+from datetime import datetime, timedelta
 from itertools import batched
 
 from django.contrib.contenttypes.models import ContentType
@@ -15,32 +14,10 @@ from common.search.catchup import (
     Cursor,
     EditedScan,
     IndexCatchupJob,
-    RETRY_LATER,
     Progress,
+    catchup_index,
+    replace_each,
 )
-
-logger = logging.getLogger(__name__)
-
-
-def _replace_items(index: CatalogIndex, item_ids: list[int]) -> int:
-    """Replace the docs of the items; returns the number of items that failed."""
-    try:
-        index.replace_items(item_ids)
-        return 0
-    except RETRY_LATER:
-        raise
-    except Exception:
-        # find the items that fail, so the rest of the batch is still written
-        errors = 0
-        for item_id in item_ids:
-            try:
-                index.replace_items([item_id])
-            except RETRY_LATER:
-                raise
-            except Exception as e:
-                errors += 1
-                logger.error(f"Error updating index for item {item_id}: {e}")
-        return errors
 
 
 def catchup_catalog_index(
@@ -51,6 +28,8 @@ def catchup_catalog_index(
     max_rows: int | None = None,
     progress: Progress | None = None,
     checkpoint: Checkpoint | None = None,
+    pause: float = 0,
+    retry_writes: bool = True,
 ) -> CatchupResult:
     """Update the catalog and people indexes for items edited since a time.
 
@@ -62,8 +41,8 @@ def catchup_catalog_index(
 
     The scan starts at ``cursors["Item"]`` if given, else at ``since``.
     """
-    index = CatalogIndex.instance()
-    people_index = PeopleIndex.instance()
+    index = catchup_index(CatalogIndex, retry_writes)
+    people_index = catchup_index(PeopleIndex, retry_writes)
     people_ct_id = ContentType.objects.get_for_model(People).pk
     result = CatchupResult()
     start = (cursors or {}).get("Item") or (since, 0)
@@ -88,7 +67,9 @@ def catchup_catalog_index(
                 item_ids.append(pk)
             result.counts["removed" if is_deleted or merged_to else "indexed"] += 1
         if item_ids:
-            result.counts["errors"] += _replace_items(index, item_ids)
+            result.counts["errors"] += replace_each(
+                index.replace_items, item_ids, "item"
+            )
         credited = set(
             ItemCredit.objects.filter(
                 item_id__in=item_ids, person__isnull=False
@@ -97,18 +78,14 @@ def catchup_catalog_index(
         refresh = sorted((credited | merge_targets) - set(people_ids))
         result.counts["people refreshed"] += len(refresh)
         for chunk in batched(people_ids + refresh, batch_size):
-            try:
-                people_index.replace_people(list(chunk))
-            except RETRY_LATER:
-                raise
-            except Exception as e:
-                result.counts["errors"] += len(chunk)
-                logger.error(f"Error updating people index: {e}")
+            result.counts["errors"] += replace_each(
+                people_index.replace_people, list(chunk), "person"
+            )
         if progress:
             progress("items", len(rows))
 
     result.stopped = not scan.process(
-        "Item", handle, checkpoint, indexes=[index, people_index]
+        "Item", handle, checkpoint, indexes=[index, people_index], pause=pause
     )
     result.cursors["Item"] = scan.cursor
     return result
@@ -118,6 +95,7 @@ def catchup_catalog_index(
 class CatalogIndexCatchup(IndexCatchupJob):
     """Re-index catalog items and people edited since the last good run."""
 
+    OFFSET = timedelta(minutes=10)
     model_names = ["Item"]
 
     def get_index(self) -> CatalogIndex:
@@ -132,4 +110,6 @@ class CatalogIndexCatchup(IndexCatchupJob):
             batch_size=self.BATCH_SIZE,
             max_rows=self.MAX_ROWS,
             checkpoint=checkpoint,
+            pause=self.PAUSE,
+            retry_writes=False,
         )
