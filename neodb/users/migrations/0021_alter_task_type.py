@@ -22,6 +22,7 @@ class Migration(migrations.Migration):
                     ("journal.goodreadsimporter", "goodreads importer"),
                     ("journal.hardcoverimporter", "hardcover importer"),
                     ("journal.letterboxdimporter", "letterboxd importer"),
+                    ("journal.makepostsprivate", "make posts private"),
                     ("journal.mastodonimporter", "mastodon importer"),
                     ("journal.ndjsonexporter", "ndjson exporter"),
                     ("journal.ndjsonimporter", "ndjson importer"),

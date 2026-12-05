@@ -14,11 +14,13 @@ from .common import (
     PiecePost,
     VisibilityType,
     max_visiblity_to_user,
+    narrow_posts,
     prefetch_latest_posts,
     q_item_in_category,
     q_owned_piece_visible_to_user,
     q_piece_in_home_feed_of_user,
     q_piece_visible_to_user,
+    reindex_loose_posts,
 )
 from .crosspost import CrosspostRetry
 from .like import Like
@@ -41,6 +43,7 @@ from .tag import Tag, TagManager, TagMember
 from .utils import (
     cleanup_deleted_post,
     journal_exists_for_item,
+    make_post_private,
     remove_data_by_identity,
     reset_journal_visibility_for_user,
     update_journal_for_merged_item,
@@ -92,6 +95,9 @@ __all__ = [
     "journal_exists_for_item",
     "remove_data_by_identity",
     "reset_journal_visibility_for_user",
+    "make_post_private",
+    "narrow_posts",
+    "reindex_loose_posts",
     "update_journal_for_merged_item",
     "update_journal_for_merged_item_task",
     "WrappedDeck",

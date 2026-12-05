@@ -1,0 +1,28 @@
+{% load i18n %}
+{% if make_private_running %}
+  {% include "users/user_task_status.html" with task=make_private_running %}
+  <button type="button"
+          hx-post="{% url 'users:make_posts_private_stop' %}"
+          hx-target="#make-private-section"
+          hx-swap="innerHTML"
+          hx-confirm="{% trans 'Stop making posts private? Posts already made private stay private.' %}"
+          class="secondary outline">{% trans "Stop" %}</button>
+{% else %}
+  <form hx-post="{% url 'users:make_posts_private' %}"
+        hx-target="#make-private-section"
+        hx-swap="innerHTML"
+        hx-confirm="{% trans 'Make these posts private? You cannot undo this.' %}">
+    {% csrf_token %}
+    <fieldset role="group">
+      <select name="scope" aria-label="{% trans 'Posts to make private' %}">
+        <option value="3m">{% trans "Posts older than 3 months" %}</option>
+        <option value="1y" selected>{% trans "Posts older than 1 year" %}</option>
+        <option value="all">{% trans "All posts" %}</option>
+      </select>
+      <input type="submit" class="secondary" value="{% trans 'Make private' %}" />
+    </fieldset>
+  </form>
+  {% if make_private_task.state == 2 or make_private_task.state == 3 %}
+    {% include "users/user_task_status.html" with task=make_private_task %}
+  {% endif %}
+{% endif %}

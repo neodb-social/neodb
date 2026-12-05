@@ -64,6 +64,9 @@ class Rating(Content):
 
         return ShelfMember.objects.filter(owner=self.owner, item=self.item).first()
 
+    def private_root(self):
+        return self.sibling_shelfmember or self
+
     def update_index(self):
         # a rating never indexes alone; its grade lives in the sibling
         # mark's doc
