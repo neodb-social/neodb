@@ -307,7 +307,7 @@ class Review(Content):
         review.crosspost_when_save = share_to_mastodon
         review.application_id_when_save = application_id
         review.language_when_save = language
-        review.save()
+        review.save(update_fields=[*defaults, "edited_time"] if review.pk else None)
         # see Article.update_local_article: local-author path only
         link_attachments_to_piece(review, review.body or "")
         return review

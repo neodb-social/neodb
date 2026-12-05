@@ -26,6 +26,8 @@ from django.utils.html import escape
 # from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy as _
 
+from user_messages import api as messages
+
 from common.models import SiteConfig, jsondata
 from common.sentry import count as sentry_count
 from common.validators import is_valid_url
@@ -1222,9 +1224,37 @@ class MastodonAccount(SocialAccount):
             return True, ""
         return boost_toot(self._api_domain, self.access_token, post_url)
 
+    @staticmethod
+    def _boost_linked_post(account_pk, owner_pk, post_url: str):
+        # Fetch the current grant. The account may have been refreshed or
+        # unlinked since the share was requested.
+        account = MastodonAccount.objects.filter(
+            pk=account_pk, user_id=owner_pk
+        ).first()
+        if not account or not account.user:
+            return
+        try:
+            boosted, _reason = account.boost(post_url)
+        except PermissionDenied:
+            messages.error(
+                account.user,
+                _(
+                    "Reconnect your Fediverse account, then share this post again: {url}"
+                ).format(url=post_url),
+                meta={"url": account.get_reauthorize_url()},
+            )
+            return
+        if not boosted:
+            messages.error(
+                account.user, _("Your Fediverse account could not boost a recent post.")
+            )
+
     def boost_later(self, post_url: str):
         if self.is_misskey:
-            django_rq.get_queue("fetch").enqueue(self.boost, post_url)
+            if self.user:
+                django_rq.get_queue("fetch").enqueue(
+                    self._boost_linked_post, self.pk, self.user.pk, post_url
+                )
             return
         django_rq.get_queue("fetch").enqueue(
             boost_toot, self._api_domain, self.access_token, post_url

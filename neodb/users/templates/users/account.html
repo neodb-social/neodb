@@ -132,6 +132,9 @@
                 </fieldset>
               </form>
               {% if request.user.mastodon %}
+                {% if request.user.mastodon.is_misskey %}
+                  <small>{% trans "Disconnecting or replacing this Misskey account pauses pending note deletions until you reconnect it." %}</small>
+                {% endif %}
                 <form action="{% url 'mastodon:disconnect' %}"
                       method="post"
                       onsubmit="return confirm('{% trans "Once disconnected, you will no longer be able login with this identity. Are you sure to continue?" %}')">

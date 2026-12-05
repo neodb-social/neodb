@@ -638,7 +638,7 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
     def _delete_crossposts(cls, user_pk, metadata: dict, record_refs=None):
         user = User.objects.get(pk=user_pk)
         toot_id = metadata.get("mastodon_id")
-        if toot_id and user.mastodon:
+        if toot_id and user.mastodon and not user.mastodon.is_misskey:
             try:
                 user.mastodon.delete_post(toot_id)
             except Exception as exc:
@@ -1116,7 +1116,12 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         if origin := withdrawals.publisher(metadata):
             return [self.owner.user_id, *origin]
         account = self.owner.user.mastodon
-        return account.withdrawal_key if account and account.is_misskey else None
+        if account and account.is_misskey:
+            url = metadata.get("mastodon_url") or metadata.get("shared_link")
+            note_id = metadata.get("mastodon_id") or (url or "").rsplit("/", 1)[-1]
+            if note_id and url == account._misskey.note_url(note_id):
+                return account.withdrawal_key
+        return None
 
     def _misskey_audience_may_have_narrowed(self):
         return (
@@ -1132,8 +1137,10 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
     def _queue_narrowed_misskey_copy(self):
         # Record the withdrawal before handing publication to RQ. If Redis
         # goes offline while the worker runs, cleanup is already durable.
-        if not self._misskey_withdrawal_key(getattr(self, "metadata", {}) or {}):
-            return
+        if not withdrawals.publisher(getattr(self, "metadata", {}) or {}):
+            account = self.owner.user.mastodon
+            if not account or not account.is_misskey:
+                return
         try:
             self._lock_crosspost_metadata()
         except self.DoesNotExist:
@@ -1148,7 +1155,9 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         account_key = self._misskey_withdrawal_key(metadata)
         if not account_key:
             return
-        withdrawals.schedule(account_key, note_id, self.pk, background=True)
+        withdrawals.schedule(
+            account_key, note_id, self.pk, narrowed_at=self.edited_time.isoformat()
+        )
         self._forget_fediverse_copy()
         self.save(
             update_fields=["metadata"], post_when_save=False, index_when_save=False
@@ -1167,6 +1176,15 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
     def sync_to_mastodon(self, params, update_mode):
         mastodon = self.owner.user.mastodon
         publisher = withdrawals.publisher(self.metadata)
+        if (
+            not publisher
+            and mastodon
+            and mastodon.is_misskey
+            and params.get("update_id")
+            and not self._misskey_withdrawal_key(self.metadata)
+        ):
+            params.pop("update_id")
+            self._forget_fediverse_copy()
         if publisher and (not mastodon or [mastodon.domain, mastodon.uid] != publisher):
             # Remote note IDs are local to their server. A replacement login
             # must never receive an edit or deletion for the previous account.

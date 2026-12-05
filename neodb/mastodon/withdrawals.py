@@ -30,12 +30,16 @@ def _member(account_key, note_id, piece_id):
     return json.dumps([account_key, note_id, piece_id], separators=(",", ":"))
 
 
-def schedule(account_key, note_id, piece_id=None, *, background=False):
+def schedule(account_key, note_id, piece_id=None, *, narrowed_at=None):
     """Journal callers hold the piece lock until its metadata change commits."""
-    member = _member(account_key, note_id, piece_id)
+    member = (
+        json.dumps([account_key, note_id, piece_id, narrowed_at], separators=(",", ":"))
+        if narrowed_at
+        else _member(account_key, note_id, piece_id)
+    )
     redis = django_rq.get_connection("mastodon")
     redis.zadd(PENDING_KEY, {member: time()})
-    if background:
+    if narrowed_at:
         transaction.on_commit(
             lambda: django_rq.get_queue("mastodon").enqueue(attempt, member),
             robust=True,
@@ -58,7 +62,8 @@ def attempt(member):
     from mastodon.models import MastodonAccount
 
     redis = django_rq.get_connection("mastodon")
-    account_key, note_id, piece_id = json.loads(member)
+    account_key, note_id, piece_id, *narrowing = json.loads(member)
+    stale_piece = None
     # Older queued withdrawals identify the original local account row by PK.
     if isinstance(account_key, int):
         account = MastodonAccount.objects.filter(pk=account_key).first()
@@ -91,8 +96,20 @@ def attempt(member):
                     ):
                         tracked_origin = [linked.domain, linked.uid]
                 if tracked_origin is not None and tracked_origin == origin:
-                    redis.zrem(PENDING_KEY, member)
-                    return
+                    # A rollback may restore the old ID after a narrower
+                    # audience has already committed. Ordinary replacement
+                    # and delete intents still protect the committed copy.
+                    if narrowing and (
+                        piece.visibility > metadata.get("mastodon_visibility", 0)
+                        or (
+                            piece.edited_time.isoformat() == narrowing[0]
+                            and piece._misskey_audience_may_have_narrowed()
+                        )
+                    ):
+                        stale_piece = piece
+                    else:
+                        redis.zrem(PENDING_KEY, member)
+                        return
     if redis.zscore(PENDING_KEY, member) is None:
         return
     if account is None and isinstance(account_key, int):
@@ -117,7 +134,14 @@ def attempt(member):
         )
         redis.zadd(PENDING_KEY, {member: time() + 15 * 60}, xx=True)
         return
-    redis.zrem(PENDING_KEY, member)
+    if stale_piece is not None:
+        stale_piece._forget_fediverse_copy()
+        type(stale_piece)._base_manager.filter(pk=stale_piece.pk).update(
+            metadata=stale_piece.metadata
+        )
+        transaction.on_commit(partial(redis.zrem, PENDING_KEY, member), robust=True)
+    else:
+        redis.zrem(PENDING_KEY, member)
 
 
 def retry_due():

@@ -1785,3 +1785,22 @@ def test_review_edit_does_not_default_to_crossposting(client):
     create = client.get(reverse("journal:review_create", args=[book.uuid]))
     assert create.status_code == 200
     assert create.context["form"]["share_to_mastodon"].value() is True
+
+
+@pytest.mark.django_db(databases="__all__")
+@pytest.mark.parametrize("edit_metadata", [False, True])
+def test_edit_of_cached_mark_keeps_latest_crosspost(edit_metadata):
+    user = User.register(email="mark-edit@example.com", username="markedit")
+    book = Edition.objects.create(title="Mark edit")
+    mark = Mark(user.identity, book)
+    mark.update(ShelfType.COMPLETE, visibility=0, metadata={"mastodon_id": "old"})
+    member = mark.shelfmember
+    assert member and member.metadata["mastodon_id"] == "old"
+    type(member).objects.filter(pk=member.pk).update(metadata={"mastodon_id": "new"})
+    metadata = {**member.metadata, "source": "edit"} if edit_metadata else None
+    mark.update(ShelfType.COMPLETE, visibility=1, metadata=metadata)
+    member.refresh_from_db()
+    assert member.visibility == 1
+    assert member.metadata["mastodon_id"] == "new"
+    if edit_metadata:
+        assert member.metadata["source"] == "edit"

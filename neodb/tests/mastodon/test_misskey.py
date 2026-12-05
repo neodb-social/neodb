@@ -476,7 +476,11 @@ def test_failed_create_withdraws_only_obsolete_audience(
         item=Edition.objects.create(title="Audience"),
         text="edit",
         visibility=1,
-        metadata={"mastodon_id": "old", "mastodon_visibility": 0 if narrowed else 1},
+        metadata={
+            "mastodon_publisher": [DOMAIN, "reader"],
+            "mastodon_id": "old",
+            "mastodon_visibility": 0 if narrowed else 1,
+        },
     )
     native_api.side_effect = [
         response(403, {"error": {"code": "PERMISSION_DENIED"}}),
@@ -515,7 +519,7 @@ def test_lost_delete_response_retries_only_the_old_id(
         item=Edition.objects.create(title="Retry"),
         text="edit",
         visibility=1,
-        metadata={"mastodon_id": "old"},
+        metadata={"mastodon_publisher": [DOMAIN, "reader"], "mastodon_id": "old"},
     )
     native_api.side_effect = [
         response(200, {"createdNote": {"id": "new"}}),
@@ -592,7 +596,7 @@ def test_overlapping_misskey_edits_retire_each_prior_note(
         item=Edition.objects.create(title="Concurrent"),
         text="edit",
         visibility=1,
-        metadata={"mastodon_id": "old"},
+        metadata={"mastodon_publisher": [DOMAIN, "reader"], "mastodon_id": "old"},
     )
     creating_first = Event()
     second_reached_lock = Event()
@@ -649,9 +653,11 @@ def test_deleting_stale_piece_withdraws_latest_note(
         owner=linked_misskey.user.identity,
         item=Edition.objects.create(title="Withdraw"),
         text="edit",
-        metadata={"mastodon_id": "old"},
+        metadata={"mastodon_publisher": [DOMAIN, "reader"], "mastodon_id": "old"},
     )
-    Comment.objects.filter(pk=comment.pk).update(metadata={"mastodon_id": "latest"})
+    Comment.objects.filter(pk=comment.pk).update(
+        metadata={"mastodon_publisher": [DOMAIN, "reader"], "mastodon_id": "latest"}
+    )
     native_api.return_value = response(204, None)
     with django_capture_on_commit_callbacks(execute=True):
         comment.delete()
@@ -672,7 +678,7 @@ def test_redis_recovers_edit_without_commit_callback(
         item=Edition.objects.create(title="Recovery"),
         text="edited",
         visibility=1,
-        metadata={"mastodon_id": "old"},
+        metadata={"mastodon_publisher": [DOMAIN, "reader"], "mastodon_id": "old"},
     )
 
     def publish(url, **kwargs):
@@ -711,7 +717,7 @@ def test_rolled_back_piece_deletion_preserves_note(
         owner=linked_misskey.user.identity,
         item=Edition.objects.create(title="Keep"),
         text="keep",
-        metadata={"mastodon_id": "old"},
+        metadata={"mastodon_publisher": [DOMAIN, "reader"], "mastodon_id": "old"},
     )
     with transaction.atomic():
         piece.delete()
@@ -759,7 +765,7 @@ def test_redis_failure_before_replacement_keeps_original(
         item=Edition.objects.create(title="Offline"),
         text="edit",
         visibility=1,
-        metadata={"mastodon_id": "old"},
+        metadata={"mastodon_publisher": [DOMAIN, "reader"], "mastodon_id": "old"},
     )
     monkeypatch.setattr(
         withdrawals.django_rq, "get_connection", Mock(side_effect=ConnectionError())
@@ -956,7 +962,12 @@ def test_narrowed_copy_is_withdrawn_if_publishing_worker_loses_redis(
     monkeypatch.setattr(django_rq, "get_queue", lambda name: queue)
     piece.sync_to_social_accounts(1, ["mastodon"])
     [entry] = withdrawal_queue.zrange(withdrawals.PENDING_KEY, 0, -1)
-    assert json.loads(entry) == [linked_misskey.withdrawal_key, "public", piece.pk]
+    assert json.loads(entry) == [
+        linked_misskey.withdrawal_key,
+        "public",
+        piece.pk,
+        piece.edited_time.isoformat(),
+    ]
     job, *args = queue.enqueue.call_args.args
     with monkeypatch.context() as outage:
         outage.setattr(django_rq, "get_connection", Mock(side_effect=ConnectionError()))
@@ -1006,3 +1017,95 @@ def test_unrecoverable_preview_withdrawal_keeps_id_for_manual_cleanup(
     assert "old-note needs manual deletion" in caplog.text
     assert withdrawal_queue.zscore(withdrawals.PENDING_KEY, entry) == float("inf")
     native_api.assert_not_called()
+
+
+@pytest.mark.django_db(databases="__all__")
+@pytest.mark.parametrize("visibility_committed", [False, True])
+def test_narrowing_rollback_rechecks_committed_audience(
+    linked_misskey,
+    native_api,
+    withdrawal_queue,
+    django_capture_on_commit_callbacks,
+    visibility_committed,
+):
+    from catalog.models import Edition
+    from journal.models import Comment
+
+    piece = Comment.objects.create(
+        owner=linked_misskey.user.identity,
+        item=Edition.objects.create(title="Rollback"),
+        visibility=0,
+        metadata={
+            "mastodon_id": "old",
+            "mastodon_visibility": 0,
+            "mastodon_publisher": [DOMAIN, "reader"],
+        },
+    )
+    if visibility_committed:
+        Comment.objects.filter(pk=piece.pk).update(visibility=1)
+    with transaction.atomic():
+        Comment.objects.filter(pk=piece.pk).update(visibility=1)
+        piece._queue_narrowed_misskey_copy()
+        transaction.set_rollback(True)
+    native_api.return_value = response(204, None)
+    with django_capture_on_commit_callbacks(execute=True):
+        withdrawals.retry_due()
+    piece.refresh_from_db()
+    if visibility_committed:
+        assert native_api.call_args.kwargs["json"] == {"noteId": "old"}
+        assert "mastodon_id" not in piece.metadata
+    else:
+        native_api.assert_not_called()
+        assert piece.metadata["mastodon_id"] == "old"
+    assert not withdrawal_queue.zcard(withdrawals.PENDING_KEY)
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_queued_renote_reports_expired_grant(linked_misskey, native_api, monkeypatch):
+    queue = Mock()
+    monkeypatch.setattr(django_rq, "get_queue", lambda name: queue)
+    notify = Mock()
+    monkeypatch.setattr(api.messages, "error", notify)
+    native_api.return_value = response(403, {"error": {"code": "PERMISSION_DENIED"}})
+    linked_misskey.boost_later("https://example.org/posts/1")
+    task, *args = queue.enqueue.call_args.args
+    task(*args)
+    notify.assert_called_once()
+    assert notify.call_args.args[0] == linked_misskey.user
+    assert (
+        notify.call_args.kwargs["meta"]["url"] == linked_misskey.get_reauthorize_url()
+    )
+
+
+@pytest.mark.django_db(databases="__all__")
+@pytest.mark.parametrize("saved_url", [None, "https://old.example/notes/1"])
+def test_unverified_legacy_id_is_not_sent_to_new_misskey_account(
+    linked_misskey, native_api, withdrawal_queue, saved_url
+):
+    from catalog.models import Edition
+    from journal.models import Comment
+
+    piece = Comment.objects.create(
+        owner=linked_misskey.user.identity,
+        item=Edition.objects.create(title="Relink"),
+        visibility=1,
+        metadata={"mastodon_id": "1", "mastodon_url": saved_url},
+    )
+    assert piece._misskey_withdrawal_key(piece.metadata) is None
+    native_api.return_value = response(200, {"createdNote": {"id": "new"}})
+    piece._sync_to_social_accounts(0, ["mastodon"])
+    assert all(
+        json.loads(member)[1] != "1"
+        for member in withdrawal_queue.zrange(withdrawals.PENDING_KEY, 0, -1)
+    )
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_legacy_native_url_identifies_its_server(linked_misskey):
+    from journal.models import Comment
+
+    piece = Comment(owner=linked_misskey.user.identity)
+    assert (
+        piece._misskey_withdrawal_key({"shared_link": ORIGIN + "/notes/1"})
+        == linked_misskey.withdrawal_key
+    )
