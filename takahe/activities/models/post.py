@@ -2009,22 +2009,24 @@ class Post(StatorModel):
             ):
                 url = data["id"]
             post.url = url
-            if (
+            if post.type == cls.Types.question:
+                post.type_data = PostTypeData(root=data).root
+                if not post.local and isinstance(post.type_data, QuestionData):
+                    # Fresh data from the origin counts as a fetch, so
+                    # a first API view doesn't immediately re-fetch it
+                    post.type_data.last_fetched = timezone.now()
+            elif (
                 "_:relatedWith" in data
                 and "relatedWith" not in data
                 and isinstance(post.type_data, dict)
                 and "relatedWith" in (post.type_data.get("object") or {})
             ):
                 # A relayed copy whose pieces fall outside the signed graph
-                # keeps the stored ones until the origin refresh replaces
+                # keeps the stored pieces until the origin refresh replaces
                 # them, so a removal meanwhile still cleans them up in NeoDB.
-                pass
-            elif post.type == cls.Types.question:
-                post.type_data = PostTypeData(root=data).root
-                if not post.local and isinstance(post.type_data, QuestionData):
-                    # Fresh data from the origin counts as a fetch, so
-                    # a first API view doesn't immediately re-fetch it
-                    post.type_data.last_fetched = timezone.now()
+                obj = {k: v for k, v in data.items() if k != "_:relatedWith"}
+                obj["relatedWith"] = post.type_data["object"]["relatedWith"]
+                post.type_data = {"object": obj}
             elif post.type == cls.Types.article or "relatedWith" in data:
                 # Preserve the full AS Article (name, summary, source, url,
                 # tags, etc.) so the NeoDB Post-only renderer can show a

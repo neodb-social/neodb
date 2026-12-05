@@ -9,6 +9,7 @@ from pytest_httpx import HTTPXMock
 from core.ld import canonicalise
 
 from activities.models import Post
+from activities.models.post_types import QuestionData
 from users.models import Identity, InboxMessage
 from users.models.inbox_message import InboxMessageStates
 
@@ -633,7 +634,50 @@ def test_relayed_update_without_signed_pieces_queues_origin_fetch(
     post = Post.objects.get(object_uri=obj["id"])
     assert "edited" in post.content
     assert post.type_data["object"]["relatedWith"] == [_STATUS_AP]
+    assert "_:relatedWith" not in post.type_data["object"]
     assert _origin_refreshes() == [obj["id"]]
+
+
+@pytest.mark.django_db
+def test_relayed_article_update_takes_new_fields_and_keeps_pieces(
+    remote_identity: Identity, config_system, monkeypatch
+):
+    _capture_neodb_jobs(monkeypatch)
+    obj = {**_direct(remote_identity), "type": "Article", "name": "Old title"}
+    Post.by_ap(dict(obj), create=True)
+
+    edited = _relayed(
+        {**obj, "name": "New title", "updated": "2024-01-02T00:00:00+00:00"}
+    )
+    Post.handle_update_ap(_activity("Update", edited))
+
+    stored = Post.objects.get(object_uri=obj["id"]).type_data["object"]
+    assert stored["name"] == "New title"
+    assert stored["relatedWith"] == [_STATUS_AP]
+
+
+@pytest.mark.django_db
+def test_relayed_question_update_of_note_with_pieces_is_read_as_question(
+    remote_identity: Identity, config_system, monkeypatch
+):
+    _capture_neodb_jobs(monkeypatch)
+    obj = _direct(remote_identity)
+    Post.by_ap(dict(obj), create=True)
+    option = {"type": "Note", "replies": {"type": "Collection", "totalItems": 0}}
+
+    question = _relayed(
+        {
+            **obj,
+            "type": "Question",
+            "updated": "2024-01-02T00:00:00+00:00",
+            "oneOf": [{**option, "name": "Yes"}, {**option, "name": "No"}],
+        }
+    )
+    Post.handle_update_ap(_activity("Update", question))
+
+    post = Post.objects.get(object_uri=obj["id"])
+    assert post.type == Post.Types.question
+    assert isinstance(post.type_data, QuestionData)
 
 
 @pytest.mark.django_db
