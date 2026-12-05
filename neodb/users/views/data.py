@@ -63,6 +63,7 @@ from journal.importers import (
     WordpressImporter,
 )
 from journal.importers.hardcover import privacy_to_visibility
+from journal.jobs.make_private import MakePostsPrivate
 from journal.importers.rym import update_row_in_matched_file
 from journal.models import CrosspostRetry, Piece, ShelfType
 from journal.models.common import VisibilityType
@@ -405,9 +406,47 @@ def data(request):
             "csv_export_task": export_tasks[CsvExporter],
             "ndjson_export_task": export_tasks[NdjsonExporter],
             "wordpress_export_task": export_tasks[WordpressExporter],
+            **_make_private_context(request.user),
             "years": years,
         },
     )
+
+
+def _make_private_context(user: User) -> dict:
+    return {
+        "make_private_task": MakePostsPrivate.latest_task(user),
+        "make_private_running": MakePostsPrivate.running(user),
+    }
+
+
+def _make_private_section(request: AuthedHttpRequest) -> HttpResponse:
+    if request.headers.get("HX-Request"):
+        return render(
+            request,
+            "users/_make_private_section.html",
+            _make_private_context(request.user),
+        )
+    return redirect(reverse("users:data") + "#make-private")
+
+
+@login_required
+@require_http_methods(["POST"])
+def make_posts_private(request: AuthedHttpRequest) -> HttpResponse:
+    scope = request.POST.get("scope", "")
+    if scope not in MakePostsPrivate.SCOPES:
+        raise BadRequest(_("Invalid parameter"))
+    if not MakePostsPrivate.running(request.user):
+        MakePostsPrivate.start(request.user, scope)
+    return _make_private_section(request)
+
+
+@login_required
+@require_http_methods(["POST"])
+def make_posts_private_stop(request: AuthedHttpRequest) -> HttpResponse:
+    task = MakePostsPrivate.running(request.user)
+    if task:
+        task.stop()
+    return _make_private_section(request)
 
 
 @login_required
@@ -447,6 +486,8 @@ def user_task_status(request, task_type: str):
             task_cls = MastodonImporter
         case "journal.wordpressexporter":
             task_cls = WordpressExporter
+        case "journal.makepostsprivate":
+            task_cls = MakePostsPrivate
         case _:
             return redirect(reverse("users:data"))
     task = task_cls.latest_task(request.user)
@@ -454,6 +495,12 @@ def user_task_status(request, task_type: str):
         return render(
             request, "users/user_task_status.html", {"task": task, "compact": True}
         )
+    if task_cls is MakePostsPrivate and not MakePostsPrivate.running(request.user):
+        # finished or stopped: bring the form back in place of the stop button
+        response = _make_private_section(request)
+        response["HX-Retarget"] = "#make-private-section"
+        response["HX-Reswap"] = "innerHTML"
+        return response
     if (
         task
         and task.state == Task.States.complete

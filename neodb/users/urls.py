@@ -86,6 +86,12 @@ urlpatterns = [
     path("data/export/csv", export_csv, name="export_csv"),
     path("data/export/ndjson", export_ndjson, name="export_ndjson"),
     path("data/export/wordpress", export_wordpress, name="export_wordpress"),
+    path("data/make_private", make_posts_private, name="make_posts_private"),
+    path(
+        "data/make_private/stop",
+        make_posts_private_stop,
+        name="make_posts_private_stop",
+    ),
     path("crossposts", crossposts, name="crossposts"),
     path(
         "crossposts/<int:retry_id>/retry",

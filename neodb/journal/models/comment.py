@@ -174,6 +174,9 @@ class Comment(Content):
 
         return ShelfMember.objects.filter(owner=self.owner, item=self.item).first()
 
+    def private_root(self):
+        return self.sibling_shelfmember or self
+
     def update_index(self):
         # a comment with a sibling mark indexes within the mark's doc;
         # drop any own doc left from when the comment was still lone

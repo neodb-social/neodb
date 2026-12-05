@@ -1,0 +1,16 @@
+{% load i18n %}
+{% if post.visibility == 3 %}
+  {% if submitted %}
+    <span>{% trans "Made private" %}</span>
+  {% endif %}
+{% else %}
+  <span hx-target="this" hx-swap="outerHTML">
+    {% if submitted %}
+      {% trans "This post is still being sent to other servers. Try again in a minute." %}
+    {% else %}
+      <a hx-post="{% url 'journal:post_make_private' post.pk %}"
+         {% if post.piece %} hx-confirm="{% trans "Make this post private, together with the mark, review or collection it belongs to? Its posts are removed from other servers and from the timelines of your followers, and copies posted to your linked accounts are deleted, except those on Threads. You cannot undo this: if you make it public again, it is published as a new post." %}" {% else %} hx-confirm="{% trans "Make this post private? It is removed from other servers and from the timelines of your followers, and boosts of it are undone. You cannot undo this." %}" {% endif %}
+         title="{% trans "Make private" %}">{% trans "Make private" %}</a>
+    {% endif %}
+  </span>
+{% endif %}

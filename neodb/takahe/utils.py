@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any, TypeVar
 
+import django_rq
 from blurhash_rs import encode as blurhash_encode
 from django.conf import settings
 from django.core.cache import cache
@@ -951,8 +952,15 @@ class Takahe:
     def update_post(post_pk, **kwargs):
         Post.objects.filter(pk=post_pk).update(**kwargs)
 
+    # the stator normally retracts within seconds; the waits double from one
+    # minute up to an hour, about a day in all, in case it is down
+    RETRACTION_WAIT_ATTEMPTS = 30
+
     @staticmethod
-    def delete_posts(post_pks):
+    def delete_posts(post_pks: Iterable[int], attempt: int = 0) -> None:
+        """A post made private is deleted once its retraction has gone out:
+        deleted earlier, its Delete would reach only the author."""
+        post_pks = list(post_pks)
         parent_posts = list(
             Post.objects.filter(
                 object_uri__in=Post.objects.filter(
@@ -962,11 +970,90 @@ class Takahe:
                 .values_list("in_reply_to", flat=True)
             )
         )
-        Post.objects.filter(pk__in=post_pks).update(state="deleted")
+        posts = Post.objects.filter(pk__in=post_pks)
+        if attempt < Takahe.RETRACTION_WAIT_ATTEMPTS:
+            posts = posts.exclude(state="made_private")
+        posts.update(state="deleted")
+        waiting = list(
+            Post.objects.filter(pk__in=post_pks)
+            .exclude(state__in=["deleted", "deleted_fanned_out"])
+            .values_list("pk", flat=True)
+        )
+        if waiting:
+            django_rq.get_queue("mastodon").enqueue_in(
+                timedelta(minutes=min(2**attempt, 60)),
+                delete_posts_later,
+                waiting,
+                attempt + 1,
+            )
         for post in parent_posts:
             post.calculate_stats()
         # TimelineEvent.objects.filter(subject_post__in=[post.pk]).delete()
-        PostInteraction.objects.filter(post__in=post_pks).update(state="undone")
+        PostInteraction.objects.filter(post__in=post_pks).exclude(
+            post__in=waiting
+        ).update(state="undone")
+
+    # Settled states only: a post still being delivered would race the stator
+    MAKE_PRIVATE_FROM_STATES = ("fanned_out", "edited_fanned_out", "question_open")
+
+    @staticmethod
+    def posts_in_delivery(post_pks: Iterable[int]) -> bool:
+        """Whether a shared post is still being delivered, so cannot be made
+        private yet."""
+        return (
+            Post.objects.filter(pk__in=list(post_pks))
+            .exclude(visibility=Takahe.Visibilities.mentioned)
+            .exclude(state__in=["deleted", "deleted_fanned_out"])
+            .filter(
+                ~Q(state__in=Takahe.MAKE_PRIVATE_FROM_STATES)
+                | Q(state_locked_until__isnull=False)
+            )
+            .exists()
+        )
+
+    @staticmethod
+    def shared_posts(post_pks: Iterable[int]) -> set[int]:
+        """The ids of posts that others can still see."""
+        return set(
+            Post.objects.filter(pk__in=list(post_pks))
+            .exclude(visibility=Takahe.Visibilities.mentioned)
+            .exclude(state__in=["deleted", "deleted_fanned_out"])
+            .values_list("pk", flat=True)
+        )
+
+    @staticmethod
+    def make_posts_private(post_pks: Iterable[int], author_pk: int) -> list[int]:
+        """Narrow local posts at once: until takahe's stator retracts them
+        from other servers and timelines (see PostStates.handle_made_private)
+        and clears their mentions, the people they mention can still see them
+        here. The rows, replies and likes stay.
+        Returns the ids narrowed: a post that is already private, or that is
+        still being delivered, is left alone."""
+        post_pks = list(post_pks)
+        if not post_pks:
+            return []
+        with transaction.atomic(using="takahe"):
+            pks = list(
+                Post.objects.select_for_update(skip_locked=True)
+                .filter(
+                    pk__in=post_pks,
+                    author_id=author_pk,
+                    local=True,
+                    state__in=Takahe.MAKE_PRIVATE_FROM_STATES,
+                    state_locked_until__isnull=True,
+                )
+                .exclude(visibility=Takahe.Visibilities.mentioned)
+                .values_list("pk", flat=True)
+            )
+            if pks:
+                Post.objects.filter(pk__in=pks).update(
+                    visibility=Takahe.Visibilities.mentioned,
+                    state="made_private",
+                    state_changed=timezone.now(),
+                    state_next_attempt=None,
+                    state_locked_until=None,
+                )
+        return pks
 
     @staticmethod
     def visibility_n2t(visibility: int, post_public_mode: int) -> Visibilities:
@@ -1968,3 +2055,7 @@ class Takahe:
             locked.calculate_type_data()
         # the caller renders its own instance right away
         post.type_data = locked.type_data
+
+
+def delete_posts_later(post_pks: list[int], attempt: int) -> None:
+    Takahe.delete_posts(post_pks, attempt)
