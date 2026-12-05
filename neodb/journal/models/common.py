@@ -1332,6 +1332,11 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         batch, the caller updates the index and webhooks for many pieces."""
         if not self.local:
             raise ValueError(f"{self} is not local")
+        post_ids = self.private_post_ids()
+        # all or nothing: an edit never widens a post, so a private piece
+        # with a post left public would keep federating its edits
+        if Takahe.posts_in_delivery(post_ids):
+            return False, []
         pieces = [self, *self.private_siblings()]
         changed = False
         for piece in pieces:
@@ -1344,7 +1349,7 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
                     index_when_save=False,
                 )
                 changed = True
-        narrowed = narrow_posts(self.owner_id, self.private_post_ids())
+        narrowed = narrow_posts(self.owner_id, post_ids, reindex=not batch)
         if withdraw_crossposts:
             self.withdraw_crossposts()
         if not changed and not narrowed:
@@ -1443,17 +1448,32 @@ class PiecePost(models.Model):
         ]
 
 
-def narrow_posts(owner_pk: int, post_ids: Iterable[int]) -> list[int]:
-    """Narrow an owner's posts to the owner (see Takahe.make_posts_private),
-    and refresh the search docs of those no piece indexes."""
+def narrow_posts(
+    owner_pk: int, post_ids: Iterable[int], reindex: bool = True
+) -> list[int]:
+    """Narrow an owner's posts to the owner (see Takahe.make_posts_private).
+    Returns the ids narrowed."""
     narrowed = Takahe.make_posts_private(post_ids, owner_pk)
-    linked = set(
-        PiecePost.objects.filter(post_id__in=narrowed).values_list("post_id", flat=True)
-    )
-    loose = [pk for pk in narrowed if pk not in linked]
-    if loose:
-        JournalIndex.instance().replace_posts(Takahe.get_posts(loose))
+    if reindex:
+        reindex_loose_posts(narrowed)
     return narrowed
+
+
+def reindex_loose_posts(post_ids: list[int]) -> bool:
+    """Refresh the search docs of posts that no piece indexes. Returns False
+    when the index refused them."""
+    linked = set(
+        PiecePost.objects.filter(post_id__in=post_ids).values_list("post_id", flat=True)
+    )
+    loose = [pk for pk in post_ids if pk not in linked]
+    if not loose:
+        return True
+    try:
+        JournalIndex.instance().replace_posts(Takahe.get_posts(loose))
+    except Exception as e:
+        logger.error(f"Indexing posts {loose} error {e}")
+        return False
+    return True
 
 
 def prefetch_latest_posts(pieces: Sequence["Piece"]) -> None:

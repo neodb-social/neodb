@@ -20,6 +20,7 @@ from .common import (
     q_owned_piece_visible_to_user,
     q_piece_in_home_feed_of_user,
     q_piece_visible_to_user,
+    reindex_loose_posts,
 )
 from .crosspost import CrosspostRetry
 from .like import Like
@@ -96,6 +97,7 @@ __all__ = [
     "reset_journal_visibility_for_user",
     "make_post_private",
     "narrow_posts",
+    "reindex_loose_posts",
     "update_journal_for_merged_item",
     "update_journal_for_merged_item_task",
     "WrappedDeck",

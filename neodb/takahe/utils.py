@@ -993,6 +993,21 @@ class Takahe:
     MAKE_PRIVATE_FROM_STATES = ("fanned_out", "edited_fanned_out", "question_open")
 
     @staticmethod
+    def posts_in_delivery(post_pks: Iterable[int]) -> bool:
+        """Whether a shared post is still being delivered, so cannot be made
+        private yet."""
+        return (
+            Post.objects.filter(pk__in=list(post_pks))
+            .exclude(visibility=Takahe.Visibilities.mentioned)
+            .exclude(state__in=["deleted", "deleted_fanned_out"])
+            .filter(
+                ~Q(state__in=Takahe.MAKE_PRIVATE_FROM_STATES)
+                | Q(state_locked_until__isnull=False)
+            )
+            .exists()
+        )
+
+    @staticmethod
     def make_posts_private(post_pks: Iterable[int], author_pk: int) -> list[int]:
         """Narrow local posts to their author at once. Takahe's stator then
         retracts them from other servers and timelines (see

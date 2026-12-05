@@ -22,6 +22,7 @@ from journal.models import (
     ShelfMember,
     VisibilityType,
     narrow_posts,
+    reindex_loose_posts,
 )
 from journal.search import JournalIndex
 from takahe.models import FanOut, Post
@@ -60,6 +61,9 @@ class MakePostsPrivate(Task):
         "posts": 0,
         "skipped": 0,
         "waiting_on": [],
+        "unindexed_pieces": [],
+        "unindexed_posts": [],
+        "index_tries": 0,
     }
     SCOPES = {"3m": timedelta(days=90), "1y": timedelta(days=365), "all": None}
     ROOT_MODELS = (ShelfMember, Review, Collection, Note, Article, Comment, Rating)
@@ -76,6 +80,7 @@ class MakePostsPrivate(Task):
     # local posts site-wide still waiting for the stator to retract them
     RETRACTING_LIMIT = 200
     STALE_AFTER = timedelta(hours=1)
+    INDEX_TRIES = 10
 
     @classmethod
     def running(cls, user: User) -> Self | None:
@@ -172,6 +177,7 @@ class MakePostsPrivate(Task):
         self.metadata["waiting_on"] = []
         meta = self.metadata
         delay = self.STEP_DELAY
+        self._retry_index()
         if meta["phase"] == "pieces":
             if meta["model"] == 0 and meta["cursor"] == 0:
                 meta["total"] = sum(
@@ -186,6 +192,14 @@ class MakePostsPrivate(Task):
             if not self._posts_step():
                 meta["phase"] = "done"
         if meta["phase"] == "done":
+            if meta["unindexed_pieces"] or meta["unindexed_posts"]:
+                if meta["index_tries"] < self.INDEX_TRIES:
+                    meta["index_tries"] += 1
+                    return self.WAIT_DELAY
+                logger.error(
+                    f"{self} left search docs stale",
+                    extra={"pieces": meta["unindexed_pieces"]},
+                )
             self.message = _(
                 "Done. Posts made private: {posts}. Marks, reviews, collections and notes made private: {pieces}."
             ).format(**meta)
@@ -292,35 +306,48 @@ class MakePostsPrivate(Task):
         piece_ids = PiecePost.objects.filter(post_id__in=batch).values_list(
             "piece_id", flat=True
         )
-        public = [
-            p.pk
-            for p in Piece.objects.filter(pk__in=set(piece_ids))
-            if p.visibility != VisibilityType.Private
-        ]
-        kept = set(
-            PiecePost.objects.filter(piece_id__in=public)
-            .order_by("piece_id", "-pk")
-            .distinct("piece_id")
-            .values_list("post_id", flat=True)
-        )
+        # a comment or rating keeps its link to an older post of its mark
+        roots = {p.private_root() for p in Piece.objects.filter(pk__in=set(piece_ids))}
+        kept = {
+            r.latest_post_id for r in roots if r.visibility != VisibilityType.Private
+        }
         attempt = {pk for pk in batch if pk not in kept}
-        self._count(attempt, narrow_posts(self.user.identity.pk, attempt))
+        narrowed = narrow_posts(self.user.identity.pk, attempt, reindex=False)
+        self._count(attempt, narrowed)
         return True
 
     def _count(self, attempt: set[int], narrowed: list[int]) -> None:
-        self.metadata["posts"] += len(narrowed)
-        self.metadata["skipped"] += len(attempt - set(narrowed))
-        self.metadata["waiting_on"] = [*self.metadata["waiting_on"], *narrowed]
+        meta = self.metadata
+        meta["posts"] += len(narrowed)
+        meta["skipped"] += len(attempt - set(narrowed))
+        meta["waiting_on"] = [*meta["waiting_on"], *narrowed]
+        if narrowed and not reindex_loose_posts(narrowed):
+            meta["unindexed_posts"] = [*meta["unindexed_posts"], *narrowed]
 
-    def _sync_changed(self, pieces: list[Piece]) -> None:
+    def _retry_index(self) -> None:
+        meta = self.metadata
+        if meta["unindexed_posts"] and reindex_loose_posts(meta["unindexed_posts"]):
+            meta["unindexed_posts"] = []
+        if meta["unindexed_pieces"]:
+            pieces = list(Piece.objects.filter(pk__in=meta["unindexed_pieces"]))
+            meta["unindexed_pieces"] = []
+            self._index(pieces)
+
+    def _index(self, pieces: list[Piece]) -> None:
         index = JournalIndex.instance()
         docs = {p.pk: doc for p in pieces if (doc := index.piece_to_doc(p))}
-        if docs:
-            try:
-                index.delete_by_piece(list(docs))
-                index.replace_docs(list(docs.values()))
-            except Exception as e:
-                logger.error(f"{self} indexing error {e}")
+        if not docs:
+            return
+        try:
+            index.delete_by_piece(list(docs))
+            index.replace_docs(list(docs.values()))
+        except Exception as e:
+            logger.error(f"{self} indexing error {e}")
+            meta = self.metadata
+            meta["unindexed_pieces"] = [*meta["unindexed_pieces"], *docs]
+
+    def _sync_changed(self, pieces: list[Piece]) -> None:
+        self._index(pieces)
         user_id = self.user.pk
         if has_active_webhook(user_id):
             changes = [p.to_webhook_change("update") for p in pieces if p.webhook_event]
