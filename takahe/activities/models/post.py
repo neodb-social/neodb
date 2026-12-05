@@ -480,7 +480,10 @@ class PostStates(StateGraph):
         )
         QuoteAuthorization.objects.filter(target_post=instance).delete()
         instance.mentions.clear()
-        instance.calculate_stats()
+        # save the stats alone: an edit may have landed since the stator
+        # loaded this copy
+        instance.calculate_stats(save=False)
+        Post.objects.filter(pk=instance.pk).update(stats=instance.stats)
         instance.recalculate_parent_stats()
         publish_post(instance, "status.update")
         # an open poll is no longer tracked: its tallies would reach others
@@ -3278,8 +3281,10 @@ class Post(StatorModel):
             else None,
         }
         if self.quote_url and include_quoted_status:
+            # a quoted post made private since must not show through the quote
             quoted_post = (
                 Post.objects.filter(object_uri=self.quote_url)
+                .visible_to(identity, include_replies=True)
                 .select_related("author")
                 .first()
             )

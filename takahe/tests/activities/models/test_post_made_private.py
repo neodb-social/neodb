@@ -112,6 +112,32 @@ def test_retraction_waits_for_a_delivery_in_flight(identity, follower, config_sy
 
 
 @pytest.mark.django_db
+def test_retraction_keeps_an_edit_made_meanwhile(identity, config_system):
+    stale = _narrow(_public_post(identity))
+    Post.objects.filter(pk=stale.pk).update(content="<p>Edited</p>")
+
+    PostStates.handle_made_private(stale)
+
+    assert Post.objects.get(pk=stale.pk).content == "<p>Edited</p>"
+
+
+@pytest.mark.django_db
+def test_quote_shows_a_narrowed_post_to_its_author_only(
+    identity, other_identity, config_system
+):
+    original = _public_post(identity)
+    quote = Post.create_local(author=other_identity, content="Look", quote=original)
+    assert quote.to_mastodon_json()["quote"]["quoted_status"]["id"] == str(original.pk)
+
+    _narrow(original)
+
+    assert quote.to_mastodon_json()["quote"] is None
+    assert quote.to_mastodon_json(identity=other_identity)["quote"] is None
+    own = quote.to_mastodon_json(identity=identity)["quote"]
+    assert own["quoted_status"]["id"] == str(original.pk)
+
+
+@pytest.mark.django_db
 def test_retraction_clears_other_people_and_keeps_author(
     identity, other_identity, config_system
 ):
