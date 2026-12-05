@@ -87,8 +87,20 @@ reviews):
   `Game`, `Podcast`, `PodcastEpisode`, `Performance`, `PerformanceProduction`,
   and `href` links to the item.
 
-This is a pragmatic way to pass extra information between NeoDB instances; other
-ActivityPub servers simply ignore it. Suggestions for improvement are welcome.
+NeoDB terms expand under `https://neodb.net/ns#`. For example,
+a rating in `relatedWith` has type `https://neodb.net/ns#Rating` and
+`withRegardTo` identifies its catalog item by IRI. The enclosing post retains
+its ActivityStreams type. The inline context travels with the post and its
+Create and Update activities.
+
+Catalog item URLs serve JSON-LD for `application/activity+json` and the
+ActivityStreams profile of `application/ld+json`. The same media types on a
+local `/p/<uuid>` resolve a status, rating, comment, or collection member. A
+reading note has the ActivityStreams type `Note`, so its `/p/<uuid>` redirects
+to the post that carries it. Private pieces and their parent lists use the same signed-viewer
+visibility rules as shelves. Browsers follow a redirect to the post,
+collection, or catalog item. Review and collection pages continue to advertise
+the announcement post through an HTML alternate link when one is available.
 
 ### Review
 
@@ -99,7 +111,7 @@ the raw markdown body and `withRegardTo` for NeoDB peers.
 
 ### Example
 
-A post from `neodb.social` carrying a `Status`, `Comment` and `Rating`:
+A post from `neodb.social` carrying a `Status`, `Comment` and `Rating`, captured before NeoDB added its namespace:
 
 ```json
 {

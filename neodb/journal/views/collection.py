@@ -10,6 +10,7 @@ from django.utils.translation import gettext as _
 from django.views.decorators.http import require_http_methods
 
 from catalog.models import Item, ItemCategory, item_categories
+from common.activitypub import journal_ap_response
 from common.models import int_
 from common.models.misc import is_missing_cover
 from common.sentry import record_activity
@@ -21,7 +22,7 @@ from common.utils import (
 )
 from common.validators import get_safe_referer_url
 from mastodon.models.bluesky import EmbedObj
-from takahe.auth import _SigError, verify_http_signature
+from takahe.auth import resolve_signed_viewer
 from takahe.utils import Takahe
 from users.models import User
 
@@ -114,25 +115,6 @@ def collection_retrieve_redirect(request: AuthedHttpRequest, collection_uuid):
     return redirect(f"/collection/{b62_encode(uid.int).zfill(22)}", permanent=True)
 
 
-def _resolve_signed_viewer(request):
-    """Return ``(viewer | None, error_response | None)``.
-
-    Signatures are verified when present and resolve to the signing
-    ``APIdentity``; absent signatures resolve to ``None`` (anonymous);
-    invalid signatures yield a 401 response.
-    """
-    if not request.headers.get("Signature"):
-        return None, None
-    try:
-        return verify_http_signature(request), None
-    except _SigError as e:
-        # reason to the log only, so the body cannot be used to probe internals
-        logger.info(f"HTTP signature rejected: {e}")
-        return None, HttpResponse(
-            "Bad signature", status=401, content_type="text/plain"
-        )
-
-
 def _is_locally_owned(instance) -> bool:
     """True iff the list and its owner are both local. ``Piece.local`` is
     False on mirrors but auto-initialized rows (e.g. ``ShelfManager``
@@ -159,16 +141,13 @@ def _list_ap_object_view(request, instance):
     # federated link should follow the original `id` URL on the origin.
     if not _is_locally_owned(instance):
         return JsonResponse({"error": "Not found"}, status=404)
-    viewer, err = _resolve_signed_viewer(request)
+    viewer, err = resolve_signed_viewer(request)
     if err is not None:
         return err
     if not instance.is_visible_to_identity(viewer):
         # 404 rather than 403 to avoid leaking existence to unauthorized callers.
         return JsonResponse({"error": "Not found"}, status=404)
-    return JsonResponse(
-        instance.ap_envelope(viewer),
-        content_type="application/activity+json",
-    )
+    return journal_ap_response(instance.ap_envelope(viewer))
 
 
 def _list_items_view(request, instance):
@@ -182,7 +161,7 @@ def _list_items_view(request, instance):
     # origin owns it.
     if not _is_locally_owned(instance):
         return JsonResponse({"error": "Not found"}, status=404)
-    viewer, err = _resolve_signed_viewer(request)
+    viewer, err = resolve_signed_viewer(request)
     if err is not None:
         return err
     if not instance.is_visible_to_identity(viewer):
@@ -196,7 +175,7 @@ def _list_items_view(request, instance):
         except TypeError, ValueError:
             return HttpResponse("Bad page", status=400, content_type="text/plain")
         body = instance.ap_items_page(page, viewer)
-    return JsonResponse(body, content_type="application/activity+json")
+    return journal_ap_response(body)
 
 
 def collection_ap_items(request, collection_uuid):

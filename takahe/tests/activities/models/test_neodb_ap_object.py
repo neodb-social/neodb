@@ -1,6 +1,9 @@
 """NeoDB ``relatedWith`` and tag extensions on Takahe posts."""
 
 import pytest
+from pyld import jsonld
+
+from core.ld import canonicalise
 
 from activities.models import Post
 from users.models import Identity
@@ -121,6 +124,42 @@ def test_to_ap_includes_related_with(identity: Identity, config_system):
     ap = post.to_ap()
     assert "relatedWith" in ap
     assert ap["relatedWith"] == [_STATUS_AP]
+
+
+@pytest.mark.django_db
+def test_related_with_jsonld_on_post_and_delivery(identity: Identity, config_system):
+    post = Post.create_local(author=identity, content="<p>Rated a book</p>")
+    post.type_data = {
+        "object": {
+            "tag": [{"type": "Edition", "href": _ITEM_URL}],
+            "relatedWith": [_RATING_AP],
+        }
+    }
+    ns = "https://neodb.net/ns#"
+    as_ns = "https://www.w3.org/ns/activitystreams#"
+    outbox = {"type": "OrderedCollection", "orderedItems": [post.to_ap()]}
+    for document in (post.to_ap(), post.to_create_ap(), post.to_update_ap(), outbox):
+        wire = canonicalise(document, include_security=True)
+        expanded = jsonld.expand(wire)[0]
+        # ActivityStreams consumers can use the JSON-LD 1.0 processor.
+        assert jsonld.expand(wire, {"processingMode": "json-ld-1.0"}) == [expanded]
+        if document is outbox:
+            obj = expanded[as_ns + "items"][0]["@list"][0]
+        else:
+            obj = expanded.get(as_ns + "object", [expanded])[0]
+        assert obj["@type"] == [as_ns + "Note"]
+        assert obj[as_ns + "tag"][0]["@type"] == [ns + "Edition"]
+        rating = obj[ns + "relatedWith"][0]
+        assert rating["@type"] == [ns + "Rating"]
+        assert rating[ns + "withRegardTo"] == [{"@id": _ITEM_URL}]
+        assert rating[ns + "value"] == [{"@value": 8}]
+        # Direct deliveries use the sender's context. Relays authenticated
+        # by LD signature use the receiver's trusted vocabulary instead.
+        for trusted in (False, True):
+            received = canonicalise(wire, outbound=False, trusted=trusted)
+            if document is outbox:
+                received = received["orderedItems"][0]
+            assert received.get("object", received)["relatedWith"] == [_RATING_AP]
 
 
 @pytest.mark.django_db

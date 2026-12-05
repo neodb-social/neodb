@@ -36,6 +36,7 @@ from .mark import (
     wish,
 )
 from .note import note_edit
+from .piece import piece_retrieve
 from .post import (
     piece_replies,
     post_boost,
@@ -125,6 +126,7 @@ __all__ = [
     "follow",
     "note_edit",
     "piece_replies",
+    "piece_retrieve",
     "post_translate",
     "post_flag",
     "post_boost",
