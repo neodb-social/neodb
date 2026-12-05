@@ -1,7 +1,7 @@
 import logging
 import re
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, Self
@@ -1309,6 +1309,71 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
     def delete_from_timeline(self):
         Takahe.delete_posts(self.all_post_ids)
 
+    def private_root(self) -> "Piece":
+        """The piece whose visibility this one follows."""
+        return self
+
+    def private_siblings(self) -> list["Piece"]:
+        """Pieces that share this one's posts, so turn private with it."""
+        return []
+
+    def private_post_ids(self) -> set[int]:
+        ids = set(self.all_post_ids)
+        for sibling in self.private_siblings():
+            ids.update(sibling.all_post_ids)
+        return ids
+
+    def make_private(
+        self, withdraw_crossposts: bool = False, send_webhook: bool = True
+    ) -> tuple[bool, list[int]]:
+        """Narrow this piece and every post it made to the owner, without
+        posting again: takahe retracts the posts from other servers. Returns
+        whether anything changed, and the ids of the posts narrowed."""
+        if not self.local:
+            raise ValueError(f"{self} is not local")
+        pieces = [self, *self.private_siblings()]
+        changed = False
+        for piece in pieces:
+            if piece.visibility != VisibilityType.Private:
+                piece.visibility = VisibilityType.Private  # pyrefly: ignore[read-only]
+                piece.previous_visibility = VisibilityType.Private
+                piece.save(
+                    update_fields=["visibility"],
+                    post_when_save=False,
+                    index_when_save=False,
+                )
+                changed = True
+        narrowed = narrow_posts(self.owner_id, self.private_post_ids())
+        if withdraw_crossposts:
+            self.withdraw_crossposts()
+        if not changed and not narrowed:
+            return False, narrowed
+        if not withdraw_crossposts:
+            for piece in pieces:
+                piece.sync_bluesky_records()
+        self.update_index()
+        if send_webhook:
+            self.sync_to_webhooks("update")
+        return True, narrowed
+
+    @transaction.atomic
+    def withdraw_crossposts(self) -> None:
+        """Delete the copies posted to linked accounts, and forget their ids so
+        a later edit does not try to update them."""
+        if not hasattr(self, "metadata"):
+            return
+        try:
+            self._lock_crosspost_metadata()
+        except self.DoesNotExist:
+            return
+        self.delete_crossposts()
+        self._forget_fediverse_copy()
+        self.metadata.pop("bluesky_id", None)
+        self.metadata.pop("bluesky_cid", None)
+        self.save(
+            update_fields=["metadata"], post_when_save=False, index_when_save=False
+        )
+
     def sync_to_timeline(self, update_mode: int = 0):
         """update_mode: 0 update if exists otherwise create; 1: delete if exists and create; 2: only create"""
         user = self.owner.user
@@ -1375,6 +1440,19 @@ class PiecePost(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["piece", "post"], name="unique_piece_post"),
         ]
+
+
+def narrow_posts(owner_pk: int, post_ids: Iterable[int]) -> list[int]:
+    """Narrow an owner's posts to the owner (see Takahe.make_posts_private),
+    and refresh the search docs of those no piece indexes."""
+    narrowed = Takahe.make_posts_private(post_ids, owner_pk)
+    linked = set(
+        PiecePost.objects.filter(post_id__in=narrowed).values_list("post_id", flat=True)
+    )
+    loose = [pk for pk in narrowed if pk not in linked]
+    if loose:
+        JournalIndex.instance().replace_posts(Takahe.get_posts(loose))
+    return narrowed
 
 
 def prefetch_latest_posts(pieces: Sequence["Piece"]) -> None:

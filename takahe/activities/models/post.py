@@ -57,7 +57,7 @@ from users.models.relay import Relay
 from users.models.system_actor import SystemActor
 
 from activities.models.emoji import Emoji
-from activities.models.fan_out import FanOut
+from activities.models.fan_out import FanOut, FanOutStates
 from activities.models.hashtag import Hashtag
 from activities.models.post_types import (
     PostTypeData,
@@ -241,6 +241,8 @@ class PostStates(StateGraph):
     # Open polls: local ones federate throttled tally Updates and close at
     # expiry; remote ones with local voters get end-of-poll notifications.
     question_open = State(try_interval=300, attempt_immediately=False)
+    # A local post NeoDB narrowed to its author: retract it from everyone else
+    made_private = State(try_interval=300)
 
     new.transitions_to(fanned_out)
     new.transitions_to(question_open)
@@ -259,6 +261,11 @@ class PostStates(StateGraph):
     question_open.transitions_to(edited)
     question_open.transitions_to(deleted)
     question_open.transitions_to(deleted_fanned_out)
+    question_open.transitions_to(made_private)
+    fanned_out.transitions_to(made_private)
+    edited_fanned_out.transitions_to(made_private)
+    made_private.transitions_to(fanned_out)
+    made_private.transitions_to(question_open)
 
     @classmethod
     def targets_fan_out(cls, post: "Post", type_: str) -> None:
@@ -284,11 +291,16 @@ class PostStates(StateGraph):
         # verify the original author independently of the relay's HTTP
         # signature.
         obj = post.to_fan_out_ap(type_)
-        if not obj:
-            return
+        if obj:
+            cls.send_to_relays(post, obj, relay_uris)
+
+    @classmethod
+    def send_to_relays(
+        cls, post: "Post", document: dict, relay_uris: Iterable[str]
+    ) -> None:
         for uri in relay_uris:
             try:
-                post.author.signed_request(method="post", uri=uri, body=obj)
+                post.author.signed_request(method="post", uri=uri, body=document)
             except Exception as e:
                 logger.warning(f"Error sending relay: {uri} {e}")
 
@@ -401,6 +413,74 @@ class PostStates(StateGraph):
         # Keep the parent's replies_count accurate after a soft delete.
         instance.recalculate_parent_stats()
         return cls.deleted_fanned_out
+
+    @classmethod
+    def handle_made_private(cls, instance: "Post"):
+        """
+        NeoDB has already set the post to mentioned-only, so nobody else sees
+        it here. Retract it everywhere else, and keep the row, its replies and
+        likes for the author:
+        - Send a Delete to everyone the post could have reached when public
+        - Drop Create/Update deliveries not sent yet
+        - Remove it from other people's timelines and bookmarks
+        - Undo boosts and pins, which cannot point at a private post
+        - Clear mentions, so only the author can see it
+        """
+        from users.models import Bookmark
+
+        from .post_interaction import PostInteraction, PostInteractionStates
+        from .timeline_event import TimelineEvent
+
+        FanOut.transition_perform_queryset(
+            FanOut.objects.filter(
+                subject_post=instance,
+                type__in=[FanOut.Types.post, FanOut.Types.post_edited],
+                state=FanOutStates.new,
+            ),
+            FanOutStates.skipped,
+        )
+        # The earlier visibility is gone, so reach a superset of its audience.
+        # The Tombstone carries no content, so extra recipients learn nothing.
+        document = instance.to_retract_ap()
+        FanOut.objects.bulk_create(
+            (
+                FanOut(
+                    identity=target,
+                    type=FanOut.Types.post_deleted,
+                    subject_post=instance,
+                    subject_document=document,
+                )
+                for target in instance.get_targets(Post.Visibilities.public)
+                if target != instance.author
+            ),
+            batch_size=500,
+        )
+        relay_uris = Relay.active_inbox_uris()
+        if relay_uris:
+            cls.send_to_relays(instance, document, relay_uris)
+        publish_post(instance, "delete", retracted=True)
+        TimelineEvent.objects.filter(subject_post=instance).exclude(
+            identity=instance.author
+        ).delete()
+        Bookmark.objects.filter(post=instance).exclude(
+            identity=instance.author
+        ).delete()
+        PostInteraction.transition_perform_queryset(
+            PostInteraction.objects.filter(
+                post=instance,
+                type__in=[PostInteraction.Types.boost, PostInteraction.Types.pin],
+                state__in=PostInteractionStates.group_active(),
+            ),
+            PostInteractionStates.undone,
+        )
+        QuoteAuthorization.objects.filter(target_post=instance).delete()
+        instance.mentions.clear()
+        instance.calculate_stats()
+        instance.recalculate_parent_stats()
+        publish_post(instance, "status.update")
+        if cls.needs_question_tracking(instance):
+            return cls.question_open
+        return cls.fanned_out
 
     @classmethod
     def handle_edited(cls, instance: "Post"):
@@ -1243,7 +1323,9 @@ class Post(StatorModel):
                 attachment.name = attrs.description
                 attachment.save()
 
-            self.transition_perform(PostStates.edited)
+            # a pending retraction leaves no one else to send the edit to
+            if self.state != PostStates.made_private:
+                self.transition_perform(PostStates.edited)
         self.neodb_sync_local(self.in_reply_to_post(), content, False)
 
     def apply_question_edit(self, question: dict | None) -> None:
@@ -1685,6 +1767,27 @@ class Post(StatorModel):
             "object": object,
         }
 
+    def to_retract_ap(self) -> dict:
+        """
+        The signed Delete that withdraws a local post narrowed to its author.
+        Its object is a bare Tombstone: it is sent to a superset of the old
+        audience, and the signature lets relays and receivers pass it on.
+        """
+        document = canonicalise(
+            {
+                "to": "as:Public",
+                "type": "Delete",
+                "id": self.object_uri + "#delete-private",
+                "actor": self.author.actor_uri,
+                "object": {"id": self.object_uri, "type": "Tombstone"},
+            }
+        )
+        if self.author.private_key:
+            document["signature"] = LDSignature.create_signature(
+                document, self.author.private_key, self.author.public_key_id
+            )
+        return document
+
     def to_fan_out_ap(self, type_: str) -> dict | None:
         """
         Returns the canonicalised AP document for delivering this post to a
@@ -1715,14 +1818,17 @@ class Post(StatorModel):
             )
         return document
 
-    def get_targets(self) -> Iterable[Identity]:
+    def get_targets(self, visibility: int | None = None) -> Iterable[Identity]:
         """
-        Returns a list of Identities that need to see posts and their changes
+        Returns a list of Identities that need to see posts and their changes;
+        ``visibility`` overrides the post's own, to find a past audience
         """
+        if visibility is None:
+            visibility = self.visibility
         targets = set()
         for mention in self.mentions.all():
             targets.add(mention)
-        if self.visibility in [Post.Visibilities.public, Post.Visibilities.unlisted]:
+        if visibility in [Post.Visibilities.public, Post.Visibilities.unlisted]:
             # deliver edit to all previously interacted to this post
             for interaction in self.interactions.all():
                 targets.add(interaction.identity)
@@ -1733,7 +1839,7 @@ class Post(StatorModel):
                 ).prefetch_related("identity"):
                     targets.add(follow.identity)
         # Then, if it's not mentions only, also deliver to followers
-        if self.visibility != Post.Visibilities.mentioned:
+        if visibility != Post.Visibilities.mentioned:
             for follower in (
                 self.author.inbound_follows.filter(
                     state__in=FollowStates.group_active()
@@ -1756,7 +1862,7 @@ class Post(StatorModel):
         # own, that author's followers; a private one reaches only the people
         # it names. Our own replies always name the original author, though
         # edits used to drop that mention, so keep sending those to them.
-        public_reply = self.visibility in [
+        public_reply = visibility in [
             Post.Visibilities.public,
             Post.Visibilities.unlisted,
             Post.Visibilities.local_only,
@@ -1771,7 +1877,7 @@ class Post(StatorModel):
                     targets.add(follower.source)
         # If this is a remote post or local-only, filter to only include
         # local identities
-        if not self.local or self.visibility == Post.Visibilities.local_only:
+        if not self.local or visibility == Post.Visibilities.local_only:
             targets = {target for target in targets if target.local}
         # If it's a local post, include the author
         if self.local:

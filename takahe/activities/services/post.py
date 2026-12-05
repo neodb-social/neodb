@@ -152,6 +152,9 @@ class PostService:
         Marks a post as deleted and immediately cleans up author timeline events,
         remaining cleanups will be done in stator.
         """
+        if self.post.state == PostStates.made_private:
+            # the Delete to its old audience has not gone out yet
+            PostStates.handle_made_private(self.post)
         self.post.transition_perform(PostStates.deleted)
         TimelineEvent.objects.filter(
             identity=self.post.author,

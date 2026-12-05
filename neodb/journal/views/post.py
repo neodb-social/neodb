@@ -132,6 +132,23 @@ def post_delete(request: AuthedHttpRequest, post_id: int):
 
 @require_http_methods(["POST"])
 @login_required
+def post_make_private(request: AuthedHttpRequest, post_id: int):
+    post = Takahe.get_post(post_id)
+    if not post or post.state in ["deleted", "deleted_fanned_out"]:
+        raise Http404(_("Post not found"))
+    if post.author_id != request.user.identity.pk or not post.local:
+        raise PermissionDenied(_("Insufficient permission"))
+    make_post_private(post, withdraw_crossposts=True)
+    post.refresh_from_db()
+    return render(
+        request,
+        "action_make_private_post.html",
+        {"post": post, "submitted": True},
+    )
+
+
+@require_http_methods(["POST"])
+@login_required
 def post_reply(request: AuthedHttpRequest, post_id: int):
     content = request.POST.get("content", "").strip()
     try:
