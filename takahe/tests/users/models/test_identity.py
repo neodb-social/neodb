@@ -236,6 +236,75 @@ def test_fetch_actor(httpx_mock, config_system):
     assert not identity.indexable
 
 
+_TOOT = {"toot": "http://joinmastodon.org/ns#"}
+_TOOT_TERMS = {
+    **_TOOT,
+    "discoverable": "toot:discoverable",
+    "indexable": "toot:indexable",
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
+@pytest.mark.parametrize(
+    "context,fields,expected",
+    [
+        # Mastodon defines the terms and sends bare keys
+        (_TOOT_TERMS, {"discoverable": False, "indexable": True}, (False, True)),
+        (_TOOT_TERMS, {"discoverable": True, "indexable": False}, (True, False)),
+        # Takahē sends prefixed keys
+        (_TOOT, {"toot:discoverable": False, "toot:indexable": True}, (False, True)),
+        (_TOOT_TERMS, {}, (True, False)),
+        (_TOOT_TERMS, {"discoverable": None, "indexable": "yes"}, (True, False)),
+    ],
+)
+def test_fetch_actor_reads_discoverable_and_indexable(
+    httpx_mock, config_system, context, fields, expected
+):
+    identity = Identity.objects.create(
+        actor_uri="https://example.com/users/flags", local=False
+    )
+    httpx_mock.add_response(
+        url="https://example.com/.well-known/webfinger?resource=acct:flags@example.com",
+        headers={"Content-Type": "application/activity+json"},
+        json={
+            "subject": "acct:flags@example.com",
+            "links": [
+                {
+                    "rel": "self",
+                    "type": "application/activity+json",
+                    "href": "https://example.com/users/flags",
+                },
+            ],
+        },
+    )
+    httpx_mock.add_response(
+        url="https://example.com/users/flags",
+        headers={"Content-Type": "application/activity+json"},
+        json={
+            "@context": [
+                "https://www.w3.org/ns/activitystreams",
+                "https://w3id.org/security/v1",
+                context,
+            ],
+            "id": "https://example.com/users/flags",
+            "type": "Person",
+            "inbox": "https://example.com/users/flags/inbox",
+            "preferredUsername": "flags",
+            "publicKey": {
+                "id": "https://example.com/users/flags#main-key",
+                "owner": "https://example.com/users/flags",
+                "publicKeyPem": "-----BEGIN PUBLIC KEY-----\nits-a-faaaake\n-----END PUBLIC KEY-----\n",
+            },
+            **fields,
+        },
+    )
+    identity.fetch_actor()
+
+    identity = Identity.objects.get(pk=identity.pk)
+    assert (identity.discoverable, identity.indexable) == expected
+
+
 @pytest.mark.django_db
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
 def test_fetch_actor_without_url_falls_back_to_actor_uri(httpx_mock, config_system):

@@ -80,6 +80,16 @@ def _plausible_username(value: str) -> bool:
     return not any(c.isspace() or c in "\"'<>\\/@" for c in value)
 
 
+def _toot_flag(document: dict, name: str, default: bool) -> bool:
+    # A sender whose context defines the term (Mastodon) compacts to the
+    # bare key; one that does not (Takahē) sends the prefixed key.
+    for key in (name, f"toot:{name}"):
+        value = document.get(key)
+        if isinstance(value, bool):
+            return value
+    return default
+
+
 def _remote_uri(value, max_length: int = _REMOTE_FIELD_MAX_LENGTH) -> str | None:
     """Coerce a remote AS URI value into something that fits its column.
 
@@ -1595,8 +1605,8 @@ class Identity(StatorModel):
             self.public_key = self.public_key["@value"]
         self.icon_uri = get_first_image_url(document.get("icon", None))
         self.image_uri = get_first_image_url(document.get("image", None))
-        self.discoverable = document.get("toot:discoverable", True)
-        self.indexable = document.get("toot:indexable", False)
+        self.discoverable = _toot_flag(document, "discoverable", True)
+        self.indexable = _toot_flag(document, "indexable", False)
         # Profile links/metadata
         self.metadata = []
         self.aliases = document.get("alsoKnownAs")
