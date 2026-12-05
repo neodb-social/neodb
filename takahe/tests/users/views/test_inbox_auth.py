@@ -1041,7 +1041,7 @@ def test_direct_delivery_keeps_sender_terms(client, identity, remote_identity, k
     assert msg.message["object"]["relatedWith"] == {"type": "Rating", "value": 8}
 
 
-# The outbound context of a NeoDB release with no relatedWith term
+# The outbound context of NeoDB 0.21.2 and earlier, with no relatedWith term
 _CONTEXT_WITHOUT_PIECE_TERMS = [
     "https://www.w3.org/ns/activitystreams",
     {

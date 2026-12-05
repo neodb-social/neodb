@@ -2024,6 +2024,8 @@ class Post(StatorModel):
                 # A relayed copy whose pieces fall outside the signed graph
                 # keeps the stored pieces until the origin refresh replaces
                 # them, so a removal meanwhile still cleans them up in NeoDB.
+                # Only NeoDB 0.21.2 and earlier send such copies; see
+                # _refresh_unsigned_pieces.
                 obj = {k: v for k, v in data.items() if k != "_:relatedWith"}
                 obj["relatedWith"] = post.type_data["object"]["relatedWith"]
                 post.type_data = {"object": obj}
@@ -2472,12 +2474,16 @@ class Post(StatorModel):
         Queues a fetch from the origin for a relayed post whose NeoDB pieces
         arrived unsigned.
 
-        A NeoDB sender with no relatedWith term in its context leaves that
-        key out of the actor's LD signature, so the inbox reads a relayed
-        copy with our own terms and keeps the key only as ``_:relatedWith``.
-        The origin serves the pieces with the sender's context. Only the
-        inbox handlers call this: a fetched copy goes through ``by_ap``, and
-        an origin that sends ``_:relatedWith`` itself must not queue again.
+        NeoDB 0.21.2 and earlier send no relatedWith term in their context,
+        so that key is outside the actor's LD signature, and the inbox reads
+        a relayed copy with our own terms and keeps the key only as
+        ``_:relatedWith``. The origin serves the pieces with the sender's
+        context. Only the inbox handlers call this: a fetched copy goes
+        through ``by_ap``, and an origin that sends ``_:relatedWith`` itself
+        must not queue again.
+
+        When no peer runs 0.21.2 or earlier, remove this and the
+        ``_:relatedWith`` branch in ``by_ap``.
         """
         if post.local or "relatedWith" in obj or "_:relatedWith" not in obj:
             return
