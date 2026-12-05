@@ -1,4 +1,5 @@
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 from django.core.cache import cache
@@ -7,6 +8,27 @@ from django.utils import translation
 
 # Marker for multi-database tests - equivalent to Django's databases = "__all__"
 pytest.mark.all_databases = pytest.mark.django_db(databases="__all__", transaction=True)  # type: ignore
+
+
+class FakeQueue:
+    """Records rq jobs instead of writing them to the redis the dev cluster
+    shares, where a worker would run them."""
+
+    def __init__(self) -> None:
+        self.jobs: list[tuple[Any, tuple, dict]] = []
+
+    def enqueue(self, func, *args, **kwargs) -> None:
+        self.jobs.append((func, args, kwargs))
+
+    def enqueue_in(self, delay, func, *args, **kwargs) -> None:
+        self.jobs.append((func, args, {**kwargs, "delay": delay}))
+
+
+@pytest.fixture
+def fake_queue(monkeypatch) -> FakeQueue:
+    queue = FakeQueue()
+    monkeypatch.setattr("django_rq.get_queue", lambda name="default": queue)
+    return queue
 
 
 @pytest.fixture

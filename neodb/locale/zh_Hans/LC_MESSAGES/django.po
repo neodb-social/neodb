@@ -12520,3 +12520,92 @@ msgstr[0] "你在 %(year)s 年标记了 %(counter)s 部作品。"
 #: journal/templates/search_results_collections.html:29
 msgid "No collections matching your search query."
 msgstr "没有匹配的收藏单。"
+
+#: journal/jobs/make_private.py:101
+msgid "Starting."
+msgstr "正在开始。"
+
+#: journal/jobs/make_private.py:137
+msgid "Failed. Try again later."
+msgstr "失败，请稍后再试。"
+
+#: journal/jobs/make_private.py:170
+msgid "Waiting for other servers to receive earlier changes."
+msgstr "正在等待其他服务器接收之前的更改。"
+
+#: journal/jobs/make_private.py:190
+#, python-brace-format
+msgid "Done. Posts made private: {posts}. Marks, reviews, collections and notes made private: {pieces}."
+msgstr "已完成。已设为私密的帖文：{posts}；已设为私密的标记、评论、收藏单和笔记：{pieces}。"
+
+#: journal/jobs/make_private.py:194
+#, python-brace-format
+msgid "Posts still being sent at that time and left as they are: {skipped}. Try again later."
+msgstr "当时仍在发送中、因此未作改动的帖文：{skipped}。请稍后再试。"
+
+#: journal/jobs/make_private.py:199
+#, python-brace-format
+msgid "Checked {processed} of {total} marks, reviews, collections and notes. Posts made private: {posts}."
+msgstr "已检查 {processed}/{total} 个标记、评论、收藏单和笔记。已设为私密的帖文：{posts}。"
+
+#: journal/jobs/make_private.py:203
+#, python-brace-format
+msgid "Checked {processed} of {total} posts. Posts made private: {posts}."
+msgstr "已检查 {processed}/{total} 条帖文。已设为私密的帖文：{posts}。"
+
+#: journal/templates/action_make_private_post.html:4
+msgid "Made private"
+msgstr "已设为私密"
+
+#: journal/templates/action_make_private_post.html:9
+msgid "This post is still being sent to other servers. Try again in a minute."
+msgstr "此帖文仍在发送到其他服务器，请一分钟后再试。"
+
+#: journal/templates/action_make_private_post.html:12
+msgid "Make this post private, together with the mark, review or collection it belongs to? Its posts are removed from other servers and from the timelines of your followers, and copies posted to your linked accounts are deleted. You cannot undo this: if you make it public again, it is published as a new post."
+msgstr "要将此帖文连同所属的标记、评论或收藏单一起设为私密吗？相关帖文将从其他服务器和你的关注者的时间线中移除，发布到关联账号的副本也会被删除。此操作不可撤销：如果再次设为公开，将作为新帖文发布。"
+
+#: journal/templates/action_make_private_post.html:12
+msgid "Make this post private? It is removed from other servers and from the timelines of your followers, and boosts of it are undone. You cannot undo this."
+msgstr "要将此帖文设为私密吗？它将从其他服务器和你的关注者的时间线中移除，对它的转播也会被撤销。此操作不可撤销。"
+
+#: journal/templates/action_make_private_post.html:13
+#: users/templates/users/_make_private_section.html:22
+msgid "Make private"
+msgstr "设为私密"
+
+#: users/templates/users/_make_private_section.html:8
+msgid "Stop making posts private? Posts already made private stay private."
+msgstr "要停止将帖文设为私密吗？已设为私密的帖文会保持私密。"
+
+#: users/templates/users/_make_private_section.html:9
+msgid "Stop"
+msgstr "停止"
+
+#: users/templates/users/_make_private_section.html:14
+msgid "Make these posts private? You cannot undo this."
+msgstr "要将这些帖文设为私密吗？此操作不可撤销。"
+
+#: users/templates/users/_make_private_section.html:17
+msgid "Posts to make private"
+msgstr "要设为私密的帖文"
+
+#: users/templates/users/_make_private_section.html:18
+msgid "Posts older than 3 months"
+msgstr "三个月以前的帖文"
+
+#: users/templates/users/_make_private_section.html:19
+msgid "Posts older than 1 year"
+msgstr "一年以前的帖文"
+
+#: users/templates/users/_make_private_section.html:20
+msgid "All posts"
+msgstr "全部帖文"
+
+#: users/templates/users/data.html:96
+msgid "Make past posts private"
+msgstr "将过去的帖文设为私密"
+
+#: users/templates/users/data.html:98
+msgid "Posts are deleted from other servers and removed from the timelines of your followers; you can still see them. Marks, reviews, collections and notes become private too, unless they have a newer post. Copies posted to your linked accounts are not deleted. You cannot undo this: if you make something public again, it is published as a new post."
+msgstr "帖文将从其他服务器删除，并从你的关注者的时间线中移除，你自己仍可看到。标记、评论、收藏单和笔记也会设为私密，除非它们有更新的帖文。发布到关联账号的副本不会被删除。此操作不可撤销：如果再次设为公开，将作为新帖文发布。"

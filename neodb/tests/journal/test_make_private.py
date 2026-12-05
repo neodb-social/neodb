@@ -16,7 +16,8 @@ from journal.models import (
     make_post_private,
 )
 from takahe.models import Post
-from takahe.utils import Takahe
+from takahe.utils import Takahe, delete_posts_later
+from tests.conftest import FakeQueue
 from users.models import User
 
 pytestmark = pytest.mark.django_db(databases="__all__")
@@ -170,22 +171,11 @@ def test_editing_a_private_mark_keeps_its_post(user, book):
     assert "better now" in latest.content
 
 
-class _Queue:
-    def __init__(self) -> None:
-        self.jobs: list = []
-
-    def enqueue_in(self, delay, func, *args, **kwargs) -> None:
-        self.jobs.append((func, args))
+def _deferred_deletes(queue: FakeQueue) -> list[tuple]:
+    return [(f, args) for f, args, _ in queue.jobs if f is delete_posts_later]
 
 
-@pytest.fixture
-def queue(monkeypatch) -> _Queue:
-    queue = _Queue()
-    monkeypatch.setattr("takahe.utils.django_rq.get_queue", lambda name: queue)
-    return queue
-
-
-def test_delete_waits_for_the_retraction(user, queue):
+def test_delete_waits_for_the_retraction(user, fake_queue):
     post = Takahe.post(user.identity.pk, "hello", Takahe.Visibilities.public)
     other = Takahe.post(user.identity.pk, "other", Takahe.Visibilities.public)
     assert post and other
@@ -196,15 +186,15 @@ def test_delete_waits_for_the_retraction(user, queue):
 
     assert Post.objects.get(pk=other.pk).state == "deleted"
     assert Post.objects.get(pk=post.pk).state == "made_private"
-    [(job, args)] = queue.jobs
+    [(job, args)] = _deferred_deletes(fake_queue)
     assert args == ([post.pk], 1)
     Post.objects.filter(pk=post.pk).update(state="fanned_out")
     job(*args)
     assert Post.objects.get(pk=post.pk).state == "deleted"
-    assert len(queue.jobs) == 1
+    assert len(_deferred_deletes(fake_queue)) == 1
 
 
-def test_delete_stops_waiting_after_the_last_attempt(user, queue):
+def test_delete_stops_waiting_after_the_last_attempt(user, fake_queue):
     post = Takahe.post(user.identity.pk, "hello", Takahe.Visibilities.public)
     assert post
     _settle(user.identity.pk)
@@ -213,10 +203,10 @@ def test_delete_stops_waiting_after_the_last_attempt(user, queue):
     Takahe.delete_posts([post.pk], Takahe.RETRACTION_WAIT_ATTEMPTS)
 
     assert Post.objects.get(pk=post.pk).state == "deleted"
-    assert queue.jobs == []
+    assert _deferred_deletes(fake_queue) == []
 
 
-def test_making_a_private_piece_public_publishes_a_new_post(user, book, queue):
+def test_making_a_private_piece_public_publishes_a_new_post(user, book, fake_queue):
     review = Review.update_item_review(book, user.identity, "Title", "Body", 0)
     assert review
     _settle(user.identity.pk)
@@ -231,7 +221,7 @@ def test_making_a_private_piece_public_publishes_a_new_post(user, book, queue):
     assert new.pk != old.pk
     assert new.visibility == Takahe.Visibilities.public
     assert Post.objects.get(pk=old.pk).state == "deleted"
-    assert queue.jobs == []
+    assert _deferred_deletes(fake_queue) == []
 
 
 def _menu_links(content: bytes) -> set[str]:

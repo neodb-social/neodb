@@ -2223,6 +2223,7 @@ class FanOut(models.Model):
 
     state = models.CharField(max_length=100, default="outdated")
     state_changed = models.DateTimeField(auto_now_add=True)
+    state_next_attempt = models.DateTimeField(blank=True, null=True)
 
     # The target user; shared-inbox delivery deduplicates other users there.
     identity = models.ForeignKey(

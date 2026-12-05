@@ -1,0 +1,328 @@
+import logging
+from datetime import datetime, timedelta
+from typing import Self
+
+import django_rq
+from auditlog.context import set_actor
+from django.db.models import Max
+from django.utils import timezone
+from django.utils.dateparse import parse_datetime
+from django.utils.translation import gettext as _
+from rq.job import Job
+
+from journal.models import (
+    Article,
+    Collection,
+    Comment,
+    Note,
+    Piece,
+    PiecePost,
+    Rating,
+    Review,
+    ShelfMember,
+    VisibilityType,
+    narrow_posts,
+)
+from journal.search import JournalIndex
+from takahe.models import FanOut, Post
+from takahe.utils import Takahe
+from users.middlewares import activate_language_for_user
+from users.models import Task, User
+from users.models.webhook import dispatch_webhook, has_active_webhook
+
+logger = logging.getLogger(__name__)
+
+_GONE = ["deleted", "deleted_fanned_out"]
+
+
+class MakePostsPrivate(Task):
+    """Make a member's posts older than a cutoff private, in small steps, so
+    the retractions do not flood the stator or the servers that receive them.
+
+    A piece whose posts are all older than the cutoff goes private with them.
+    A piece with a newer post stays public and keeps that post: an edit never
+    widens a narrowed post, so its newest post decides its visibility."""
+
+    class Meta:
+        app_label = "journal"  # workaround bug in TypedModel
+
+    TaskQueue = "import"
+    DefaultMetadata = {
+        "scope": "1y",
+        "cutoff": None,
+        "phase": "pieces",
+        "model": 0,
+        "cursor": 0,
+        "step": 0,
+        "total": 0,
+        "processed": 0,
+        "pieces": 0,
+        "posts": 0,
+        "skipped": 0,
+        "waiting_on": [],
+    }
+    SCOPES = {"3m": timedelta(days=90), "1y": timedelta(days=365), "all": None}
+    ROOT_MODELS = (ShelfMember, Review, Collection, Note, Article, Comment, Rating)
+    PIECES_PER_STEP = 25
+    POSTS_PER_STEP = 50
+    STEP_DELAY = timedelta(seconds=10)
+    # records sync sends one PDS delete per collection of each piece, which
+    # must stay under the hourly write limit of the PDS
+    BLUESKY_STEP_DELAY = timedelta(minutes=1)
+    WAIT_DELAY = timedelta(seconds=30)
+    # deliveries of the last step not tried yet; a failed one waits for its
+    # retry with state_next_attempt set, so dead servers do not hold us
+    DELIVERY_BACKLOG = 100
+    # local posts site-wide still waiting for the stator to retract them
+    RETRACTING_LIMIT = 200
+    STALE_AFTER = timedelta(hours=1)
+
+    @classmethod
+    def running(cls, user: User) -> Self | None:
+        return (
+            cls.objects.filter(
+                user=user,
+                state__in=[cls.States.pending, cls.States.started],
+                edited_time__gt=timezone.now() - cls.STALE_AFTER,
+            )
+            .order_by("-created_time")
+            .first()
+        )
+
+    @classmethod
+    def start(cls, user: User, scope: str) -> Self:
+        delta = cls.SCOPES[scope]
+        cutoff = timezone.now() - delta if delta else timezone.now()
+        # a stale task whose job comes back stops at its next step
+        cls.objects.filter(
+            user=user, state__in=[cls.States.pending, cls.States.started]
+        ).update(state=cls.States.failed)
+        task = cls.create(user, scope=scope, cutoff=cutoff.isoformat())
+        task.message = _("Starting.")
+        task.save(update_fields=["message"])
+        task.enqueue()
+        return task
+
+    def stop(self) -> None:
+        type(self).objects.filter(
+            pk=self.pk, state__in=[self.States.pending, self.States.started]
+        ).update(state=self.States.failed, message=_("Cancelled."))
+
+    def enqueue(self) -> Job:
+        return self._schedule()
+
+    def _schedule(self, delay: timedelta | None = None) -> Job:
+        queue = django_rq.get_queue(self.TaskQueue)
+        # never the id of the job still running this step
+        job_id = f"{self.job_id}-{self.metadata['step']}"
+        if delay:
+            return queue.enqueue_in(delay, type(self)._step, self.pk, job_id=job_id)
+        return queue.enqueue(type(self)._step, self.pk, job_id=job_id)
+
+    @classmethod
+    def _step(cls, task_id: int) -> None:
+        task = cls.objects.filter(pk=task_id).first()
+        if not task or task.state not in [cls.States.pending, cls.States.started]:
+            return
+        task.state = cls.States.started
+        activate_language_for_user(task.user)
+        with set_actor(task.user):
+            try:
+                delay = task.step()
+            except Exception as e:
+                logger.exception(
+                    f"error running {cls}", extra={"exception": e, "task": task_id}
+                )
+                task.state = cls.States.failed
+                task.message = _("Failed. Try again later.")
+                delay = None
+        if delay is None and task.state == cls.States.started:
+            task.state = cls.States.complete
+        task.metadata["step"] += 1
+        if task._save_progress() and delay is not None:
+            task._schedule(delay)
+
+    def _save_progress(self) -> bool:
+        """Returns False when the task was stopped meanwhile."""
+        return bool(
+            type(self)
+            .objects.filter(
+                pk=self.pk, state__in=[self.States.pending, self.States.started]
+            )
+            .update(
+                state=self.state,
+                metadata=self.metadata,
+                message=self.message,
+                edited_time=timezone.now(),
+            )
+        )
+
+    @property
+    def cutoff(self) -> datetime:
+        cutoff = parse_datetime(self.metadata["cutoff"])
+        if not cutoff:
+            raise ValueError(f"{self} has no cutoff")
+        return cutoff
+
+    def step(self) -> timedelta | None:
+        """Run one step; returns when to run the next one, or None when done."""
+        if self._busy():
+            self.message = _("Waiting for other servers to receive earlier changes.")
+            return self.WAIT_DELAY
+        self.metadata["waiting_on"] = []
+        meta = self.metadata
+        delay = self.STEP_DELAY
+        if meta["phase"] == "pieces":
+            if meta["model"] == 0 and meta["cursor"] == 0:
+                meta["total"] = sum(
+                    self._roots(model).count() for model in self.ROOT_MODELS
+                )
+            if self._pieces_step() and self.user.bluesky:
+                delay = self.BLUESKY_STEP_DELAY
+            if meta["model"] >= len(self.ROOT_MODELS):
+                meta.update(phase="posts", cursor=0, processed=0)
+                meta["total"] = self._candidates().count()
+        elif meta["phase"] == "posts":
+            if not self._posts_step():
+                meta["phase"] = "done"
+        if meta["phase"] == "done":
+            self.message = _(
+                "Done. Posts made private: {posts}. Marks, reviews, collections and notes made private: {pieces}."
+            ).format(**meta)
+            if meta["skipped"]:
+                self.message += " " + _(
+                    "Posts still being sent at that time and left as they are: {skipped}. Try again later."
+                ).format(skipped=meta["skipped"])
+            return None
+        if meta["phase"] == "pieces":
+            self.message = _(
+                "Checked {processed} of {total} marks, reviews, collections and notes. Posts made private: {posts}."
+            ).format(**meta)
+        else:
+            self.message = _(
+                "Checked {processed} of {total} posts. Posts made private: {posts}."
+            ).format(**meta)
+        return delay
+
+    def _busy(self) -> bool:
+        waiting = self.metadata["waiting_on"]
+        if Post.objects.filter(pk__in=waiting, state="made_private").exists():
+            return True
+        retracting = Post.objects.filter(local=True, state="made_private")
+        if retracting[: self.RETRACTING_LIMIT].count() >= self.RETRACTING_LIMIT:
+            return True
+        untried = FanOut.objects.filter(
+            subject_post_id__in=waiting, state="new", state_next_attempt__isnull=True
+        )
+        return untried[: self.DELIVERY_BACKLOG].count() >= self.DELIVERY_BACKLOG
+
+    def _roots(self, model: type[Piece]):
+        return (
+            model.objects.filter(owner_id=self.user.identity.pk, local=True)
+            .exclude(visibility=VisibilityType.Private)
+            .order_by("pk")
+        )
+
+    def _pieces_step(self) -> bool:
+        """Returns whether any piece went private."""
+        meta = self.metadata
+        roots: list[Piece] = []
+        while len(roots) < self.PIECES_PER_STEP and meta["model"] < len(
+            self.ROOT_MODELS
+        ):
+            model = self.ROOT_MODELS[meta["model"]]
+            batch = list(
+                self._roots(model).filter(pk__gt=meta["cursor"])[
+                    : self.PIECES_PER_STEP - len(roots)
+                ]
+            )
+            if not batch:
+                meta.update(model=meta["model"] + 1, cursor=0)
+                continue
+            meta["cursor"] = batch[-1].pk
+            meta["processed"] += len(batch)
+            # a comment or rating of a mark follows the mark
+            roots += [p for p in batch if p.private_root() is p]
+        changed: list[Piece] = []
+        for root in roots:
+            post_ids = root.private_post_ids()
+            newest = (
+                Post.objects.filter(pk__in=post_ids)
+                .exclude(state__in=_GONE)
+                .aggregate(Max("published"))["published__max"]
+            )
+            # a newer post keeps the piece public; the posts phase narrows
+            # its older ones
+            if (newest or root.created_time) >= self.cutoff:
+                continue
+            went_private, narrowed = root.make_private(batch=True)
+            if went_private:
+                changed.append(root)
+            # a post skipped here is older than the cutoff, so the posts
+            # phase tries it again and counts it then
+            self._count(set(), narrowed)
+        if changed:
+            meta["pieces"] += len(changed)
+            self._sync_changed(changed)
+        return bool(changed)
+
+    def _candidates(self):
+        return (
+            Post.objects.filter(
+                author_id=self.user.identity.pk, local=True, published__lt=self.cutoff
+            )
+            .exclude(visibility=Takahe.Visibilities.mentioned)
+            .exclude(state__in=_GONE)
+        )
+
+    def _posts_step(self) -> bool:
+        """Narrow the posts left, except the latest post of a public piece.
+        Returns False when none are left."""
+        meta = self.metadata
+        batch = list(
+            self._candidates()
+            .filter(pk__gt=meta["cursor"])
+            .order_by("pk")
+            .values_list("pk", flat=True)[: self.POSTS_PER_STEP]
+        )
+        if not batch:
+            return False
+        meta["cursor"] = batch[-1]
+        meta["processed"] += len(batch)
+        piece_ids = PiecePost.objects.filter(post_id__in=batch).values_list(
+            "piece_id", flat=True
+        )
+        public = [
+            p.pk
+            for p in Piece.objects.filter(pk__in=set(piece_ids))
+            if p.visibility != VisibilityType.Private
+        ]
+        kept = set(
+            PiecePost.objects.filter(piece_id__in=public)
+            .order_by("piece_id", "-pk")
+            .distinct("piece_id")
+            .values_list("post_id", flat=True)
+        )
+        attempt = {pk for pk in batch if pk not in kept}
+        self._count(attempt, narrow_posts(self.user.identity.pk, attempt))
+        return True
+
+    def _count(self, attempt: set[int], narrowed: list[int]) -> None:
+        self.metadata["posts"] += len(narrowed)
+        self.metadata["skipped"] += len(attempt - set(narrowed))
+        self.metadata["waiting_on"] = [*self.metadata["waiting_on"], *narrowed]
+
+    def _sync_changed(self, pieces: list[Piece]) -> None:
+        index = JournalIndex.instance()
+        docs = {p.pk: doc for p in pieces if (doc := index.piece_to_doc(p))}
+        if docs:
+            try:
+                index.delete_by_piece(list(docs))
+                index.replace_docs(list(docs.values()))
+            except Exception as e:
+                logger.error(f"{self} indexing error {e}")
+        user_id = self.user.pk
+        if has_active_webhook(user_id):
+            changes = [p.to_webhook_change("update") for p in pieces if p.webhook_event]
+            if changes:
+                dispatch_webhook(user_id, self.user.identity.handle, changes)
