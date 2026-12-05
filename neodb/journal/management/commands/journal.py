@@ -13,12 +13,14 @@ from tqdm import tqdm
 from catalog.models import Item
 from common.management.base import SiteCommand
 from journal.exporters.ndjson import NdjsonExporter
+from journal.jobs.index_catchup import (
+    INDEXABLE_PIECE_CLASSES,
+    catchup_journal_index,
+)
 from journal.models import (
-    Article,
     Collection,
     Comment,
     Content,
-    Note,
     Piece,
     PiecePost,
     Review,
@@ -59,18 +61,6 @@ idx-sync:       add missing docs and delete stale docs for each local
 """
 
 _DELETED_POST_STATES = ["deleted", "deleted_fanned_out"]
-
-# Piece classes whose to_indexable_doc() may produce a doc of its own; the
-# others (Rating, Tag, TagMember, Shelf, CollectionMember, FeaturedCollection,
-# Debris) always return {} and are never indexed individually.
-_INDEXABLE_PIECE_CLASSES: list[type[Piece]] = [
-    ShelfMember,
-    Comment,
-    Review,
-    Collection,
-    Note,
-    Article,
-]
 
 _SYNC_DELETE_CHUNK = 200
 
@@ -272,27 +262,14 @@ class Command(SiteCommand):
             self.stdout.write(self.style.ERROR("--hour parameter is required"))
             return
         cutoff_time = timezone.now() - timedelta(hours=hours)
-        model_classes = _INDEXABLE_PIECE_CLASSES
-        for model_cls in model_classes:
-            items = model_cls.objects.filter(edited_time__gte=cutoff_time).order_by(
-                "pk"
+        self.stdout.write(f"Updating pieces edited since {cutoff_time}")
+        with tqdm(desc="Updating index") as pbar:
+            r = catchup_journal_index(
+                cutoff_time,
+                batch_size=self.batch_size,
+                progress=lambda name, n: (pbar.set_description(name), pbar.update(n)),
             )
-            count = items.count()
-            self.stdout.write(
-                f"{count} {model_cls.__name__}(s) edited since {cutoff_time}"
-            )
-            with tqdm(total=count, desc=f"Updating {model_cls.__name__}") as pbar:
-                for item in items.iterator():
-                    try:
-                        item.update_index()
-                        pbar.set_description(f"Updated {model_cls.__name__}: {item.pk}")
-                    except Exception as e:
-                        self.stdout.write(
-                            self.style.ERROR(
-                                f"Error updating index for {model_cls.__name__} {item.pk}: {e}"
-                            )
-                        )
-                    pbar.update(1)
+        self.stdout.write(f"{r.summary()} updated.")
 
     def expected_index_docs(
         self, identity_id: int, remote: bool = False
@@ -320,7 +297,7 @@ class Command(SiteCommand):
         piece_ids: set[int] = set()
         # piece_id -> (piece_post_pk, post_id) of the latest linked post
         latest_pps: dict[int, tuple[int, int]] = {}
-        for cls in _INDEXABLE_PIECE_CLASSES:
+        for cls in INDEXABLE_PIECE_CLASSES:
             pieces = cls.objects.filter(owner_id=identity_id, local=not remote)
             if cls is Comment:
                 # comment with a sibling mark is indexed within its ShelfMember doc
@@ -399,7 +376,7 @@ class Command(SiteCommand):
             # outlive their pieces); enumerating every known remote
             # identity instead would be pointlessly slow
             candidate_ids: set[int] = set()
-            for cls in _INDEXABLE_PIECE_CLASSES:
+            for cls in INDEXABLE_PIECE_CLASSES:
                 candidate_ids.update(
                     cls.objects.filter(local=False)
                     .values_list("owner_id", flat=True)

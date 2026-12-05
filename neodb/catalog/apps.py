@@ -15,6 +15,7 @@ class CatalogConfig(AppConfig):
         from catalog.jobs import (  # noqa
             BuildItemSimilarity,
             BuildUserRecommendations,
+            CatalogIndexCatchup,
             CatalogStats,
             DiscoverGenerator,
             PodcastUpdater,

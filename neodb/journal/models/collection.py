@@ -131,6 +131,7 @@ class Collection(List[CollectionMember]):
     class Meta:
         indexes = [
             models.Index(fields=["remote_id"], name="collection_remote_id_idx"),
+            models.Index(fields=["edited_time"], name="collection_edited_time_idx"),
         ]
 
     def __str__(self):

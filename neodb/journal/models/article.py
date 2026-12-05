@@ -153,6 +153,7 @@ class Article(Piece):
         indexes = [
             models.Index(fields=["owner", "created_time"]),
             models.Index(fields=["remote_id"], name="article_remote_id_idx"),
+            models.Index(fields=["edited_time"], name="article_edited_time_idx"),
         ]
 
     def __str__(self):

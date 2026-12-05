@@ -3,7 +3,7 @@ import re
 from functools import cached_property
 from json import JSONDecodeError
 from time import sleep
-from typing import Iterable, List, Self, Sequence, cast
+from typing import Iterable, List, Mapping, Self, Sequence, cast
 
 import httpx
 from django.conf import settings
@@ -255,23 +255,30 @@ class Index:
         return cls._instance
 
     @classmethod
-    def get_client(cls, for_write: bool = False) -> Client:
+    def get_client(
+        cls, for_write: bool = False, num_retries: int | None = None
+    ) -> Client:
         # Reads are on the request path, so they must never retry: on a timeout
         # the client retries the identical (slow) query immediately with no
         # backoff, turning one slow search into a burst of consecutive HTTP
         # calls that both stalls the page and piles load onto an already-slow
         # Typesense. Writes run in background jobs where
         # durability matters more than latency, so they retry a couple of times.
-        return Client(
-            {
-                **settings.TYPESENSE_CONNECTION,
-                "num_retries": 2 if for_write else 0,
-            }
-        )
+        if num_retries is None:
+            num_retries = 2 if for_write else 0
+        return Client({**settings.TYPESENSE_CONNECTION, "num_retries": num_retries})
 
-    def __init__(self):
+    # writes that Typesense did not take, other than rejected docs; replace
+    # and delete swallow their errors, so a caller that needs to know
+    # whether a batch reached the index compares this before and after
+    write_failures: int = 0
+
+    def __init__(self, write_retries: int | None = None):
+        """``write_retries``: for a caller that retries a failed write itself;
+        a retried import of a big batch that timed out lands on Typesense
+        again while it still applies the first one."""
         self._read_client = self.get_client()
-        self._write_client = self.get_client(for_write=True)
+        self._write_client = self.get_client(for_write=True, num_retries=write_retries)
 
     def _get_collection(self, for_write=False) -> Collection:
         collection_id = self.name + ("_write" if for_write else "_read")
@@ -302,11 +309,37 @@ class Index:
         return schema  # type: ignore
 
     def _record_error(self, op: str, reason: str = "error", value: int = 1) -> None:
+        if op in ("replace", "insert", "delete", "patch") and reason != "rejected":
+            self.write_failures += value
         sentry_count(
             "search.error",
             value,
             attributes={"index": self.name, "op": op, "reason": reason},
         )
+
+    def _record_import_failures(
+        self, op: str, results: Iterable[Mapping[str, object]]
+    ) -> None:
+        """Count the docs an import did not take, by whether a retry may help.
+
+        A doc refused with a 4xx code (other than 429) would be refused
+        again, so it is "rejected". A 5xx or 429 code means Typesense could
+        not take the doc now (for example storage trouble or lagging), so it
+        counts in write_failures like a failed request.
+        """
+        rejected = unavailable = 0
+        for r in results:
+            if not r.get("error"):
+                continue
+            code = r.get("code")
+            if isinstance(code, int) and (code >= 500 or code == 429):
+                unavailable += 1
+            else:
+                rejected += 1
+        if rejected:
+            self._record_error(op, "rejected", rejected)
+        if unavailable:
+            self._record_error(op, "unavailable", unavailable)
 
     def check(self) -> CollectionSchema:
         if not self._read_client.operations.is_healthy():
@@ -371,10 +404,9 @@ class Index:
                     logger.error(f"Typesense: {r}")
             else:
                 c += 1
-        if c < len(docs):
-            # Partial failure: the call returned 2xx but some docs were rejected,
-            # so it is invisible unless counted separately.
-            self._record_error("replace", "rejected", len(docs) - c)
+        # Partial failure: the call returned 2xx but some docs failed, so it is
+        # invisible unless counted separately.
+        self._record_import_failures("replace", rs)
         return c
 
     def insert_docs(self, docs: List[dict]) -> int:
@@ -395,8 +427,7 @@ class Index:
                     logger.error(f"Typesense: {r}")
             else:
                 c += 1
-        if c < len(docs):
-            self._record_error("insert", "rejected", len(docs) - c)
+        self._record_import_failures("insert", rs)
         return c
 
     def delete_docs(self, field: str, values: Iterable[int | str] | int | str) -> int:
