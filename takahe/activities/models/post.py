@@ -2009,7 +2009,17 @@ class Post(StatorModel):
             ):
                 url = data["id"]
             post.url = url
-            if post.type == cls.Types.question:
+            if (
+                "_:relatedWith" in data
+                and "relatedWith" not in data
+                and isinstance(post.type_data, dict)
+                and "relatedWith" in (post.type_data.get("object") or {})
+            ):
+                # A relayed copy whose pieces fall outside the signed graph
+                # keeps the stored ones until the origin refresh replaces
+                # them, so a removal meanwhile still cleans them up in NeoDB.
+                pass
+            elif post.type == cls.Types.question:
                 post.type_data = PostTypeData(root=data).root
                 if not post.local and isinstance(post.type_data, QuestionData):
                     # Fresh data from the origin counts as a fetch, so

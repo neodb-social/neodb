@@ -587,7 +587,7 @@ def test_relayed_create_without_signed_pieces_queues_origin_fetch(
 
 
 @pytest.mark.django_db
-def test_origin_fetch_restores_pieces_a_relayed_copy_dropped(
+def test_relayed_copy_keeps_stored_pieces_until_origin_fetch(
     remote_identity: Identity, config_system, monkeypatch, httpx_mock: HTTPXMock
 ):
     jobs = _capture_neodb_jobs(monkeypatch)
@@ -598,7 +598,7 @@ def test_origin_fetch_restores_pieces_a_relayed_copy_dropped(
     # a relay delivers the same Create again
     Post.handle_create_ap(_activity("Create", _relayed(obj)))
     post = Post.objects.get(object_uri=obj["id"])
-    assert post.type_data is None
+    assert post.type_data["object"]["relatedWith"] == [_STATUS_AP]
     refresh = InboxMessage.objects.get(message__object__type="RefreshPost")
 
     httpx_mock.add_response(
@@ -625,10 +625,34 @@ def test_relayed_update_without_signed_pieces_queues_origin_fetch(
     obj = _direct(remote_identity)
     Post.by_ap(dict(obj), create=True)
 
-    edited = _relayed({**obj, "updated": "2024-01-02T00:00:00+00:00"})
+    edited = _relayed(
+        {**obj, "content": "<p>edited</p>", "updated": "2024-01-02T00:00:00+00:00"}
+    )
     Post.handle_update_ap(_activity("Update", edited))
 
+    post = Post.objects.get(object_uri=obj["id"])
+    assert "edited" in post.content
+    assert post.type_data["object"]["relatedWith"] == [_STATUS_AP]
     assert _origin_refreshes() == [obj["id"]]
+
+
+@pytest.mark.django_db
+def test_origin_gone_after_relayed_copy_still_cleans_up_pieces(
+    remote_identity: Identity, config_system, monkeypatch, httpx_mock: HTTPXMock
+):
+    jobs = _capture_neodb_jobs(monkeypatch)
+    obj = _direct(remote_identity)
+    Post.handle_create_ap(_activity("Create", obj))
+    post_pk = Post.objects.get(object_uri=obj["id"]).pk
+    Post.handle_create_ap(_activity("Create", _relayed(obj)))
+    refresh = InboxMessage.objects.get(message__object__type="RefreshPost")
+    httpx_mock.add_response(url=obj["id"], status_code=410)
+    jobs.clear()
+
+    assert InboxMessageStates.handle_received(refresh) == InboxMessageStates.processed
+
+    assert not Post.objects.filter(object_uri=obj["id"]).exists()
+    assert [a[:2] for a in jobs] == [("takahe.ap_handlers.post_deleted", post_pk)]
 
 
 @pytest.mark.django_db
