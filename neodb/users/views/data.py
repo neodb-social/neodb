@@ -716,8 +716,17 @@ def _crosspost_reauth_url(user, platform: str) -> str | None:
     return None
 
 
+def _prepare_crosspost_row(user, retry: CrosspostRetry):
+    retry.reauth_url = _crosspost_reauth_url(user, retry.platform)
+    retry.platform_name = (
+        "Misskey"
+        if retry.platform == "mastodon" and user.mastodon and user.mastodon.is_misskey
+        else retry.platform.title()
+    )
+
+
 def _render_crosspost_row(request, retry: CrosspostRetry):
-    retry.reauth_url = _crosspost_reauth_url(request.user, retry.platform)
+    _prepare_crosspost_row(request.user, retry)
     return render(request, "users/_crosspost_row.html", {"retry": retry})
 
 
@@ -741,7 +750,7 @@ def crossposts(request):
             item_id = getattr(piece, "item_id", None)
             if item_id in items:
                 setattr(piece, "item", items[item_id])
-        retry.reauth_url = _crosspost_reauth_url(request.user, retry.platform)
+        _prepare_crosspost_row(request.user, retry)
     return render(
         request,
         "users/crossposts.html",

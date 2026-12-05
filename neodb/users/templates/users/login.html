@@ -17,6 +17,7 @@
     <meta property="og:url" content="{{ site_url }}">
     <meta property="og:image" content="{{ site_logo }}">
     <meta property="og:site_name" content="{{ site_name }}">
+    <link rel="redirect_uri" href="{% url 'mastodon:oauth' %}">
     <title>{{ site_name }} - {% trans "Register" %} / {% trans "Login" %}</title>
     {% include "common_libs.html" %}
     <meta name="robots" content="noindex">
@@ -37,8 +38,9 @@
   </head>
   <body>
     <article>
-      <header>
-        <img src="{{ site_logo }}" class="logo" alt="{% trans 'Logo' %}">
+      <header class="h-app">
+        <a class="u-url p-name" href="{% url 'users:login' %}" hidden>{{ site_name }}</a>
+        <img src="{{ site_logo }}" class="logo u-logo" alt="{% trans 'Logo' %}">
       </header>
       <div>
         {% if request.user.is_authenticated %}
@@ -67,7 +69,7 @@
                       class="platform outline"
                       _="on click add .outline to .platform then remove .outline from me then hide <form/> then show #login-mastodon"
                       id="platform-mastodon"
-                      title="{% trans "Fediverse (Mastodon)" %}">
+                      title="{% trans "Fediverse" %} (Mastodon / Misskey)">
                 <svg viewBox="0 0 25.400003 25.39999"
                      version="1.1"
                      xml:space="preserve"
@@ -166,7 +168,7 @@
               <altcha-widget class="login-proof" challenge="{% url 'users:login_proof' %}?method=mastodon{{ login_proof_next }}" auto="onsubmit" display="invisible" name="altcha" workers="2"></altcha-widget>
               <small class="login-proof-status" role="status" aria-live="polite"></small>
               <small>
-                {% blocktrans %}If you don't have a <a href="https://joinmastodon.org/servers" target="_blank">Fediverse (Mastodon) account</a> yet, you may register or login with Email first, and link it with Fediverse (Mastodon) later in account settings.{% endblocktrans %}
+                {% blocktrans %}You can also register with email first and link a <a href="https://joinmastodon.org/servers" target="_blank">Mastodon</a> or <a href="https://misskey-hub.net/servers/" target="_blank">Misskey</a> account later in account settings.{% endblocktrans %}
               </small>
             </form>
           {% endif %}

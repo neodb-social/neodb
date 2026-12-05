@@ -5,7 +5,9 @@ from django.db.models import Q
 from django.utils import timezone
 
 from common.models import BaseJob, JobManager
+from mastodon import withdrawals
 from mastodon.models import MastodonApplication, detect_server_info
+from mastodon.models.mastodon import supports_misskey_oauth
 
 logger = logging.getLogger(__name__)
 
@@ -32,8 +34,12 @@ class MastodonSiteCheck(BaseJob):
             count_checked += 1
             try:
                 api_domain = site.api_domain or site.domain_name
-                domain, api_domain, v = detect_server_info(api_domain)
-                site.server_version = v
+                if site.is_misskey:
+                    if not supports_misskey_oauth(api_domain):
+                        raise ValueError("Misskey OAuth discovery failed")
+                else:
+                    domain, api_domain, v = detect_server_info(api_domain)
+                    site.server_version = v
             except Exception as e:
                 logger.warning(
                     f"Failed to detect server info for {site.domain_name}/{site.api_domain}",
@@ -54,7 +60,8 @@ class MastodonSiteCheck(BaseJob):
             else:
                 site.last_reachable_date = timezone.now()
                 try:
-                    site.detect_configurations()
+                    if not site.is_misskey:
+                        site.detect_configurations()
                 except Exception as e:
                     logger.warning(
                         f"Failed to detect configurations for {site.domain_name}",
@@ -85,3 +92,13 @@ class MastodonSiteCheck(BaseJob):
         logger.info(
             f"Mastodon Site Check finished, {count_checked} checked, {count_unreachable} unreachable, {count_disabled} disabled, {count_refreshed} refreshed."
         )
+
+
+@JobManager.register
+class RetryMisskeyNoteDeletions(BaseJob):
+    @classmethod
+    def get_interval(cls) -> timedelta:
+        return timedelta(minutes=5)
+
+    def run(self):
+        withdrawals.retry_due()

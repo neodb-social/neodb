@@ -428,6 +428,19 @@ class Mark:
 
         if self.shelfmember and last_shelf_type == shelf_type and not again:
             log_entry = self.shelfmember.ensure_log_entry()
+            if metadata is not None:
+                metadata = {
+                    **{
+                        k: v
+                        for k, v in metadata.items()
+                        if not k.startswith(_CROSSPOST_ID_PREFIXES)
+                    },
+                    **{
+                        k: v
+                        for k, v in self.shelfmember.metadata.items()
+                        if k.startswith(_CROSSPOST_ID_PREFIXES)
+                    },
+                }
             if metadata is not None and metadata != self.shelfmember.metadata:
                 self.shelfmember.metadata = metadata
                 shelfmember_changed = True
@@ -440,7 +453,8 @@ class Mark:
                 self.shelfmember.created_time = created_time
                 log_entry.timestamp = created_time
                 try:
-                    log_entry.save(update_fields=["timestamp"])
+                    with transaction.atomic():
+                        log_entry.save(update_fields=["timestamp"])
                 except IntegrityError:
                     dup_log = (
                         ShelfLogEntry.objects.filter(
@@ -664,6 +678,7 @@ class Mark:
         shelfmember.sync_to_webhooks("update")
         return log_entry
 
+    @transaction.atomic
     def update(
         self,
         shelf_type: ShelfType | None,
@@ -685,6 +700,12 @@ class Mark:
         current one becomes the mark, with a post of its own; an earlier one
         is added to the history only, and the rest is saved as an edit.
         """
+        # A Mark may have cached this row before a crosspost replaced its ID.
+        self.shelfmember = (
+            ShelfMember.objects.select_for_update()
+            .filter(owner=self.owner, item=self.item)
+            .first()
+        )
         if created_time and created_time >= timezone.now():
             created_time = None
         normalized_visibility = self.visibility if visibility is None else visibility

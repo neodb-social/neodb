@@ -626,6 +626,7 @@ class TestMastodonApplicationRegistration:
         assert [call.args[0] for call in get.call_args_list] == [
             "https://mastodon.online/api/v1/instance"
         ]
+        assert not app.is_misskey
         app.refresh_from_db()
         assert app.domain_name == "mastodon.online"
         assert app.api_domain == "mastodon.online"

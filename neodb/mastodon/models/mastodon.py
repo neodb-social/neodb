@@ -1,4 +1,6 @@
+import base64
 import functools
+import hashlib
 import logging
 import random
 import re
@@ -6,10 +8,11 @@ import secrets
 import string
 import typing
 from enum import StrEnum
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, urlencode, urlparse
 
 import django_rq
 import requests
+from redis.exceptions import RedisError
 from django.conf import settings
 from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, RequestAborted
@@ -18,13 +21,19 @@ from django.db.models import Count
 from django.http import HttpRequest
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.html import escape
 
 # from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy as _
 
+from user_messages import api as messages
+
 from common.models import SiteConfig, jsondata
 from common.sentry import count as sentry_count
 from common.validators import is_valid_url
+from mastodon import withdrawals
+from mastodon.http import delete, get, post, put
+from mastodon.misskey import MisskeyClient, misskey_scope
 from takahe.utils import Takahe
 
 from .common import SocialAccount
@@ -43,19 +52,6 @@ class TootVisibilityEnum(StrEnum):
     UNLISTED = "unlisted"
 
 
-def _request(method: str, url: str, **kwargs: typing.Any) -> requests.Response:
-    # resolved at call time so a runtime SiteConfig change applies at once
-    kwargs.setdefault("timeout", SiteConfig.system.mastodon_timeout)
-    # is_valid_url vets only the first URL; a redirect could point anywhere,
-    # so a 3xx is returned to the caller, which treats it as a failure
-    kwargs["allow_redirects"] = False
-    return requests.request(method, url, **kwargs)
-
-
-get = functools.partial(_request, "get")
-put = functools.partial(_request, "put")
-post = functools.partial(_request, "post")
-delete = functools.partial(_request, "delete")
 _sites_cache_key = "login_sites"
 
 # See https://docs.joinmastodon.org/methods/accounts/
@@ -442,6 +438,32 @@ def _domain_delegates_to(domain: str, login_domain: str) -> bool:
     return False
 
 
+class UnsupportedMastodonAPI(ValueError):
+    """The remote endpoint does not implement the Mastodon API."""
+
+
+def supports_misskey_oauth(domain: str) -> bool:
+    origin = f"https://{domain}"
+    url = origin + "/.well-known/oauth-authorization-server"
+    if not is_valid_url(url) or urlparse(url).hostname != domain:
+        return False
+    try:
+        response = get(url, headers={"User-Agent": USER_AGENT})
+        if response.status_code != 200:
+            return False
+        meta = response.json()
+        return (
+            isinstance(meta, dict)
+            and meta.get("issuer") in (origin, origin + "/")
+            and meta.get("authorization_endpoint") == origin + API_OAUTH_AUTHORIZE
+            and meta.get("token_endpoint") == origin + API_OBTAIN_TOKEN
+            and "read:account" in (meta.get("scopes_supported") or [])
+            and "S256" in (meta.get("code_challenge_methods_supported") or [])
+        )
+    except requests.RequestException, ValueError, TypeError:
+        return False
+
+
 def detect_server_info(login_domain: str) -> tuple[str, str, str]:
     url = f"https://{login_domain}/api/v1/instance"
     if not is_valid_url(url):
@@ -454,18 +476,23 @@ def detect_server_info(login_domain: str) -> tuple[str, str, str]:
         raise Exception(f"Error connecting to instance {login_domain}")
     if response.status_code != 200:
         logger.warning(f"Error in response from {login_domain} {response.status_code}")
-        raise Exception(
-            f"Instance {login_domain} returned error code {response.status_code}"
-        )
+        message = f"Instance {login_domain} returned error code {response.status_code}"
+        if response.status_code in (404, 405, 501):
+            raise UnsupportedMastodonAPI(message)
+        raise ValueError(message)
     try:
         j = response.json()
         domain = j["uri"].lower().split("//")[-1].split("/")[0]
-    except Exception as e:
+        server_version = j["version"]
+        if not domain or not isinstance(server_version, str):
+            raise ValueError("Invalid instance metadata")
+    except (ValueError, KeyError, TypeError, AttributeError) as e:
         logger.warning(
-            f"Error pasring response from {login_domain}", extra={"exception": e}
+            f"Error parsing response from {login_domain}", extra={"exception": e}
         )
-        raise Exception(f"Instance {login_domain} returned invalid data")
-    server_version = j["version"]
+        raise UnsupportedMastodonAPI(
+            f"Instance {login_domain} returned invalid data"
+        ) from e
     api_domain = domain
     if domain != login_domain:
         url = f"https://{domain}/api/v1/instance"
@@ -529,27 +556,38 @@ def verify_client(mast_app) -> bool | None:
 def obtain_token(site, code, request):
     """Returns token if success else None."""
     mast_app = MastodonApplication.objects.get(domain_name=site)
-    redirect_uri = request.build_absolute_uri(reverse("mastodon:oauth"))
+    verifier = request.session.pop("misskey_code_verifier", None)
     payload = {
-        "client_id": mast_app.client_id,
-        "client_secret": mast_app.client_secret,
-        "redirect_uri": redirect_uri,
-        "scope": _get_scopes(mast_app.server_version),
+        "redirect_uri": request.build_absolute_uri(reverse("mastodon:oauth")),
         "grant_type": "authorization_code",
         "code": code,
     }
-    headers = {"User-Agent": USER_AGENT}
-    auth = None
-    if mast_app.is_proxy:
-        url = "https://" + mast_app.proxy_to + API_OBTAIN_TOKEN
-    else:
-        url = (
-            "https://"
-            + (mast_app.api_domain or mast_app.domain_name)
-            + API_OBTAIN_TOKEN
+    domain = mast_app.api_domain or site
+    issuer = request.GET.get("iss")
+    if issuer and issuer.rstrip("/") != f"https://{domain}":
+        return None, None
+    if mast_app.is_misskey:
+        if not verifier or not is_valid_url(f"https://{domain}{API_OBTAIN_TOKEN}"):
+            return None, None
+        payload.update(
+            client_id=request.build_absolute_uri(reverse("users:login")),
+            scope=request.session.pop("misskey_scope", "read:account"),
+            code_verifier=verifier,
         )
+    else:
+        payload.update(
+            client_id=mast_app.client_id,
+            client_secret=mast_app.client_secret,
+            scope=_get_scopes(mast_app.server_version),
+        )
+    url = (
+        "https://"
+        + (mast_app.proxy_to if mast_app.is_proxy else domain)
+        + API_OBTAIN_TOKEN
+    )
+    headers = {"User-Agent": USER_AGENT}
     try:
-        response = post(url, data=payload, headers=headers, auth=auth)
+        response = post(url, data=payload, headers=headers)
     except Exception as e:
         logger.warning(f"Error {url} {e}")
         return None, None
@@ -560,9 +598,11 @@ def obtain_token(site, code, request):
     try:
         data = response.json()
     except ValueError as e:
-        logger.warning(f"Error {url} non-JSON response: {e} {response.content!r}")
+        logger.warning(f"Error {url} non-JSON response: {e}")
         return None, None
-    return data.get("access_token"), data.get("refresh_token", "")
+    if not isinstance(data, dict) or not isinstance(data.get("access_token"), str):
+        return None, None
+    return data["access_token"], data.get("refresh_token", "")
 
 
 def get_toot_visibility(visibility, user) -> TootVisibilityEnum:
@@ -582,7 +622,7 @@ def get_or_create_fediverse_application(login_domain: str):
     if not app:
         app = MastodonApplication.objects.filter(api_domain__iexact=domain).first()
     if app:
-        if _force_recreate_app(app.server_version):
+        if not app.is_misskey and _force_recreate_app(app.server_version):
             logger.warning(f"Force recreate app for {login_domain}")
             data = create_app(app.api_domain, app.server_version).json()
             app.app_id = data["id"]
@@ -596,6 +636,19 @@ def get_or_create_fediverse_application(login_domain: str):
         raise ValueError("Unsupported instance")
     if login_domain.lower() in settings.SITE_DOMAINS:
         raise ValueError("Unsupported instance")
+    try:
+        return _register_mastodon_application(login_domain)
+    except UnsupportedMastodonAPI:
+        if not supports_misskey_oauth(login_domain):
+            raise
+        app, _ = MastodonApplication.objects.get_or_create(
+            domain_name=login_domain,
+            defaults={"api_domain": login_domain, "is_misskey": True},
+        )
+        return app
+
+
+def _register_mastodon_application(login_domain):
     domain, api_domain, server_version = detect_server_info(login_domain)
     if (
         domain.lower() in settings.SITE_DOMAINS
@@ -609,50 +662,67 @@ def get_or_create_fediverse_application(login_domain: str):
         if app:
             return app
     response = create_app(api_domain, server_version)
-    if response.status_code != 200:
+    if response.status_code not in (200, 201):
         detail = _response_error(response)
         logger.error(
             f"Error creating app for {domain} on {api_domain}: {response.status_code} {detail}"
         )
         msg = f"Error creating app, code: {response.status_code}"
-        raise Exception(f"{msg} ({detail})" if detail else msg)
+        message = f"{msg} ({detail})" if detail else msg
+        if response.status_code in (400, 404, 405, 422, 501):
+            raise UnsupportedMastodonAPI(message)
+        raise ValueError(message)
     try:
         data = response.json()
-    except Exception:
-        logger.error(f"Error creating app for {domain}: unable to parse response")
-        raise Exception("Error creating app, invalid response")
-    app = MastodonApplication.objects.create(
+    except ValueError as e:
+        raise UnsupportedMastodonAPI("Error creating app, invalid response") from e
+    if not isinstance(data, dict) or not all(
+        data.get(k) for k in ("id", "client_id", "client_secret")
+    ):
+        raise UnsupportedMastodonAPI("Error creating app, invalid response")
+    app, created = MastodonApplication.objects.get_or_create(
         domain_name=domain.lower(),
-        api_domain=api_domain.lower(),
-        server_version=server_version,
-        app_id=data["id"],
-        client_id=data["client_id"],
-        client_secret=data["client_secret"],
-        vapid_key=data.get("vapid_key", ""),
+        defaults={
+            "api_domain": api_domain.lower(),
+            "server_version": server_version,
+            "app_id": data["id"],
+            "client_id": data["client_id"],
+            "client_secret": data["client_secret"],
+            "vapid_key": data.get("vapid_key", ""),
+        },
     )
-    if app.needs_application_vacuum_workaround:
+    if created and app.needs_application_vacuum_workaround:
         verify_client(app)
     return app
 
 
 def get_mastodon_login_url(app, login_domain, request):
-    url = request.build_absolute_uri(reverse("mastodon:oauth"))
-    scope = _get_scopes(app.server_version)
     state = secrets.token_urlsafe(32)
+    params = {
+        "redirect_uri": request.build_absolute_uri(reverse("mastodon:oauth")),
+        "response_type": "code",
+        "state": state,
+    }
+    if app.is_misskey:
+        verifier = secrets.token_urlsafe(48)
+        digest = hashlib.sha256(verifier.encode("ascii")).digest()
+        request.session["misskey_code_verifier"] = verifier
+        scope = misskey_scope(SiteConfig.system.mastodon_client_scope)
+        request.session["misskey_scope"] = scope
+        params.update(
+            client_id=request.build_absolute_uri(reverse("users:login")),
+            scope=scope,
+            code_challenge=base64.urlsafe_b64encode(digest)
+            .rstrip(b"=")
+            .decode("ascii"),
+            code_challenge_method="S256",
+        )
+    else:
+        request.session.pop("misskey_code_verifier", None)
+        request.session.pop("misskey_scope", None)
+        params.update(client_id=app.client_id, scope=_get_scopes(app.server_version))
     request.session["mastodon_oauth_state"] = state
-    return (
-        "https://"
-        + login_domain
-        + "/oauth/authorize?client_id="
-        + app.client_id
-        + "&scope="
-        + quote(scope)
-        + "&redirect_uri="
-        + url
-        + "&response_type=code"
-        + "&state="
-        + state
-    )
+    return f"https://{login_domain}{API_OAUTH_AUTHORIZE}?{urlencode(params)}"
 
 
 class MastodonApplication(models.Model):
@@ -671,6 +741,7 @@ class MastodonApplication(models.Model):
     )
     last_reachable_date = models.DateTimeField(null=True, default=None)
     disabled = models.BooleanField(default=False)
+    is_misskey = models.BooleanField(default=False)
     is_proxy = models.BooleanField(default=False, blank=True)
     proxy_to = models.CharField(max_length=100, blank=True, default="")
 
@@ -710,7 +781,7 @@ class MastodonApplication(models.Model):
 
     @property
     def mastodon_release(self) -> tuple[int, int, int] | None:
-        if "(compatible;" in self.server_version:
+        if self.is_misskey or "(compatible;" in self.server_version:
             return None
         match = re.match(r"([0-9]+)\.([0-9]+)\.([0-9]+)", self.server_version)
         return (int(match[1]), int(match[2]), int(match[3])) if match else None
@@ -790,9 +861,9 @@ class Mastodon:
             domain.strip().lower().split("//")[-1].split("/")[0].split("@")[-1]
         )
         app = get_or_create_fediverse_application(login_domain)
-        if app.api_domain and app.api_domain != app.domain_name:
-            login_domain = app.api_domain
-        login_url = get_mastodon_login_url(app, login_domain, request)
+        login_url = get_mastodon_login_url(
+            app, app.api_domain or app.domain_name, request
+        )
         request.session["mastodon_domain"] = app.domain_name
         return login_url
 
@@ -813,6 +884,9 @@ class Mastodon:
                     domain=mastodon_account.domain,
                 ).first()
                 if existing_account:
+                    if mastodon_account.is_misskey:
+                        # A reused handle does not prove ownership of the previous UID.
+                        return None
                     # this is only needed if server is Firefish
                     logger.warning(
                         f"USER ID CHANGED: {existing_account.uid} -> {mastodon_account.uid} for {existing_account.handle}"
@@ -830,6 +904,28 @@ class Mastodon:
             # for fresh account, ping them for convenience
             Takahe.fetch_remote_identity(mastodon_account.handle)
             return mastodon_account
+
+
+def _misskey_profile(user, domain):
+    if not isinstance(user, dict) or user.get("host") is not None:
+        return None
+    uid = user.get("id")
+    username = user.get("username")
+    if not isinstance(uid, str) or not uid or len(uid) > 255:
+        return None
+    if not isinstance(username, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", username):
+        return None
+    return {
+        "id": uid,
+        "username": username,
+        "display_name": user.get("name") or username,
+        "avatar": user.get("avatarUrl") or "",
+        "locked": user.get("isLocked"),
+        "note": str(escape(user.get("description") or "")),
+        "url": f"https://{domain}/@{username}",
+        "created_at": user.get("createdAt"),
+        "muted_instances": user.get("mutedInstances") or [],
+    }
 
 
 class MastodonAccount(SocialAccount):
@@ -869,15 +965,26 @@ class MastodonAccount(SocialAccount):
             logger.warning(f"Error webfinger {acct}")
             return None
 
+    @functools.cached_property
+    def _application(self) -> MastodonApplication | None:
+        return MastodonApplication.objects.filter(domain_name=self.domain).first()
+
     @property
     def application(self) -> MastodonApplication | None:
-        app = MastodonApplication.objects.filter(domain_name=self.domain).first()
-        return app
+        return self._application
+
+    @property
+    def is_misskey(self) -> bool:
+        return bool(self._application and self._application.is_misskey)
 
     @functools.cached_property
     def _api_domain(self) -> str:
         app = self.application
-        return app.api_domain if app else self.domain
+        return app.api_domain if app and app.api_domain else self.domain
+
+    @property
+    def _misskey(self) -> MisskeyClient:
+        return MisskeyClient(self._api_domain, self.access_token or "")
 
     def rating_to_emoji(self, rating_grade: int | None) -> str:
         from journal.models.renderers import render_rating
@@ -931,6 +1038,21 @@ class MastodonAccount(SocialAccount):
 
     def verify_account(self):
         try:
+            if self.is_misskey:
+                url = f"https://{self._api_domain}/api/i"
+                if not is_valid_url(url):
+                    return -1, None
+                response = post(
+                    url,
+                    json={},
+                    headers={
+                        "User-Agent": USER_AGENT,
+                        "Authorization": f"Bearer {self.access_token}",
+                    },
+                )
+                if response.status_code != 200:
+                    return response.status_code, None
+                return 200, _misskey_profile(response.json(), self.domain)
             response = self._get("/api/v1/accounts/verify_credentials")
             return response.status_code, (
                 response.json() if response.status_code == 200 else None
@@ -1012,11 +1134,24 @@ class MastodonAccount(SocialAccount):
         return True
 
     def refresh_graph(self, save=True):
-        self.followers = self.get_related_accounts("followers")
-        self.following = self.get_related_accounts("following")
-        self.mutes = self.get_related_accounts("mutes")
-        self.blocks = self.get_related_accounts("blocks")
-        self.domain_blocks = self.get_related_accounts("domain_blocks")
+        if self.is_misskey:
+            try:
+                graph = self._misskey.relationships(self.uid, self.domain)
+            except (RequestAborted, PermissionDenied) as exc:
+                logger.warning(
+                    "Unable to refresh Misskey relationships for %s: %s", self, exc
+                )
+                return False
+            # Commit only a complete snapshot, including when a later page fails.
+            for field, handles in graph.items():
+                setattr(self, field, handles)
+            self.domain_blocks = []
+        else:
+            self.followers = self.get_related_accounts("followers")
+            self.following = self.get_related_accounts("following")
+            self.mutes = self.get_related_accounts("mutes")
+            self.blocks = self.get_related_accounts("blocks")
+            self.domain_blocks = self.get_related_accounts("domain_blocks")
         if save:
             self.save_fields(
                 "followers", "following", "mutes", "blocks", "domain_blocks"
@@ -1025,7 +1160,7 @@ class MastodonAccount(SocialAccount):
 
     def sync_graph(self):
         if not self.pk:
-            return 0  # disconnected mid-sync; the in-memory graph is stale
+            return 0
         c = 0
 
         def get_identity_ids(accts: list):
@@ -1060,6 +1195,13 @@ class MastodonAccount(SocialAccount):
             c += 1
 
         mute_targets = get_identity_ids(self.mutes)
+        if (
+            self.is_misskey
+            and (domains := self.account_data.get("muted_instances"))
+            and "read:mutes"
+            in misskey_scope(SiteConfig.system.mastodon_client_scope).split()
+        ):
+            mute_targets |= get_identity_ids_in_domains(domains)
         already_muting = Takahe.get_existing_muting_ids(me, mute_targets)
         for target_identity in mute_targets - already_muting:
             Takahe.mute(me, target_identity)
@@ -1068,17 +1210,73 @@ class MastodonAccount(SocialAccount):
         return c
 
     def boost(self, post_url: str) -> tuple[bool, str]:
+        if self.is_misskey:
+            try:
+                assert self.user is not None
+                self._misskey.renote(
+                    post_url, self.uid, self.user.preference.post_public_mode
+                )
+            except RequestAborted as exc:
+                logger.warning("Misskey renote on %s failed: %s", self.domain, exc)
+                sentry_count("crosspost.failure", attributes=_BOOST_METRIC_ATTRS)
+                return False, str(exc)
+            sentry_count("crosspost.success", attributes=_BOOST_METRIC_ATTRS)
+            return True, ""
         return boost_toot(self._api_domain, self.access_token, post_url)
 
+    @staticmethod
+    def _boost_linked_post(account_pk, owner_pk, post_url: str):
+        # Fetch the current grant. The account may have been refreshed or
+        # unlinked since the share was requested.
+        account = MastodonAccount.objects.filter(
+            pk=account_pk, user_id=owner_pk
+        ).first()
+        if not account or not account.user:
+            return
+        try:
+            boosted, _reason = account.boost(post_url)
+        except PermissionDenied:
+            messages.error(
+                account.user,
+                _(
+                    "Reconnect your Fediverse account, then share this post again: {url}"
+                ).format(url=post_url),
+                meta={"url": account.get_reauthorize_url()},
+            )
+            return
+        if not boosted:
+            messages.error(
+                account.user, _("Your Fediverse account could not boost a recent post.")
+            )
+
     def boost_later(self, post_url: str):
+        if self.is_misskey:
+            if self.user:
+                django_rq.get_queue("fetch").enqueue(
+                    self._boost_linked_post, self.pk, self.user.pk, post_url
+                )
+            return
         django_rq.get_queue("fetch").enqueue(
             boost_toot, self._api_domain, self.access_token, post_url
         )
 
+    @property
+    def withdrawal_key(self):
+        assert self.user is not None
+        return [self.user.pk, self.domain, self.uid]
+
     def delete_post(self, post_id: str):
+        if self.is_misskey:
+            transaction.on_commit(
+                functools.partial(withdrawals.schedule, self.withdrawal_key, post_id)
+            )
+            return
         delete_toot(self._api_domain, self.access_token, post_id)
 
     def delete_post_later(self, post_id: str):
+        if self.is_misskey:
+            django_rq.get_queue("fetch").enqueue(self.delete_post, post_id)
+            return
         django_rq.get_queue("fetch").enqueue(
             delete_toot, self._api_domain, self.access_token, post_id
         )
@@ -1094,6 +1292,8 @@ class MastodonAccount(SocialAccount):
         attachments: list = [],
         obj: "Item | Content | None" = None,
         rating: int | None = None,
+        *,
+        piece_id: int | None = None,
     ) -> dict:
         v = get_toot_visibility(visibility, self.user)
         text = (
@@ -1101,6 +1301,47 @@ class MastodonAccount(SocialAccount):
             .replace("##obj_link_if_plain##", obj.absolute_url + "\n" if obj else "")
             .replace("##obj##", obj.display_title if obj else "")
         )
+        if self.is_misskey:
+            assert self.user is not None
+            if update_id and piece_id is not None:
+                # Prepare the old ID before the remote write. The worker checks
+                # the committed piece even if the publishing process stops.
+                withdrawals.schedule(self.withdrawal_key, update_id, piece_id)
+            note = self._misskey.publish(
+                text,
+                v,
+                reply_id=reply_to_id,
+                cw=spoiler_text,
+                sensitive=sensitive,
+                attachments=attachments,
+                local_only=self.user.preference.post_public_mode == 4
+                and visibility == 0,
+            )
+            if piece_id is not None:
+                # A DB rollback can also orphan a freshly created remote note.
+                try:
+                    withdrawals.schedule(self.withdrawal_key, note["id"], piece_id)
+                except RedisError:
+                    # If compensation also fails, return the known ID so the
+                    # journal transaction tracks the copy that may still exist.
+                    try:
+                        self._misskey.delete_note(note["id"])
+                    except (RequestAborted, PermissionDenied) as exc:
+                        logger.warning(
+                            "Keeping Misskey note %s on %s after withdrawal tracking failed: %s",
+                            note["id"],
+                            self.domain,
+                            exc,
+                        )
+                    else:
+                        raise RequestAborted(
+                            _(
+                                "Misskey crossposting is temporarily unavailable. Please retry."
+                            )
+                        )
+            elif update_id:
+                self.delete_post(update_id)
+            return note
         response = post_toot2(
             self._api_domain,
             self.access_token or "",

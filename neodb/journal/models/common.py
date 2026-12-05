@@ -13,12 +13,13 @@ from atproto_client.request import exceptions
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, RequestAborted
 from django.core.signing import b62_decode, b62_encode
-from django.db import models
+from django.db import models, transaction
 from django.db.models import CharField, Q, prefetch_related_objects
 from django.utils import timezone
 from django.utils.translation import gettext_lazy as _
 from ninja import Schema
 from polymorphic.models import PolymorphicModel
+from redis.exceptions import RedisError
 from user_messages import api as messages
 
 from catalog.models import (
@@ -30,6 +31,7 @@ from catalog.models import (
 )
 from common.sentry import count as sentry_count
 from common.utils import dump_schema
+from mastodon import withdrawals
 from mastodon.models.bluesky_oauth import OAuthError, OAuthRejectedError
 from takahe.utils import Takahe
 from users.middlewares import activate_language_for_user
@@ -222,16 +224,22 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         if index_when_save:
             self.update_index()
 
+    @transaction.atomic
     def delete(self, *args, **kwargs):
         local = self.local
         if local:
+            if self.pk and hasattr(self, "metadata"):
+                # An edit may have replaced the remote note since the request
+                # loaded this piece. Withdraw the last committed remote IDs.
+                try:
+                    self._lock_crosspost_metadata()
+                except self.DoesNotExist:
+                    return 0, {}
             self.delete_from_timeline()
             self.delete_crossposts()
         self.delete_index()
         result = super().delete(*args, **kwargs)
-        # after the row is gone: without an enclosing transaction the
-        # on_commit hook fires at once, and a receiver polling the API on a
-        # "delete" must not still find the piece
+        # Deliver the webhook after the deletion commits.
         if local:
             self.sync_to_webhooks("delete")
         return result
@@ -630,8 +638,13 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
     def _delete_crossposts(cls, user_pk, metadata: dict, record_refs=None):
         user = User.objects.get(pk=user_pk)
         toot_id = metadata.get("mastodon_id")
-        if toot_id and user.mastodon:
-            user.mastodon.delete_post(toot_id)
+        if toot_id and user.mastodon and not user.mastodon.is_misskey:
+            try:
+                user.mastodon.delete_post(toot_id)
+            except Exception as exc:
+                logger.warning(
+                    "Delete %s post %s error %s", user.mastodon, toot_id, exc
+                )
         post_id = metadata.get("bluesky_id")
         if post_id and user.bluesky:
             try:
@@ -651,6 +664,14 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         metadata = (
             self.metadata.copy() if hasattr(self, "metadata") and self.metadata else {}
         )
+        note_id = (
+            metadata.get("mastodon_id")
+            or (metadata.get("shared_link") or "").rsplit("/", 1)[-1]
+        )
+        if note_id and self.owner.user_id:
+            if key := self._misskey_withdrawal_key(metadata):
+                withdrawals.schedule(key, note_id, self.pk)
+                metadata.pop("mastodon_id", None)
         # record keys are derived here while the piece still exists so the
         # async job can clean up the PDS without stored state.
         # not gated on metadata: records may exist even when no skeet was
@@ -667,7 +688,7 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
             if self.owner.user_id and self.owner.user.bluesky
             else []
         )
-        if metadata or record_refs:
+        if metadata.get("mastodon_id") or metadata.get("bluesky_id") or record_refs:
             django_rq.get_queue("mastodon").enqueue(
                 self._delete_crossposts,
                 self.owner.user_id,
@@ -675,7 +696,7 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
                 record_refs,
             )
 
-    def get_crosspost_params(self):
+    def get_crosspost_params(self) -> dict[str, Any]:
         d = {
             "visibility": self.visibility,
             "update_ids": self.metadata.copy() if hasattr(self, "metadata") else {},
@@ -704,6 +725,16 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         self, update_mode: int = 0, platforms: list[str] | None = None
     ):
         """update_mode: 0 update if exists otherwise create; 1: delete if exists and create; 2: only create"""
+        if (
+            update_mode != 2
+            and (platforms is None or "mastodon" in platforms)
+            and self.owner.user_id
+            and (
+                self.visibility != VisibilityType.Public
+                or self.owner.user.preference.post_public_mode == 4
+            )
+        ):
+            self._queue_narrowed_misskey_copy()
         # keep the legacy payload shape when not filtering by platform, so
         # queued jobs stay compatible with workers across deploys
         args = (update_mode,) if platforms is None else (update_mode, platforms)
@@ -712,23 +743,39 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
     def _sync_to_social_accounts(
         self, update_mode: int, platforms: list[str] | None = None
     ):
-        def params_for_platform(params, platform):
-            p = params.copy()
-            for k in ["update_id", "reply_to_id"]:
-                ks = k + "s"
-                if ks in p:
-                    d = p.pop(ks)
-                    v = d.get(platform + "_id")
-                    if v:
-                        p[k] = v
-            return p
-
         activate_language_for_user(self.owner.user)
-        # the piece was pickled at enqueue time; reload it so the crosspost
-        # uses current content/visibility and the metadata save below does
-        # not overwrite changes written to the DB since then
+        for platform, sync in (
+            ("mastodon", self.sync_to_mastodon),
+            ("threads", self.sync_to_threads),
+            ("bluesky", self.sync_to_bluesky),
+        ):
+            if platforms is None or platform in platforms:
+                try:
+                    self._sync_crosspost_platform(platform, sync, update_mode)
+                except RedisError as exc:
+                    logger.warning(
+                        "Crosspost to %s for piece %s failed: %s",
+                        platform,
+                        self.pk,
+                        exc,
+                    )
+                    self._record_crosspost_retry(
+                        platform,
+                        CrosspostRetry.ErrorType.other,
+                        str(
+                            _("Crossposting is temporarily unavailable. Please retry.")
+                        ),
+                    )
+
+    def _lock_crosspost_metadata(self):
+        # Lock before reading the ID. Concurrent workers (including records-only
+        # sync) must see the last committed metadata before changing any of it.
+        self.refresh_from_db(from_queryset=type(self)._base_manager.select_for_update())
+
+    @transaction.atomic
+    def _sync_crosspost_platform(self, platform, sync, update_mode):
         try:
-            self.refresh_from_db()
+            self._lock_crosspost_metadata()
         except self.DoesNotExist:
             return
         metadata = self.metadata.copy()
@@ -740,12 +787,11 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
             self.metadata["mastodon_url"] = legacy_mastodon_url
 
         params = self.get_crosspost_params()
-        if platforms is None or "mastodon" in platforms:
-            self.sync_to_mastodon(params_for_platform(params, "mastodon"), update_mode)
-        if platforms is None or "threads" in platforms:
-            self.sync_to_threads(params_for_platform(params, "threads"), update_mode)
-        if platforms is None or "bluesky" in platforms:
-            self.sync_to_bluesky(params_for_platform(params, "bluesky"), update_mode)
+        for key in ("update_id", "reply_to_id"):
+            ids = params.pop(key + "s", {})
+            if remote_id := ids.get(platform + "_id"):
+                params[key] = remote_id
+        sync(params, update_mode)
         if self.metadata != metadata:
             # do not trigger sync or index again
             self.save(
@@ -773,11 +819,12 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
             return
         django_rq.get_queue("mastodon").enqueue(self._sync_bluesky_records)
 
+    @transaction.atomic
     def _sync_bluesky_records(self):
         # reload like _sync_to_social_accounts: the piece was pickled at
         # enqueue time and may have changed (or been deleted) since
         try:
-            self.refresh_from_db()
+            self._lock_crosspost_metadata()
         except self.DoesNotExist:
             return
         bluesky = self.owner.user.bluesky
@@ -1065,8 +1112,89 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
             )
         return True
 
+    def _misskey_withdrawal_key(self, metadata):
+        if origin := withdrawals.publisher(metadata):
+            return [self.owner.user_id, *origin]
+        account = self.owner.user.mastodon
+        if account and account.is_misskey:
+            url = metadata.get("mastodon_url") or metadata.get("shared_link")
+            note_id = metadata.get("mastodon_id") or (url or "").rsplit("/", 1)[-1]
+            if note_id and url == account._misskey.note_url(note_id):
+                return account.withdrawal_key
+        return None
+
+    def _misskey_audience_may_have_narrowed(self):
+        return (
+            self.visibility > self.metadata.get("mastodon_visibility", 0)
+            or self.visibility == VisibilityType.Private
+            or (
+                self.visibility == VisibilityType.Public
+                and self.owner.user.preference.post_public_mode == 4
+            )
+        )
+
+    @transaction.atomic
+    def _queue_narrowed_misskey_copy(self):
+        # Record the withdrawal before handing publication to RQ. If Redis
+        # goes offline while the worker runs, cleanup is already durable.
+        if not withdrawals.publisher(getattr(self, "metadata", {}) or {}):
+            account = self.owner.user.mastodon
+            if not account or not account.is_misskey:
+                return
+        try:
+            self._lock_crosspost_metadata()
+        except self.DoesNotExist:
+            return
+        metadata = self.metadata
+        note_id = (
+            metadata.get("mastodon_id")
+            or (metadata.get("shared_link") or "").rsplit("/", 1)[-1]
+        )
+        if not note_id or not self._misskey_audience_may_have_narrowed():
+            return
+        account_key = self._misskey_withdrawal_key(metadata)
+        if not account_key:
+            return
+        withdrawals.schedule(
+            account_key, note_id, self.pk, narrowed_at=self.edited_time.isoformat()
+        )
+        self._forget_fediverse_copy()
+        self.save(
+            update_fields=["metadata"], post_when_save=False, index_when_save=False
+        )
+
+    def _forget_fediverse_copy(self):
+        for key in (
+            "shared_link",
+            "mastodon_id",
+            "mastodon_url",
+            "mastodon_visibility",
+            "mastodon_publisher",
+        ):
+            self.metadata.pop(key, None)
+
     def sync_to_mastodon(self, params, update_mode):
         mastodon = self.owner.user.mastodon
+        publisher = withdrawals.publisher(self.metadata)
+        if (
+            not publisher
+            and mastodon
+            and mastodon.is_misskey
+            and params.get("update_id")
+            and not self._misskey_withdrawal_key(self.metadata)
+        ):
+            params.pop("update_id")
+            self._forget_fediverse_copy()
+        if publisher and (not mastodon or [mastodon.domain, mastodon.uid] != publisher):
+            # Remote note IDs are local to their server. A replacement login
+            # must never receive an edit or deletion for the previous account.
+            if old_id := params.pop("update_id", None):
+                origin = [self.owner.user_id, *publisher]
+                if update_mode == 2:
+                    withdrawals.retain(origin, old_id, self.pk)
+                else:
+                    withdrawals.schedule(origin, old_id, self.pk)
+                self._forget_fediverse_copy()
         if not mastodon:
             return False
         # a non-public post cannot be boosted from another account, so post a
@@ -1074,22 +1202,53 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         # non-public version is kept when the piece turns public, as it may
         # already have replies
         if self.owner.user.preference.mastodon_repost_mode == 1 or self.visibility != 0:
-            if update_mode == 1:
+            if mastodon.is_misskey:
+                params["piece_id"] = self.pk
+            if update_mode == 1 and not mastodon.is_misskey:
                 toot_id = self.metadata.pop("mastodon_id", None)
                 if toot_id:
                     self.metadata.pop("mastodon_url", None)
                     mastodon.delete_post(toot_id)
             elif update_mode == 2:
-                params.pop("update_id", None)
-            return self.crosspost_to_mastodon(params)
+                old_id = params.pop("update_id", None)
+                if old_id and mastodon.is_misskey:
+                    withdrawals.retain(mastodon.withdrawal_key, old_id, self.pk)
+            published = self.crosspost_to_mastodon(params)
+            if mastodon.is_misskey:
+                if published:
+                    self.metadata["mastodon_visibility"] = self.visibility
+                    self.metadata["mastodon_publisher"] = [
+                        mastodon.domain,
+                        mastodon.uid,
+                    ]
+                elif (
+                    params.get("update_id")
+                    and self._misskey_audience_may_have_narrowed()
+                ):
+                    # A rejected edit must still withdraw a copy whose audience
+                    # can now be too broad, including changed direct recipients.
+                    self._forget_fediverse_copy()
+            return published
         elif self.latest_post:
             assert self.latest_post.url is not None
-            boosted, reason = mastodon.boost(self.latest_post.url)
+            try:
+                boosted, reason = mastodon.boost(self.latest_post.url)
+            except PermissionDenied:
+                self._record_crosspost_retry(
+                    "mastodon", CrosspostRetry.ErrorType.auth, ""
+                )
+                messages.error(
+                    mastodon.user,
+                    _("Please re-authorize your Fediverse account to crosspost."),
+                    meta={"url": mastodon.get_reauthorize_url()},
+                )
+                return False
             if boosted:
                 self._clear_crosspost_retry("mastodon")
             else:
                 messages.error(
-                    mastodon.user, _("A recent post was not boosted on Mastodon.")
+                    mastodon.user,
+                    _("Your Fediverse account could not boost a recent post."),
                 )
                 self._record_crosspost_retry(
                     "mastodon", CrosspostRetry.ErrorType.other, reason
@@ -1113,7 +1272,7 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         except PermissionDenied:
             messages.error(
                 mastodon.user,
-                _("A recent post was not posted to Mastodon, please re-authorize."),
+                _("Please re-authorize your Fediverse account to crosspost."),
                 meta={"url": mastodon.get_reauthorize_url()},
             )
             sentry_count("crosspost.failure", attributes=attrs)
@@ -1122,7 +1281,8 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         except RequestAborted as e:
             logger.warning(f"{self} post to {mastodon} failed: {e}")
             messages.error(
-                mastodon.user, _("A recent post was not posted to Mastodon.")
+                mastodon.user,
+                _("Your Fediverse account could not publish a recent post."),
             )
             sentry_count("crosspost.failure", attributes=attrs)
             self._record_crosspost_retry(
