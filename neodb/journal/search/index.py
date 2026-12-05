@@ -46,18 +46,6 @@ def _update_journal_piece_index_task(piece_ids: list[int]) -> None:
     logger.info(f"Journal index updated for {len(piece_ids)} pieces")
 
 
-def _get_item_ids(doc):
-    from journal.models import Collection  # circular; see header
-
-    if doc.get("piece_class") != ["Collection"]:
-        return doc["item_id"]
-    return list(
-        Collection.objects.filter(id__in=doc["piece_id"]).values_list(
-            "catalog_item_id", flat=True
-        )
-    )
-
-
 class JournalQueryParser(QueryParser):
     fields = ["status", "rating", "tag", "category", "type", "date", "sort"]
     skip_backtick = ["rating", "created", "item_id", "post_id", "piece_id", "owner_id"]
@@ -336,19 +324,34 @@ class CollectionQueryParser(JournalQueryParser):
 class JournalSearchResult(SearchResult):
     @cached_property
     def items(self):
+        from journal.models import Collection  # circular; see header
+
         if not self:
             return []
-        ids = uniq(
-            reduce(
-                lambda a, b: a + b,
-                [
-                    _get_item_ids(hit["document"])
-                    for hit in self.response["hits"]
-                    if "item_id" in hit["document"]
-                ],
-                [],
+        docs = [hit["document"] for hit in self.response["hits"]]
+        # a collection hit shows the collection itself, not its members
+        collection_ids = [
+            pk
+            for d in docs
+            if d.get("piece_class") == ["Collection"]
+            for pk in d["piece_id"]
+        ]
+        catalog_ids = (
+            dict(
+                Collection.objects.filter(id__in=collection_ids).values_list(
+                    "id", "catalog_item_id"
+                )
             )
+            if collection_ids
+            else {}
         )
+        ids = []
+        for d in docs:
+            if d.get("piece_class") == ["Collection"]:
+                ids += [catalog_ids[pk] for pk in d["piece_id"] if catalog_ids.get(pk)]
+            elif "item_id" in d:
+                ids += d["item_id"]
+        ids = uniq(ids)
         # get_by_ids already prefetches external_resources (slim).
         items = Item.get_by_ids(ids)
         return Item.get_final_items(items)
@@ -660,7 +663,8 @@ class JournalIndex(Index):
         self, query: str, owner: APIdentity, known: dict[str, int] | None = None
     ) -> dict[str, int]:
         """Hit count of an owner's query in each personal search scope;
-        ``known`` holds counts the caller already has."""
+        ``known`` holds counts the caller already has. A scope whose count
+        query fails is left out, not counted as zero."""
         counts = dict(known or {})
         if not query.strip():
             # a blank query is a list of everything, not a search; no counts
@@ -678,7 +682,11 @@ class JournalIndex(Index):
                 counts[scope] = 0
         if queries:
             results = self.search_many(list(queries.values()))
-            counts.update(zip(queries.keys(), (r.total for r in results)))
+            counts.update(
+                (scope, r.total)
+                for scope, r in zip(queries.keys(), results)
+                if not r.error
+            )
         return counts
 
 

@@ -6,6 +6,8 @@ NeoDB has a set of API endpoints mapping to its functions, like marking a book o
 
 NeoDB also supports a subset of Mastodon API, details can be found in [Mastodon API documentation](https://docs.joinmastodon.org/api/).
 
+In that subset, `/api/v2/search` finds statuses only by their URL, not by text. To search the signed-in user's own library, articles or posts by text, use `GET /api/me/search`; with `scope=post` it returns posts as Mastodon statuses.
+
 Both sets of APIs can be accessed with the same access token.
 
 ## How to authorize

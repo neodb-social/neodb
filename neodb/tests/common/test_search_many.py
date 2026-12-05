@@ -1,5 +1,6 @@
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 from requests.exceptions import ConnectionError
 
@@ -41,6 +42,12 @@ class TestSearchMany:
             results = index.search_many(_queries(3))
         assert len(results) == 3
         assert all(r.error and r.total == 0 for r in results)
+
+    def test_backend_error_without_message_is_still_an_error(self):
+        patcher, index = _patched(MagicMock(side_effect=httpx.ReadTimeout("")))
+        with patcher:
+            results = index.search_many(_queries(2))
+        assert [r.error for r in results] == ["ReadTimeout"] * 2
 
     def test_result_count_mismatch_is_invalid(self):
         perform = MagicMock(return_value={"results": [{"found": 1, "hits": []}]})

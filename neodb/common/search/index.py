@@ -467,7 +467,9 @@ class Index:
         except TYPESENSE_ERRORS as e:
             logger.error(f"Typesense: error {e}")
             self._record_error("search")
-            return [self._error_result(str(e)) for _ in queries]
+            # some httpx errors have an empty message; callers test truthiness
+            error = str(e) or type(e).__name__
+            return [self._error_result(error) for _ in queries]
         results = r.get("results") if isinstance(r, dict) else None
         if (
             not isinstance(results, list)
