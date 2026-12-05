@@ -43,7 +43,7 @@ jobs:
           enable-cache: true
       - name: Build docs
         run: |
-          uvx zensical build --strict
+          uvx zensical@0.1.5 build --strict
           python misc/docs/postbuild.py
 
   type-checker:
