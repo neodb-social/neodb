@@ -153,8 +153,9 @@ class PostService:
         remaining cleanups will be done in stator.
         """
         if self.post.state == PostStates.made_private:
-            # the Delete to its old audience has not gone out yet
-            PostStates.handle_made_private(self.post)
+            # the Delete to its old audience has not gone out yet, and a
+            # deleted post cannot wait for a delivery in flight
+            PostStates.handle_made_private(self.post, wait=False)
         self.post.transition_perform(PostStates.deleted)
         TimelineEvent.objects.filter(
             identity=self.post.author,

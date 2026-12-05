@@ -1328,16 +1328,25 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
     ) -> tuple[bool, list[int]]:
         """Narrow this piece and every post it made to the owner, without
         posting again: takahe retracts the posts from other servers. Returns
-        whether anything changed, and the ids of the posts narrowed. With
-        batch, the caller updates the index and webhooks for many pieces."""
+        whether the pieces went private, and the ids of the posts narrowed.
+        With batch, the caller updates the index and webhooks for many
+        pieces."""
         if not self.local:
             raise ValueError(f"{self} is not local")
         post_ids = self.private_post_ids()
-        # all or nothing: an edit never widens a post, so a private piece
-        # with a post left public would keep federating its edits
+        # change nothing while a post is being sent, so that the member can
+        # simply try again later
         if Takahe.posts_in_delivery(post_ids):
             return False, []
         pieces = [self, *self.private_siblings()]
+        narrowed = narrow_posts(self.owner_id, post_ids, reindex=not batch)
+        # an edit or a delivery that began after the check keeps its post
+        # shared. An edit never widens a post, so a piece stays public while
+        # the post its edits go to is shared; an older post left shared
+        # does not hold it
+        shared = Takahe.shared_posts(post_ids)
+        if any(piece.latest_post_id in shared for piece in pieces):
+            return False, narrowed
         changed = False
         for piece in pieces:
             if piece.visibility != VisibilityType.Private:
@@ -1349,7 +1358,6 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
                     index_when_save=False,
                 )
                 changed = True
-        narrowed = narrow_posts(self.owner_id, post_ids, reindex=not batch)
         if withdraw_crossposts:
             self.withdraw_crossposts()
         if not changed and not narrowed:
@@ -1469,11 +1477,11 @@ def reindex_loose_posts(post_ids: list[int]) -> bool:
     if not loose:
         return True
     try:
-        JournalIndex.instance().replace_posts(Takahe.get_posts(loose))
+        # replace_docs logs and counts a refused write instead of raising
+        return JournalIndex.instance().replace_posts(Takahe.get_posts(loose))
     except Exception as e:
         logger.error(f"Indexing posts {loose} error {e}")
         return False
-    return True
 
 
 def prefetch_latest_posts(pieces: Sequence["Piece"]) -> None:

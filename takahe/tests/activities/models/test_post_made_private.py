@@ -1,3 +1,4 @@
+from datetime import timedelta
 from unittest.mock import patch
 
 import pytest
@@ -85,6 +86,29 @@ def test_retraction_skips_pending_create_and_update(identity, follower, config_s
     sent.refresh_from_db()
     assert pending.state == str(FanOutStates.skipped)
     assert sent.state == str(FanOutStates.sent)
+
+
+@pytest.mark.django_db
+def test_retraction_waits_for_a_delivery_in_flight(identity, follower, config_system):
+    post = _public_post(identity)
+    sending = FanOut.objects.create(
+        identity=follower,
+        type="post",
+        subject_post=post,
+        state="new",
+        state_locked_until=timezone.now() + timedelta(minutes=5),
+    )
+    post = _narrow(post)
+
+    assert PostStates.handle_made_private(post) is None
+
+    sending.refresh_from_db()
+    assert sending.state == str(FanOutStates.new)
+    assert not FanOut.objects.filter(subject_post=post, type="post_deleted").exists()
+
+    FanOut.objects.filter(pk=sending.pk).update(state="sent", state_locked_until=None)
+    assert PostStates.handle_made_private(post) == PostStates.fanned_out
+    assert FanOut.objects.filter(subject_post=post, type="post_deleted").exists()
 
 
 @pytest.mark.django_db
@@ -197,6 +221,26 @@ def test_edit_keeps_pending_retraction(identity, config_system, monkeypatch):
 
 
 @pytest.mark.django_db
+def test_edit_adds_no_one_to_a_narrowed_post(
+    identity, remote_identity, config_system, monkeypatch
+):
+    monkeypatch.setattr(
+        "django.conf.settings.NEODB_MQ",
+        type("Queue", (), {"enqueue": lambda self, *a, **kw: None})(),
+    )
+    post = _narrow(_public_post(identity))
+    Post.objects.filter(pk=post.pk).update(state=str(PostStates.fanned_out))
+    post.refresh_from_db()
+
+    post.edit_local(content="Hello @test@remote.test")
+
+    assert not post.mentions.exists()
+    shared = _public_post(identity)
+    shared.edit_local(content="Hello @test@remote.test")
+    assert list(shared.mentions.all()) == [remote_identity]
+
+
+@pytest.mark.django_db
 def test_api_delete_sends_pending_retraction_first(
     identity, follower, config_system, monkeypatch
 ):
@@ -205,6 +249,13 @@ def test_api_delete_sends_pending_retraction_first(
         type("Queue", (), {"enqueue": lambda self, *a, **kw: None})(),
     )
     post = _narrow(_public_post(identity))
+    FanOut.objects.create(
+        identity=follower,
+        type="post",
+        subject_post=post,
+        state="new",
+        state_locked_until=timezone.now() + timedelta(minutes=5),
+    )
 
     PostService(post).delete()
 

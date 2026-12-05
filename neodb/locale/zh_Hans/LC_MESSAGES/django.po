@@ -12562,8 +12562,8 @@ msgid "This post is still being sent to other servers. Try again in a minute."
 msgstr "此帖文仍在发送到其他服务器，请一分钟后再试。"
 
 #: journal/templates/action_make_private_post.html:12
-msgid "Make this post private, together with the mark, review or collection it belongs to? Its posts are removed from other servers and from the timelines of your followers, and copies posted to your linked accounts are deleted. You cannot undo this: if you make it public again, it is published as a new post."
-msgstr "要将此帖文连同所属的标记、评论或收藏单一起设为私密吗？相关帖文将从其他服务器和你的关注者的时间线中移除，发布到关联账号的副本也会被删除。此操作不可撤销：如果再次设为公开，将作为新帖文发布。"
+msgid "Make this post private, together with the mark, review or collection it belongs to? Its posts are removed from other servers and from the timelines of your followers, and copies posted to your linked accounts are deleted, except those on Threads. You cannot undo this: if you make it public again, it is published as a new post."
+msgstr "要将此帖文连同所属的标记、评论或收藏单一起设为私密吗？相关帖文将从其他服务器和你的关注者的时间线中移除，发布到关联账号的副本也会被删除（Threads 上的副本除外）。此操作不可撤销：如果再次设为公开，将作为新帖文发布。"
 
 #: journal/templates/action_make_private_post.html:12
 msgid "Make this post private? It is removed from other servers and from the timelines of your followers, and boosts of it are undone. You cannot undo this."

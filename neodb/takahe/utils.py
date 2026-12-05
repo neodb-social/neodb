@@ -952,8 +952,9 @@ class Takahe:
     def update_post(post_pk, **kwargs):
         Post.objects.filter(pk=post_pk).update(**kwargs)
 
-    # one minute apart; the stator normally retracts within seconds
-    RETRACTION_WAIT_ATTEMPTS = 10
+    # the stator normally retracts within seconds; the waits double from one
+    # minute up to an hour, about a day in all, in case it is down
+    RETRACTION_WAIT_ATTEMPTS = 30
 
     @staticmethod
     def delete_posts(post_pks: Iterable[int], attempt: int = 0) -> None:
@@ -980,7 +981,10 @@ class Takahe:
         )
         if waiting:
             django_rq.get_queue("mastodon").enqueue_in(
-                timedelta(minutes=1), delete_posts_later, waiting, attempt + 1
+                timedelta(minutes=min(2**attempt, 60)),
+                delete_posts_later,
+                waiting,
+                attempt + 1,
             )
         for post in parent_posts:
             post.calculate_stats()
@@ -1005,6 +1009,16 @@ class Takahe:
                 | Q(state_locked_until__isnull=False)
             )
             .exists()
+        )
+
+    @staticmethod
+    def shared_posts(post_pks: Iterable[int]) -> set[int]:
+        """The ids of posts that others can still see."""
+        return set(
+            Post.objects.filter(pk__in=list(post_pks))
+            .exclude(visibility=Takahe.Visibilities.mentioned)
+            .exclude(state__in=["deleted", "deleted_fanned_out"])
+            .values_list("pk", flat=True)
         )
 
     @staticmethod
