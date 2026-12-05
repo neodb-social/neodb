@@ -18,6 +18,8 @@ from users.models import User
         (ACTIVITY_JSON + ", text/html", ACTIVITY_JSON),
         ("text/html, " + ACTIVITY_JSON + ";q=0.2", None),
         (ACTIVITY_JSON + ";q=0, */*", None),
+        ("text/html;q=0, */*, " + ACTIVITY_JSON + ";q=0.5", ACTIVITY_JSON),
+        ("", None),
     ],
 )
 def test_content_negotiation(rf, accept, piece):

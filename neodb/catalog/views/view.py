@@ -32,7 +32,12 @@ from django.views.decorators.clickjacking import xframe_options_exempt
 from django.views.decorators.http import require_http_methods
 from django.views.decorators.vary import vary_on_headers
 
-from common.activitypub import CATALOG_CONTEXT
+from common.activitypub import (
+    ACTIVITY_JSON,
+    CATALOG_CONTEXT,
+    activitypub_media_type,
+)
+from common.neodb_context import ACTIVITYSTREAMS
 from common.models import SiteConfig
 from common.validators import get_safe_redirect_url
 from common.utils import (
@@ -139,39 +144,21 @@ def embed(request, item_path, item_uuid):
 
 
 def _catalog_json_media_type(request: HttpRequest) -> str | None:
-    activity_json = "application/activity+json"
-    profile = "https://www.w3.org/ns/activitystreams"
-    ld_json = f'application/ld+json; profile="{profile}"'
     accept = request.headers.get("Accept", "")
-    ranges = [(MediaType(value), value) for value in parse_http_list(accept)]
     if not any(
         media.main_type == "application"
         and (
             media.sub_type == "activity+json"
-            or (media.sub_type == "ld+json" and media.params.get("profile") == profile)
+            or (
+                media.sub_type == "ld+json"
+                and media.params.get("profile") == ACTIVITYSTREAMS
+            )
         )
-        for media, _ in ranges
+        for media in map(MediaType, parse_http_list(accept))
     ):
         # Existing link scrapers and catalog importers rely on this choice.
-        return activity_json if accept.endswith("json") else None
-
-    # A specific q=0 overrides a wildcard. Django drops q=0 ranges before
-    # ranking, so exclude refused representations before asking for its choice.
-    ranges.sort(key=lambda pair: (pair[0].specificity, pair[0].quality), reverse=True)
-    offered = []
-    for content_type in ("text/html", activity_json, ld_json):
-        representation = MediaType(content_type)
-        match = next(
-            (media for media, raw in ranges if representation.match(raw)), None
-        )
-        if (
-            match
-            and match.quality
-            and (content_type == "text/html" or match.specificity >= 2)
-        ):
-            offered.append(content_type)
-    preferred = request.get_preferred_type(offered)
-    return None if preferred == "text/html" else preferred
+        return ACTIVITY_JSON if accept.endswith("json") else None
+    return activitypub_media_type(request)
 
 
 @require_http_methods(["GET", "HEAD"])
