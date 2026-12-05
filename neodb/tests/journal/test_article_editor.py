@@ -131,7 +131,7 @@ def test_sensitive_reader_keeps_cover_and_contents_inside_reveal(author):
     for link in deletes:
         menu = link.xpath('ancestor::span[@class="post-action-menu"]')[0]
         labels = [li.text_content().strip() for li in menu.xpath(".//li")]
-        assert labels == ["Pin", "Edit", "Delete"]
+        assert labels == ["Pin", "Edit", "Make private", "Delete"]
     header = document.xpath('//span[contains(@class,"article-header-actions")]')[0]
     assert not header.xpath('.//span[@class="follow-action"]')
     assert header.xpath('.//a[@title="Like"]') and header.xpath('.//a[@title="Boost"]')

@@ -1735,6 +1735,9 @@ class Post(models.Model):
                 attachment.name = attrs.description
                 attachment.save()
 
+            # a pending retraction leaves no one else to send the edit to
+            if self.state == "made_private":
+                return
             self.state = "edited"
             self.state_changed = timezone.now()
             self.state_next_attempt = None
