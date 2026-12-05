@@ -361,6 +361,10 @@ class InboxMessageStates(StateGraph):
                                 )
                         case "fetchpost":
                             Post.handle_fetch_internal(instance.message["object"])
+                        case "refreshpost":
+                            Post.refresh_from_origin(
+                                instance.message["object"]["object"]
+                            )
                         case "fetchreplies":
                             Post.handle_fetch_replies(instance.message["object"])
                         case "fetchgroupoutbox":

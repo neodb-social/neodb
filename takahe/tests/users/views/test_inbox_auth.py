@@ -4,6 +4,7 @@ from datetime import timedelta
 from email.utils import format_datetime
 
 import pytest
+from activities.models import Post
 from core.signatures import HttpSignature, LDSignature
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
@@ -1038,6 +1039,99 @@ def test_direct_delivery_keeps_sender_terms(client, identity, remote_identity, k
     assert resp.status_code == 202
     msg = InboxMessage.objects.last()
     assert msg.message["object"]["relatedWith"] == {"type": "Rating", "value": 8}
+
+
+# The outbound context of NeoDB 0.21.2 and earlier, with no relatedWith term
+_CONTEXT_WITHOUT_PIECE_TERMS = [
+    "https://www.w3.org/ns/activitystreams",
+    {
+        "blurhash": "toot:blurhash",
+        "Emoji": "toot:Emoji",
+        "focalPoint": {"@container": "@list", "@id": "toot:focalPoint"},
+        "Hashtag": "as:Hashtag",
+        "manuallyApprovesFollowers": "as:manuallyApprovesFollowers",
+        "sensitive": "as:sensitive",
+        "toot": "http://joinmastodon.org/ns#",
+        "votersCount": "toot:votersCount",
+        "featured": {"@id": "toot:featured", "@type": "@id"},
+        "ostatus": "http://ostatus.org#",
+        "conversation": {"@id": "ostatus:conversation", "@type": "@id"},
+        "litepub": "http://litepub.social/ns#",
+        "directMessage": "litepub:directMessage",
+    },
+]
+
+
+@pytest.mark.django_db
+def test_relayed_pieces_outside_signed_graph_come_from_origin(
+    client,
+    httpx_mock,
+    monkeypatch,
+    identity,
+    remote_identity,
+    relay_identity,
+    relay_keypair,
+    keypair,
+    config_system,
+):
+    """
+    A sender with no relatedWith term leaves its journal pieces out of the
+    signed graph, so a relayed copy keeps them only as ``_:relatedWith``. The
+    post then takes them from the copy at its origin.
+    """
+    jobs: list = []
+    monkeypatch.setattr(
+        "django.conf.settings.NEODB_MQ",
+        type("Queue", (), {"enqueue": lambda self, *a, **kw: jobs.append(a)})(),
+    )
+    post_uri = f"{remote_identity.actor_uri}posts/1"
+    note = {
+        "id": post_uri,
+        "type": "Note",
+        "content": "Hello",
+        "attributedTo": remote_identity.actor_uri,
+        "published": "2026-12-01T00:00:00Z",
+        "to": ["https://www.w3.org/ns/activitystreams#Public"],
+        "relatedWith": [
+            {
+                "id": "https://remote.test/~/shelfmember/1",
+                "type": "Status",
+                "status": "complete",
+                "withRegardTo": "https://remote.test/book/1",
+                "attributedTo": remote_identity.actor_uri,
+                "href": "https://remote.test/~/shelfmember/1",
+            }
+        ],
+    }
+    document = {
+        "@context": _CONTEXT_WITHOUT_PIECE_TERMS,
+        "id": f"{post_uri}/activity",
+        "type": "Create",
+        "actor": remote_identity.actor_uri,
+        "object": note,
+    }
+    signed = _ld_signed(document, remote_identity, keypair)
+    resp = _relay_sign_and_post(client, identity, signed, relay_keypair)
+    assert resp.status_code == 202
+    create = InboxMessage.objects.get(message__type="Create")
+    assert "relatedWith" not in create.message["object"]
+    assert "_:relatedWith" in create.message["object"]
+
+    assert InboxMessageStates.handle_received(create) == InboxMessageStates.processed
+    post = Post.objects.get(object_uri=post_uri)
+    assert post.type_data is None
+    refresh = InboxMessage.objects.get(message__object__type="RefreshPost")
+    assert refresh.message["object"]["object"] == post_uri
+
+    httpx_mock.add_response(
+        url=post_uri,
+        headers={"Content-Type": "application/activity+json"},
+        json={"@context": _CONTEXT_WITHOUT_PIECE_TERMS, **note},
+    )
+    assert InboxMessageStates.handle_received(refresh) == InboxMessageStates.processed
+    post.refresh_from_db()
+    assert post.type_data["object"]["relatedWith"]["type"] == "Status"
+    assert [a[:2] for a in jobs] == [("takahe.ap_handlers.post_fetched", post.pk)]
 
 
 @pytest.mark.django_db

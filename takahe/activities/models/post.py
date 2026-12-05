@@ -2015,6 +2015,20 @@ class Post(StatorModel):
                     # Fresh data from the origin counts as a fetch, so
                     # a first API view doesn't immediately re-fetch it
                     post.type_data.last_fetched = timezone.now()
+            elif (
+                "_:relatedWith" in data
+                and "relatedWith" not in data
+                and isinstance(post.type_data, dict)
+                and "relatedWith" in (post.type_data.get("object") or {})
+            ):
+                # A relayed copy whose pieces fall outside the signed graph
+                # keeps the stored pieces until the origin refresh replaces
+                # them, so a removal meanwhile still cleans them up in NeoDB.
+                # Only NeoDB 0.21.2 and earlier send such copies; see
+                # _refresh_unsigned_pieces.
+                obj = {k: v for k, v in data.items() if k != "_:relatedWith"}
+                obj["relatedWith"] = post.type_data["object"]["relatedWith"]
+                post.type_data = {"object": obj}
             elif post.type == cls.Types.article or "relatedWith" in data:
                 # Preserve the full AS Article (name, summary, source, url,
                 # tags, etc.) so the NeoDB Post-only renderer can show a
@@ -2454,6 +2468,27 @@ class Post(StatorModel):
             )
         data["object"]["attributedTo"] = actor
 
+    @classmethod
+    def _refresh_unsigned_pieces(cls, post: "Post", obj: dict) -> None:
+        """
+        Queues a fetch from the origin for a relayed post whose NeoDB pieces
+        arrived unsigned.
+
+        NeoDB 0.21.2 and earlier send no relatedWith term in their context,
+        so that key is outside the actor's LD signature, and the inbox reads
+        a relayed copy with our own terms and keeps the key only as
+        ``_:relatedWith``. The origin serves the pieces with the sender's
+        context. Only the inbox handlers call this: a fetched copy goes
+        through ``by_ap``, and an origin that sends ``_:relatedWith`` itself
+        must not queue again.
+
+        When no peer runs 0.21.2 or earlier, remove this and the
+        ``_:relatedWith`` branch in ``by_ap``.
+        """
+        if post.local or "relatedWith" in obj or "_:relatedWith" not in obj:
+            return
+        InboxMessage.create_internal({"type": "RefreshPost", "object": post.object_uri})
+
     @staticmethod
     def _tombstone_key(object_uri: str) -> str:
         return "post_tombstone:" + hashlib.sha256(object_uri.encode()).hexdigest()
@@ -2475,6 +2510,7 @@ class Post(StatorModel):
             post = cls.by_ap(
                 data["object"], create=True, update=True, fetch_author=True
             )
+            cls._refresh_unsigned_pieces(post, data["object"])
             if post.author and post.author.actor_type == "group":
                 # for remote group, save it in this actor's timeline so we can show later
                 TimelineEvent.add_post(post.author, post)
@@ -2490,10 +2526,12 @@ class Post(StatorModel):
             with transaction.atomic():
                 # Find it and update it
                 try:
-                    cls.by_ap(data["object"], create=False, update=True)
+                    post = cls.by_ap(data["object"], create=False, update=True)
                 except cls.DoesNotExist:
                     # We don't have a copy - assume we got a delete first and ignore.
                     pass
+                else:
+                    cls._refresh_unsigned_pieces(post, data["object"])
         except ActorMismatchError:
             # A co-author signed an edit of a copy stored under another
             # listed entry (fetched first, or created before the signer
