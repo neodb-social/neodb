@@ -216,10 +216,13 @@ class ReviewFeed(Feed):
     def items(self, owner: APIdentity):
         if owner is None or not owner.anonymous_viewable or owner.restricted:
             return []
-        # without an order the database hands back an arbitrary ten reviews
-        reviews = Review.objects.filter(owner=owner, visibility=0).order_by(
-            "-created_time"
-        )[:MAX_ITEM_PER_TYPE]
+        # without an order the database hands back an arbitrary ten reviews;
+        # prefetch, as select_related would give base Item rows, not subclasses
+        reviews = (
+            Review.objects.filter(owner=owner, visibility=0)
+            .order_by("-created_time")
+            .prefetch_related("item")[:MAX_ITEM_PER_TYPE]
+        )
         return reviews
 
     def item_title(self, item: Review):
@@ -257,12 +260,9 @@ class ReviewFeed(Feed):
         t, _ = mimetypes.guess_type(item.item.cover.url)
         return t
 
-    def item_enclosure_length(self, item):
-        try:
-            size = item.item.cover.file.size
-        except Exception:
-            size = None
-        return size
+    # RSS asks for 0 when the size is unknown; reading the real size costs a
+    # storage request for each entry
+    item_enclosure_length = 0
 
     def item_comments(self, item):
         return item.absolute_url
