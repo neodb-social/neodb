@@ -243,15 +243,13 @@ class JournalQueryParser(QueryParser):
             following_ids = ",".join(str(pk) for pk in following)
             filters.append(f"(visibility:1 && owner_id:[{following_ids}])")
         self.filter("_", f"({' || '.join(filters)})")
-        ignoring = viewer.ignoring
-        if ignoring:
-            self.exclude("owner_id", ignoring)
-        if restricted_ids:
-            non_followed_restricted = list(
-                set(restricted_ids) - following_set - {viewer.pk}
-            )
-            if non_followed_restricted:
-                self.exclude("owner_id", non_followed_restricted)
+        # one call: exclude() replaces the list of a field, so two calls
+        # would keep only the second
+        excluded = set(viewer.ignoring) | (
+            set(restricted_ids) - following_set - {viewer.pk}
+        )
+        if excluded:
+            self.exclude("owner_id", sorted(excluded))
 
     def filter_by_owner_viewer(self, owner: APIdentity, viewer: APIdentity | None):
         self.filter("owner_id", owner.pk)
