@@ -95,8 +95,9 @@ Create and Update activities.
 
 Catalog item URLs serve JSON-LD for `application/activity+json` and the
 ActivityStreams profile of `application/ld+json`. The same media types on a
-local `/p/<uuid>` resolve a status, rating, comment, reading note, or collection
-member. Private pieces and their parent lists use the same signed-viewer
+local `/p/<uuid>` resolve a status, rating, comment, or collection member. A
+reading note has the ActivityStreams type `Note`, so its `/p/<uuid>` redirects
+to the post that carries it. Private pieces and their parent lists use the same signed-viewer
 visibility rules as shelves. Browsers follow a redirect to the post,
 collection, or catalog item. Review and collection pages continue to advertise
 the announcement post through an HTML alternate link when one is available.

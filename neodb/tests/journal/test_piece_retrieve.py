@@ -34,24 +34,45 @@ class TestPieceRetrieve:
             email="reader@example.org", username="reader"
         ).identity
 
-    def test_note_representations(self, client):
+    def test_note_redirects_to_post(self, client):
         note = Note.objects.create(owner=self.owner, item=self.book, content="Notes")
-        response = client.get(note.url, HTTP_ACCEPT=LD_JSON)
-        assert response.status_code == 200
-        assert response["Content-Type"] == LD_JSON
-        assert "Accept" in response["Vary"]
-        obj = response.json()
-        assert obj["id"] == note.absolute_url
-        assert obj["type"] == "Note"
-        assert obj["content"] == "Notes"
-        assert "@context" in obj
-        head = client.head(note.url, HTTP_ACCEPT=LD_JSON)
-        assert head["Content-Type"] == LD_JSON
-        assert head.content == b""
+        post = note.latest_post
+        assert post is not None
+        for method in (client.get, client.head):
+            response = method(note.url, HTTP_ACCEPT=LD_JSON)
+            assert response.status_code == 302
+            assert response["Location"] == post.object_uri
+            assert "Accept" in response["Vary"]
         assert (
             client.get(note.url)["Location"] == f"/@reader/posts/{note.latest_post_id}/"
         )
         assert client.post(note.url).status_code == 405
+
+    def test_note_follows_visibility_and_needs_a_post(self, client):
+        private = Note.objects.create(
+            owner=self.owner, item=self.book, content="Mine", visibility=2
+        )
+        assert client.get(private.url, HTTP_ACCEPT=LD_JSON).status_code == 404
+        note = Note.objects.create(owner=self.owner, item=self.book, content="Notes")
+        note.post_relations.all().delete()
+        assert client.get(note.url, HTTP_ACCEPT=LD_JSON).status_code == 404
+
+    def test_piece_representations(self, client):
+        mark = Mark(self.owner, self.book)
+        mark.update(ShelfType.COMPLETE, visibility=0)
+        status = mark.shelfmember
+        assert status is not None
+        response = client.get(status.url, HTTP_ACCEPT=LD_JSON)
+        assert response.status_code == 200
+        assert response["Content-Type"] == LD_JSON
+        assert "Accept" in response["Vary"]
+        obj = response.json()
+        assert obj["id"] == status.absolute_url
+        assert obj["type"] == "Status"
+        assert "@context" in obj
+        head = client.head(status.url, HTTP_ACCEPT=LD_JSON)
+        assert head["Content-Type"] == LD_JSON
+        assert head.content == b""
 
     def test_rating_without_post(self, client):
         rating = Rating.objects.create(owner=self.owner, item=self.book, grade=8)

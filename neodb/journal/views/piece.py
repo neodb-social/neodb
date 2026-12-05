@@ -41,6 +41,13 @@ def piece_retrieve(request, piece_uuid):
     if media_type:
         if not all(obj.is_visible_to_identity(viewer) for obj in objects):
             raise Http404
+        if isinstance(piece, Note):
+            # A reading note has the ActivityStreams type Note, so served
+            # here another server would import it as a second post.
+            post = piece.latest_post
+            if post is None or not post.object_uri:
+                raise Http404
+            return redirect(post.object_uri)
         return journal_ap_response(piece.ap_object, media_type)
 
     if not all(obj.is_visible_to(request.user) for obj in objects):
