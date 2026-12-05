@@ -1,12 +1,16 @@
 """NeoDB ``relatedWith`` and tag extensions on Takahe posts."""
 
+import copy
+
 import pytest
 from pyld import jsonld
+from pytest_httpx import HTTPXMock
 
 from core.ld import canonicalise
 
 from activities.models import Post
-from users.models import Identity
+from users.models import Identity, InboxMessage
+from users.models.inbox_message import InboxMessageStates
 
 
 # ---------------------------------------------------------------------------
@@ -530,3 +534,145 @@ def test_by_ap_note_with_book_link_not_handed_over(
     Post.by_ap(data=data, create=True)
 
     assert enqueued == []
+
+
+# ===========================================================================
+# Incoming: relayed pieces outside the signed graph
+# ===========================================================================
+
+_PUBLIC = "https://www.w3.org/ns/activitystreams#Public"
+
+
+def _direct(remote_identity: Identity) -> dict:
+    obj = _make_incoming_ap(remote_identity, [_STATUS_AP])
+    obj["to"] = ["as:Public"]
+    return obj
+
+
+def _relayed(obj: dict) -> dict:
+    """The object as the inbox reads a relayed copy from a sender with no
+    relatedWith term: the pieces are not signed and keep a blank-node key."""
+    relayed = {k: v for k, v in obj.items() if k != "relatedWith"}
+    relayed["_:relatedWith"] = {
+        "id": _STATUS_AP["id"],
+        "type": "_:Status",
+        "_:status": "complete",
+    }
+    return relayed
+
+
+def _activity(verb: str, obj: dict) -> dict:
+    return {"type": verb, "actor": obj["attributedTo"], "object": dict(obj)}
+
+
+def _origin_refreshes() -> list[str]:
+    return [
+        m.message["object"]["object"]
+        for m in InboxMessage.objects.filter(message__object__type="RefreshPost")
+    ]
+
+
+@pytest.mark.django_db
+def test_relayed_create_without_signed_pieces_queues_origin_fetch(
+    remote_identity: Identity, config_system, monkeypatch
+):
+    _capture_neodb_jobs(monkeypatch)
+    obj = _relayed(_direct(remote_identity))
+
+    Post.handle_create_ap(_activity("Create", obj))
+
+    post = Post.objects.get(object_uri=obj["id"])
+    assert post.type_data is None
+    assert _origin_refreshes() == [obj["id"]]
+
+
+@pytest.mark.django_db
+def test_origin_fetch_restores_pieces_a_relayed_copy_dropped(
+    remote_identity: Identity, config_system, monkeypatch, httpx_mock: HTTPXMock
+):
+    jobs = _capture_neodb_jobs(monkeypatch)
+    obj = _direct(remote_identity)
+    Post.handle_create_ap(_activity("Create", obj))
+    assert _origin_refreshes() == []
+
+    # a relay delivers the same Create again
+    Post.handle_create_ap(_activity("Create", _relayed(obj)))
+    post = Post.objects.get(object_uri=obj["id"])
+    assert post.type_data is None
+    refresh = InboxMessage.objects.get(message__object__type="RefreshPost")
+
+    httpx_mock.add_response(
+        url=obj["id"],
+        headers={"Content-Type": "application/activity+json"},
+        json={
+            "@context": "https://www.w3.org/ns/activitystreams",
+            **obj,
+            "to": [_PUBLIC],
+        },
+    )
+    jobs.clear()
+    assert InboxMessageStates.handle_received(refresh) == InboxMessageStates.processed
+    post.refresh_from_db()
+    assert post.type_data["object"]["relatedWith"]["type"] == "Status"
+    assert [a[:2] for a in jobs] == [("takahe.ap_handlers.post_fetched", post.pk)]
+
+
+@pytest.mark.django_db
+def test_relayed_update_without_signed_pieces_queues_origin_fetch(
+    remote_identity: Identity, config_system, monkeypatch
+):
+    _capture_neodb_jobs(monkeypatch)
+    obj = _direct(remote_identity)
+    Post.by_ap(dict(obj), create=True)
+
+    edited = _relayed({**obj, "updated": "2024-01-02T00:00:00+00:00"})
+    Post.handle_update_ap(_activity("Update", edited))
+
+    assert _origin_refreshes() == [obj["id"]]
+
+
+@pytest.mark.django_db
+def test_relayed_update_of_unknown_post_queues_nothing(
+    remote_identity: Identity, config_system, monkeypatch
+):
+    _capture_neodb_jobs(monkeypatch)
+    obj = _relayed(_direct(remote_identity))
+
+    Post.handle_update_ap(_activity("Update", obj))
+
+    assert not Post.objects.filter(object_uri=obj["id"]).exists()
+    assert _origin_refreshes() == []
+
+
+@pytest.mark.django_db
+def test_origin_copy_with_blank_node_pieces_queues_no_second_fetch(
+    remote_identity: Identity, config_system, monkeypatch, httpx_mock: HTTPXMock
+):
+    _capture_neodb_jobs(monkeypatch)
+    obj = _relayed(_direct(remote_identity))
+    Post.handle_create_ap(_activity("Create", obj))
+    body = {
+        "@context": [
+            "https://www.w3.org/ns/activitystreams",
+            {"relatedWith": "https://remote.test/ns#other"},
+        ],
+        **obj,
+        "to": [_PUBLIC],
+        "content": "<p>edited</p>",
+        "updated": "2024-01-02T00:00:00+00:00",
+    }
+    # an origin context that gives relatedWith another IRI keeps the
+    # blank-node key, so only the call site stops a loop
+    assert "_:relatedWith" in canonicalise(
+        copy.deepcopy(body), include_security=True, outbound=False
+    )
+    httpx_mock.add_response(
+        url=obj["id"],
+        headers={"Content-Type": "application/activity+json"},
+        json=body,
+    )
+
+    Post.refresh_from_origin(obj["id"])
+
+    assert "edited" in Post.objects.get(object_uri=obj["id"]).content
+    assert _origin_refreshes() == [obj["id"]]

@@ -2454,6 +2454,23 @@ class Post(StatorModel):
             )
         data["object"]["attributedTo"] = actor
 
+    @classmethod
+    def _refresh_unsigned_pieces(cls, post: "Post", obj: dict) -> None:
+        """
+        Queues a fetch from the origin for a relayed post whose NeoDB pieces
+        arrived unsigned.
+
+        A NeoDB sender with no relatedWith term in its context leaves that
+        key out of the actor's LD signature, so the inbox reads a relayed
+        copy with our own terms and keeps the key only as ``_:relatedWith``.
+        The origin serves the pieces with the sender's context. Only the
+        inbox handlers call this: a fetched copy goes through ``by_ap``, and
+        an origin that sends ``_:relatedWith`` itself must not queue again.
+        """
+        if post.local or "relatedWith" in obj or "_:relatedWith" not in obj:
+            return
+        InboxMessage.create_internal({"type": "RefreshPost", "object": post.object_uri})
+
     @staticmethod
     def _tombstone_key(object_uri: str) -> str:
         return "post_tombstone:" + hashlib.sha256(object_uri.encode()).hexdigest()
@@ -2475,6 +2492,7 @@ class Post(StatorModel):
             post = cls.by_ap(
                 data["object"], create=True, update=True, fetch_author=True
             )
+            cls._refresh_unsigned_pieces(post, data["object"])
             if post.author and post.author.actor_type == "group":
                 # for remote group, save it in this actor's timeline so we can show later
                 TimelineEvent.add_post(post.author, post)
@@ -2490,10 +2508,12 @@ class Post(StatorModel):
             with transaction.atomic():
                 # Find it and update it
                 try:
-                    cls.by_ap(data["object"], create=False, update=True)
+                    post = cls.by_ap(data["object"], create=False, update=True)
                 except cls.DoesNotExist:
                     # We don't have a copy - assume we got a delete first and ignore.
                     pass
+                else:
+                    cls._refresh_unsigned_pieces(post, data["object"])
         except ActorMismatchError:
             # A co-author signed an edit of a copy stored under another
             # listed entry (fetched first, or created before the signer
