@@ -58,6 +58,8 @@
             {% endif %}
             <option {% if request.GET.c == 'people' or '/person/' in request.path or '/organization/' in request.path %}selected{% endif %}
                     value="people">{% trans "People & organizations" %}</option>
+            <option {% if request.GET.c == 'collection' or '/collection/' in request.path %}selected{% endif %}
+                    value="collection">{% trans "Collection" %}</option>
             {% if request.user.is_authenticated %}
               <option {% if request.GET.c == 'library' %}selected{% endif %}
                       value="library">{% trans "Your library" %}</option>

@@ -14,6 +14,7 @@ from catalog.common.sites import SiteManager
 from catalog.views import people_search as catalog_people_search, discover
 from catalog.views import search as catalog_search
 from journal.search import PERSONAL_SEARCH_SCOPE_ALIASES, JournalQueryParser
+from journal.views import collection_search
 from journal.views import search as journal_search
 from social.views import search as timeline_search
 from takahe.models import Domain
@@ -81,6 +82,8 @@ def search(request):
             return timeline_search(request)
         case "people":
             return catalog_people_search(request)
+        case "collection":
+            return collection_search(request)
         case _:
             return catalog_search(request)
 

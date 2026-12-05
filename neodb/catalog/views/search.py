@@ -279,6 +279,7 @@ def search_suggest(request):
         not keywords
         or category in PERSONAL_SEARCH_SCOPES
         or category in PERSONAL_SEARCH_SCOPE_ALIASES
+        or category == "collection"
         or re.match(r"^[@＠]|^https?://", keywords)
     ):
         return HttpResponse("")

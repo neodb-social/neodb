@@ -91,6 +91,23 @@ class TestSearch:
         r = self.index.search(q)
         assert r.total == 3
 
+    def test_viewer_filter_keeps_ignored_and_restricted(self):
+        user3 = User.register(email="c@d.com", username="userz")
+        mark = Mark(self.user1.identity, self.book1)
+        mark.update(ShelfType.WISHLIST, "a gentle comment", 9, [], 0)
+        mark = Mark(user3.identity, self.book1)
+        mark.update(ShelfType.WISHLIST, "a gentle comment", 9, [], 0)
+        self.user2.identity.mute(self.user1.identity)
+        TakaheIdentity.objects.filter(pk=user3.identity.pk).update(restriction=2)
+
+        q = JournalQueryParser("gentle")
+        q.filter_by_viewer(self.user2.identity)
+        assert set(q.exclude_by["owner_id"]) == {
+            self.user1.identity.pk,
+            user3.identity.pk,
+        }
+        assert self.index.search(q).total == 0
+
 
 def _make_remote_identity(username: str, domain_name: str = "remote.example"):
     domain, _ = Domain.objects.get_or_create(

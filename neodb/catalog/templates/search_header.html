@@ -81,6 +81,13 @@
           <a href="?q={{ request.GET.q|urlencode }}&amp;c=people">{% trans "People & organizations" %}</a>
         {% endif %}
       </li>
+      <li>
+        {% if request.GET.c == "collection" %}
+          <a class="on" aria-current="page">{% trans "Collections" %}</a>
+        {% else %}
+          <a href="?q={{ request.GET.q|urlencode }}&amp;c=collection">{% trans "Collections" %}</a>
+        {% endif %}
+      </li>
       {% if user.is_authenticated %}
         <li>
           {% if search_scope == "library" %}

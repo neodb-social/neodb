@@ -1,15 +1,22 @@
 from typing import Any
 
 from django.contrib.auth.decorators import login_required
-from django.http import HttpResponse
+from django.contrib.auth.views import redirect_to_login
+from django.http import HttpRequest, HttpResponse
 from django.shortcuts import render
 
 from catalog.models import Item
+from catalog.search import guest_page_limit
 from common.models.misc import int_
-from common.utils import AuthedHttpRequest, PageLinksGenerator
+from common.utils import (
+    AuthedHttpRequest,
+    PageLinksGenerator,
+    get_page_size_from_request,
+)
+from takahe.utils import Takahe
 
-from ..models import Article
-from ..search import JournalIndex, JournalQueryParser
+from ..models import Article, Collection
+from ..search import JournalIndex, JournalQueryParser, search_collections
 
 
 @login_required
@@ -37,3 +44,32 @@ def search(request: AuthedHttpRequest, scope: str = "library") -> HttpResponse:
                 query, identity, {scope: r.total}
             )
     return render(request, "search_journal.html", context)
+
+
+def collection_search(request: HttpRequest) -> HttpResponse:
+    page = int_(request.GET.get("page"), 1)
+    page_limit = guest_page_limit(request.user)
+    if page_limit and page > page_limit:
+        return redirect_to_login(request.get_full_path())
+    collections, r = search_collections(
+        request.user,  # pyrefly: ignore[bad-argument-type]
+        request.GET.get("q", default=""),
+        page,
+        get_page_size_from_request(request),
+    )
+    Collection.attach_cover_previews(collections)
+    Takahe.prefetch_takahe_identities([c.owner for c in collections])
+    for c in collections:
+        c.owner_name = c.owner.display_name or ""
+    search_error = r is not None and bool(r.error)
+    return render(
+        request,
+        "search_results_collections.html",
+        {
+            "collections": collections,
+            "pagination": PageLinksGenerator(
+                page, 0 if r is None or search_error else r.pages, request.GET
+            ),
+            "search_error": search_error,
+        },
+    )

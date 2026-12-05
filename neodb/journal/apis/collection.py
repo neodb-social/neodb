@@ -15,6 +15,7 @@ from ninja.files import UploadedFile
 from ninja.pagination import paginate
 
 from catalog.models import Item, ItemSchema
+from catalog.search import guest_page_limit
 from common.api import (
     INVALID_PAGE,
     OptionalOAuthAccessTokenAuth,
@@ -29,9 +30,11 @@ from common.models.misc import MISSING_COVER
 from common.sentry import record_activity
 from journal.models.collection import COVER_MAX_BYTES
 from journal.models.common import (
+    prefetch_latest_posts,
     q_owned_piece_visible_to_user,
     q_piece_visible_to_user,
 )
+from journal.search import search_collections
 from takahe.utils import Takahe
 from users.apis import UserIdentitySchema
 from users.models.apidentity import APIdentity
@@ -303,6 +306,41 @@ def get_user_collection(request, collection_uuid: str):
     if c.owner != request.user.identity and not c.is_editable_by(request.user):
         return Status(403, {"message": "Permission denied"})
     return c
+
+
+@api.get(
+    "/collection/search",
+    response={200: CollectionListSchema, 400: Result, 401: Result, 503: Result},
+    summary="Search collections",
+    tags=["collection"],
+    auth=OptionalOAuthAccessTokenAuth(),
+)
+def search_collection(request, query: str, page: int = 1):
+    """
+    Search collections by title, description, item notes and item titles
+
+    A match in the collection's own text ranks before a match in an item title.
+    Public collections are searched; with a token, also the user's own
+    collections and followers-only collections of followed users.
+
+    count and pages are estimated, the actual data may be less
+
+    without an access token, pages past the site's guest page limit return 401.
+    """
+    if page < 1:
+        return INVALID_PAGE
+    page_limit = guest_page_limit(request.user)
+    if page_limit and page > page_limit:
+        return Status(401, {"message": "Login required for more pages"})
+    collections, r = search_collections(request.user, query, page)
+    if r is None:
+        return Status(400, {"message": "Invalid query"})
+    if r.error:
+        return Status(503, {"message": "Search is temporarily unavailable"})
+    prefetch_latest_posts(collections)
+    Collection.attach_item_count_by_category(collections)
+    _prefetch_collection_owners(collections)
+    return Status(200, {"data": collections, "pages": r.pages, "count": r.total})
 
 
 @api.get(
@@ -846,8 +884,6 @@ def trending_collection(request):
     restricted_owner_ids = list(
         TakaheIdentity.objects.filter(restriction__gt=0).values_list("pk", flat=True)
     )
-    from journal.models.common import prefetch_latest_posts
-
     # re-check visibility with anonymous-viewer semantics: the endpoint is
     # public and cached, and the id list may include collections whose owners
     # made them non-public after the discover job cached them
