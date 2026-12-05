@@ -342,9 +342,14 @@ class MakePostsPrivate(Task):
         meta = self.metadata
         size = self.INDEX_RETRY_BATCH
         posts = meta["unindexed_posts"][:size]
-        if posts and reindex_loose_posts(posts):
-            meta["unindexed_posts"] = meta["unindexed_posts"][size:]
-            meta["index_tries"] = 0
+        if posts:
+            rest = meta["unindexed_posts"][size:]
+            if reindex_loose_posts(posts):
+                meta["unindexed_posts"] = rest
+                meta["index_tries"] = 0
+            else:
+                # behind the ids not tried yet, as for pieces
+                meta["unindexed_posts"] = [*rest, *posts]
         pieces = meta["unindexed_pieces"][:size]
         if pieces:
             meta["unindexed_pieces"] = meta["unindexed_pieces"][size:]

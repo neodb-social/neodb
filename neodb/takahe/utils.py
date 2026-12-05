@@ -1023,9 +1023,10 @@ class Takahe:
 
     @staticmethod
     def make_posts_private(post_pks: Iterable[int], author_pk: int) -> list[int]:
-        """Narrow local posts to their author at once. Takahe's stator then
-        retracts them from other servers and timelines (see
-        PostStates.handle_made_private); the rows, replies and likes stay.
+        """Narrow local posts at once: until takahe's stator retracts them
+        from other servers and timelines (see PostStates.handle_made_private)
+        and clears their mentions, the people they mention can still see them
+        here. The rows, replies and likes stay.
         Returns the ids narrowed: a post that is already private, or that is
         still being delivered, is left alone."""
         post_pks = list(post_pks)
