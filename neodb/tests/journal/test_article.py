@@ -7,12 +7,14 @@ from unittest.mock import MagicMock
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
+from django.db import connections
 from django.template.loader import render_to_string
 from django.test import Client, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from PIL import Image
 
-from catalog.models import Edition
+from catalog.models import Edition, Movie
 from journal.models import Article, Review
 from journal.search import JournalQueryParser
 from takahe.ap_handlers import post_deleted
@@ -1050,6 +1052,39 @@ class TestReviewFeedEnclosure:
         resp = self.client.get(self.feed_url)
         assert resp.status_code == 200
         assert "<enclosure" not in resp.content.decode()
+
+    def test_enclosure_length_is_zero(self):
+        item = Edition.objects.create(title="Sized Book", cover="item/cover.png")
+        Review.update_item_review(item, self.identity, "Sized", "body", visibility=0)
+        resp = self.client.get(self.feed_url)
+        assert resp.status_code == 200
+        assert 'length="0"' in resp.content.decode()
+
+    def test_items_load_in_bulk(self):
+        def add_reviews(start: int, end: int) -> None:
+            for i in range(start, end):
+                cls = Movie if i % 2 else Edition
+                item = cls.objects.create(title=f"Bulk {i}", cover="item/cover.png")
+                Review.update_item_review(
+                    item, self.identity, f"Bulk review {i}", "body", visibility=0
+                )
+
+        def count_queries(expected_items: int) -> int:
+            with (
+                CaptureQueriesContext(connections["default"]) as d,
+                CaptureQueriesContext(connections["takahe"]) as t,
+            ):
+                resp = self.client.get(self.feed_url)
+            assert resp.status_code == 200
+            assert resp.content.decode().count("<item>") == expected_items
+            return len(d.captured_queries) + len(t.captured_queries)
+
+        # both sizes stay under MAX_ITEM_PER_TYPE and hold both item classes
+        add_reviews(0, 3)
+        self.client.get(self.feed_url)
+        few = count_queries(3)
+        add_reviews(3, 9)
+        assert count_queries(9) == few
 
 
 @pytest.mark.django_db(databases="__all__")
