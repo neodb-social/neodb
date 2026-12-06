@@ -3,7 +3,7 @@
 
 ## Community instances
 
-NeoDB is not a single website. To use it, you need to sign up on an instance that lets you connect with other people using NeoDB across the Fediverse and Bluesky.
+NeoDB is not a single website. To use it, you need to sign up on an instance that lets you connect with other people using NeoDB across the Fediverse and Atmosphere.
 
 {servers}
 
