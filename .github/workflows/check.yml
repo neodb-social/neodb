@@ -41,9 +41,10 @@ jobs:
         uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
-      - name: Run mkdocs build
+      - name: Build docs
         run: |
-          uvx --with mkdocs-material mkdocs build
+          uvx zensical@0.1.5 build --strict
+          python misc/docs/postbuild.py
 
   type-checker:
     runs-on: ubuntu-latest

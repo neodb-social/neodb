@@ -4,6 +4,7 @@
 /.env
 /neodb.env
 /compose.override.yml
+/site
 /typings
 /neodb/.coverage
 /neodb/media

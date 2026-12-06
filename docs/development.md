@@ -137,7 +137,12 @@ look lost.
 
 Preview documentation:
 ```
-python -m mkdocs serve
+uv run zensical serve
+```
+
+A full build runs `misc/docs/postbuild.py` after Zensical, which fills the server list and writes `ns.jsonld`; `serve` shows the server list placeholder instead:
+```
+uv run zensical build && uv run python misc/docs/postbuild.py
 ```
 
 Development in Docker Compose
