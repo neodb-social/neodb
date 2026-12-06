@@ -45,6 +45,10 @@
   --nd-art-star-off: #3b4660;
 }
 
+.md-header__topic:first-child { display: none; }
+.md-header__button.md-logo { display: block; }
+.md-header__inner > label[for="__drawer"] { order: -1; }
+
 .md-typeset h1,
 .md-typeset h2,
 .md-typeset h3,
