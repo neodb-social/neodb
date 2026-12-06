@@ -4,31 +4,57 @@ repo_url: http://github.com/neodb-social/neodb
 edit_uri: blob/main/docs/
 site_description: Mark the things you love.
 nav:
-  - Overview: 'index.md'
-  - features.md
-  - servers.md
-  - apps.md
-  - install.md
-  - upgrade.md
-  - configuration.md
-  - storage.md
-  - accounts.md
-  - troubleshooting.md
-  - development.md
-  - api.md
-  - origin.md
+  - Overview: index.md
+  - Use NeoDB:
+    - features.md
+    - servers.md
+    - apps.md
+  - Self-host:
+    - install.md
+    - upgrade.md
+    - configuration.md
+    - storage.md
+    - Manage accounts: accounts.md
+    - troubleshooting.md
+  - Develop:
+    - development.md
+    - api.md
+  - About:
+    - Our story: origin.md
 theme:
   favicon: assets/favicon-32.png
   logo: assets/logo.svg
   name: material
   font:
-    text: Lato
+    text: Figtree
+    code: JetBrains Mono
   palette:
-    primary: custom
-    accent: custom
+    - media: "(prefers-color-scheme)"
+      toggle:
+        icon: material/brightness-auto
+        name: Switch to light mode
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/brightness-4
+        name: Switch to system preference
   features:
-    # - navigation.tabs
-    # - navigation.footer
+    - navigation.sections
+    - navigation.footer
+    - navigation.top
+    - content.action.edit
+    - content.code.copy
+    - search.highlight
+    - toc.follow
   custom_dir: docs/templates
 extra:
   social:
@@ -55,5 +81,3 @@ markdown_extensions:
         - name: mermaid
           class: mermaid
           format: !!python/name:pymdownx.superfences.fence_code_format
-hooks:
-  - misc/docs/mkdocs_hook.py
