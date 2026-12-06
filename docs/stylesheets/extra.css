@@ -91,7 +91,6 @@
 .nd-hero-art .nd-art-bar { fill: var(--nd-art-bar); }
 .nd-hero-art .nd-art-bar-strong { fill: var(--nd-art-bar-strong); }
 .nd-hero-art .nd-art-line { fill: none; stroke: var(--nd-art-line); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 1 8; }
-.nd-hero-art .nd-art-node { fill: var(--nd-art-card); stroke-width: 3; }
 .nd-hero-art .nd-art-badge { stroke: var(--nd-art-card); stroke-width: 4; }
 .nd-hero-art .nd-art-on { fill: #f2b84b; stroke: #f2b84b; }
 .nd-hero-art .nd-art-off { fill: var(--nd-art-star-off); stroke: var(--nd-art-star-off); }
