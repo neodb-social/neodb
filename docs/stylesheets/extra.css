@@ -75,7 +75,8 @@
 .md-typeset .highlight pre { margin: 0; }
 .md-typeset code { font-size: .86em; }
 
-.nd-hero { display: flex; align-items: center; gap: var(--nd-s7); padding: 0 0 var(--nd-s5); clear: both; }
+.md-content__inner:has(> .nd-hero) > .md-content__button { display: none; }
+.nd-hero { display: flex; align-items: flex-start; gap: var(--nd-s7); padding: 0 0 var(--nd-s5); }
 .nd-hero-text { flex: 1 1 0; min-width: 0; }
 .md-typeset .nd-hero h1 { font-size: 3.4rem; line-height: 1.05; margin: 0; letter-spacing: -.02em; color: var(--md-typeset-color); }
 .md-typeset .nd-tagline { font-size: 1.6rem; line-height: 1.2; margin: var(--nd-s3) 0 0; color: var(--md-primary-fg-color); }
