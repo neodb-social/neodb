@@ -223,8 +223,10 @@ class TestCheckinInbound:
         assert checkin.content == "Back row"
         assert Checkin.objects.filter(owner=self.identity).count() == 1
 
-    def test_future_visit_is_now(self):
-        future = "2999-01-01T00:00:00+00:00"
+    @pytest.mark.parametrize(
+        "future", ["2999-01-01T00:00:00+00:00", "2999-01-01T00:00:00"]
+    )
+    def test_future_visit_is_now(self, future):
         before = timezone.now()
         obj = {**self._piece("Checkin", self.place), "published": future}
         del obj["updated"]

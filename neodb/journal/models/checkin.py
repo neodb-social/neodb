@@ -1,6 +1,6 @@
 import logging
 from collections.abc import Iterable
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import Enum
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, Literal, override
@@ -405,6 +405,8 @@ class Checkin(PostMediaMixin, Content):
         of the place page; the visit time is no later than now."""
         try:
             published = datetime.fromisoformat(obj["published"])
+            if published.tzinfo is None:
+                published = published.replace(tzinfo=UTC)
             clamped = cls.visit_time(published)
         except KeyError, TypeError, ValueError:
             return obj
