@@ -183,7 +183,8 @@ class CsvExporter(Task):
                         mark.rating_grade,
                         mark.comment_text,
                         "|".join(mark.tags),
-                        # "no" for a mark that a check-in post tells about
+                        # "no" for a mark with no post of its current status,
+                        # as one that a check-in post tells about
                         "yes" if mark.pk in posted else "no",
                     ]
                     writer.writerow(line)

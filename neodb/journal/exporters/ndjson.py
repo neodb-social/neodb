@@ -364,7 +364,9 @@ class NdjsonExporter(Task):
                     "content": m.ap_object,
                     "visibility": m.visibility,
                     "metadata": m.metadata,
-                    # empty for a mark that a check-in post tells about
+                    # empty for a mark with no post of its current status (a
+                    # shelf change drops the links), as one that a check-in
+                    # post tells about
                     "posts": posts_by_piece.get(m.pk, []),
                 }
                 progress = progress_by_member.get(m.pk)

@@ -194,6 +194,36 @@ class TestCheckinExportImport:
         assert checkin is not None
         assert before <= checkin.created_time <= timezone.now()
 
+    @pytest.mark.parametrize("fmt", ["ndjson", "csv"])
+    def test_wish_with_a_post_round_trip(self, fmt):
+        wished = Place.objects.create(
+            localized_title=[{"lang": "en", "text": "Wished Hall"}],
+            place_type=PlaceType.MUSEUM,
+        )
+        Mark(self.user1.identity, wished).update(
+            ShelfType.WISHLIST, "Must see", None, [], 0
+        )
+        Checkin.check_in(self.user1.identity, wished, "at last")
+        member = Mark(self.user1.identity, wished).shelfmember
+        # a shelf change drops the link to the post of the wish
+        assert member and member.latest_post is None
+        cls = (
+            (NdjsonExporter, NdjsonImporter)
+            if fmt == "ndjson"
+            else (
+                CsvExporter,
+                CsvImporter,
+            )
+        )
+        exporter = cls[0].create(user=self.user1)
+        exporter.run()
+        cls[1].create(user=self.user2, file=exporter.local_path(), visibility=0).run()
+        imported = Mark(self.user2.identity, wished)
+        assert imported.shelf_type == ShelfType.COMPLETE
+        assert imported.shelfmember and imported.shelfmember.latest_post is None
+        # one post for each of the three visits, none for a mark
+        assert _post_count(self.user2) == 3
+
     def test_csv_round_trip(self):
         exporter = CsvExporter.create(user=self.user1)
         exporter.run()
