@@ -1,0 +1,470 @@
+import math
+from functools import cached_property
+from typing import TYPE_CHECKING, Any, Self
+
+from django.core.exceptions import ValidationError
+from django.core.validators import MaxValueValidator, MinValueValidator
+from django.db import models
+from django.utils.translation import gettext_lazy as _
+from ninja import Field, Schema
+
+from common.models import (
+    COUNTRY_CODES,
+    country_display_name,
+    jsondata,
+    normalize_country,
+)
+
+from .common import IdType, ItemCategory
+from .item import Item, ItemSchema, ItemType
+
+# deepest within chain walked; real hierarchies stop well before this
+_MAX_WITHIN_DEPTH = 20
+# entries of "Places here" shown on a place page
+CONTAINED_PLACES_LIMIT = 50
+
+OSM_BASE_URL = "https://www.openstreetmap.org/"
+
+
+class PlaceKind(models.TextChoices):
+    COUNTRY = "country", _("country")
+    REGION = "region", _("region")
+    CITY = "city", _("city")
+    DISTRICT = "district", _("district")
+    VENUE = "venue", _("venue")
+
+
+class PlaceType(models.TextChoices):
+    CINEMA = "cinema", _("cinema")
+    THEATER = "theater", _("theater")
+    MUSEUM = "museum", _("museum")
+    GALLERY = "gallery", _("gallery")
+    LIBRARY = "library", _("library")
+    BOOKSTORE = "bookstore", _("bookstore")
+    MUSIC_VENUE = "music_venue", _("music venue")
+    CONVENTION_CENTER = "convention_center", _("convention center")
+    CAFE = "cafe", _("cafe")
+    RESTAURANT = "restaurant", _("restaurant")
+    BAR = "bar", _("bar")
+    PARK = "park", _("park")
+    LANDMARK = "landmark", _("landmark")
+    OTHER = "other", _("other")
+
+
+ADDRESS_KEYS = ("street", "locality", "region", "postal_code", "country")
+
+_ADDRESS_SCHEMA = {
+    "type": "dict",
+    "keys": {
+        "street": {"type": "string", "title": _("street")},
+        "locality": {"type": "string", "title": _("locality")},
+        "region": {"type": "string", "title": _("region")},
+        "postal_code": {"type": "string", "title": _("postal code")},
+        "country": {
+            "type": "string",
+            "title": _("country"),
+            "placeholder": _("ISO 3166-1 alpha-2 code, e.g. FR"),
+        },
+    },
+}
+
+
+def normalize_country_code(value: Any) -> str | None:
+    """An ISO 3166-1 alpha-2 code in upper case, or None if unknown."""
+    code = normalize_country(value) if isinstance(value, str) else None
+    if code and len(code) == 2 and code.upper() in COUNTRY_CODES:
+        return code.upper()
+    return None
+
+
+def normalize_address(value: Any) -> dict[str, str]:
+    if not isinstance(value, dict):
+        return {}
+    address: dict[str, str] = {}
+    for key in ADDRESS_KEYS:
+        v = value.get(key)
+        if key == "country":
+            v = normalize_country_code(v)
+        elif isinstance(v, (int, float)) and not isinstance(v, bool):
+            v = str(v)
+        if isinstance(v, str) and v.strip():
+            address[key] = v.strip()
+    return address
+
+
+def coerce_coordinates(latitude: Any, longitude: Any) -> tuple[float, float] | None:
+    """A valid (latitude, longitude) pair, or None if either is missing or bad."""
+    try:
+        lat = float(latitude)
+        lon = float(longitude)
+    except TypeError, ValueError:
+        return None
+    if not (math.isfinite(lat) and math.isfinite(lon)):
+        return None
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    return lat, lon
+
+
+def _format_coordinate(value: float) -> str:
+    return f"{value:.7f}".rstrip("0").rstrip(".")
+
+
+class PlaceAddressSchema(Schema):
+    street: str | None = None
+    locality: str | None = None
+    region: str | None = None
+    postal_code: str | None = None
+    country: str | None = None
+
+
+class PlaceRefSchema(Schema):
+    id: str = Field(alias="absolute_url")
+    uuid: str
+    url: str
+    api_url: str
+    title: str = Field(alias="display_title")
+    kind: str
+
+
+class PlaceSchema(ItemSchema):
+    # kind, latitude and longitude carry no default, so items of other types
+    # never validate as a place in the union of search results
+    kind: str
+    place_type: str | None = None
+    latitude: float | None
+    longitude: float | None
+    address: PlaceAddressSchema | None = None
+    within: PlaceRefSchema | None = None
+    official_site: str | None = None
+    opening_hours: str | None = None
+
+    @staticmethod
+    def resolve_address(obj: "Place") -> dict[str, str] | None:
+        return obj.address or None
+
+    @staticmethod
+    def resolve_within(obj: "Place") -> "Place | None":
+        return obj.live_within
+
+
+class Place(Item):
+    if TYPE_CHECKING:
+        contained_places: models.QuerySet["Place"]
+        within_id: int | None
+    schema = PlaceSchema
+    type = ItemType.Place
+    category = ItemCategory.Place
+    url_path = "place"
+
+    latitude = models.FloatField(
+        _("latitude"),
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(-90), MaxValueValidator(90)],
+    )
+    longitude = models.FloatField(
+        _("longitude"),
+        null=True,
+        blank=True,
+        validators=[MinValueValidator(-180), MaxValueValidator(180)],
+    )
+    within = models.ForeignKey(
+        "self",
+        verbose_name=_("within"),
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="contained_places",
+    )
+    kind = jsondata.CharField(
+        _("kind"),
+        max_length=20,
+        choices=PlaceKind.choices,
+        default=PlaceKind.VENUE,
+    )
+    place_type = jsondata.CharField(
+        _("place type"),
+        max_length=30,
+        choices=PlaceType.choices,
+        blank=True,
+        default="",
+    )
+    address = jsondata.JSONField(
+        verbose_name=_("address"),
+        null=False,
+        blank=True,
+        default=dict,
+        schema=_ADDRESS_SCHEMA,
+    )
+    official_site = jsondata.CharField(
+        verbose_name=_("website"), max_length=1000, null=True, blank=True
+    )
+    opening_hours = jsondata.CharField(
+        verbose_name=_("opening hours"),
+        max_length=1000,
+        null=True,
+        blank=True,
+        help_text=_("OpenStreetMap opening_hours syntax, e.g. Mo-Fr 10:00-18:00"),
+    )
+
+    COORDINATE_FIELDS = ("latitude", "longitude")
+    METADATA_COPY_LIST = [
+        "localized_title",
+        "localized_description",
+        "kind",
+        "place_type",
+        "latitude",
+        "longitude",
+        "address",
+        "official_site",
+        "opening_hours",
+    ]
+
+    class Meta:
+        indexes = [
+            models.Index(
+                fields=["latitude", "longitude"], name="catalog_place_lat_lon_idx"
+            )
+        ]
+
+    @classmethod
+    def lookup_id_type_choices(cls):
+        id_types = [IdType.OpenStreetMap, IdType.WikiData]
+        return [(i.value, i.label) for i in id_types]
+
+    def _ancestor_ids(self, start_id: int | None) -> list[int]:
+        """Ids along the within chain from start_id up, as stored."""
+        ids: list[int] = []
+        node_id = start_id
+        while node_id is not None and len(ids) < _MAX_WITHIN_DEPTH:
+            if node_id in ids:
+                break
+            ids.append(node_id)
+            node_id = (
+                Place.objects.filter(pk=node_id)
+                .values_list("within_id", flat=True)
+                .first()
+            )
+        return ids
+
+    def within_creates_cycle(self, candidate_id: int | None) -> bool:
+        if candidate_id is None or self.pk is None:
+            return False
+        return self.pk in self._ancestor_ids(candidate_id)
+
+    def clean(self):
+        super().clean()
+        if self.within_id is not None and self.within_creates_cycle(self.within_id):
+            raise ValidationError(
+                {"within": _("A place cannot be inside itself or its own sub-places.")}
+            )
+        if (self.latitude is None) != (self.longitude is None):
+            raise ValidationError(
+                _("Latitude and longitude must be given together, or both left empty.")
+            )
+
+    def save(self, *args, **kwargs):
+        if self.within_id is not None and self.within_creates_cycle(self.within_id):
+            raise ValueError(f"within of {self} would form a cycle")
+        super().save(*args, **kwargs)
+
+    @property
+    def live_within(self) -> "Place | None":
+        ancestors = self.ancestors
+        return ancestors[0] if ancestors else None
+
+    @cached_property
+    def ancestors(self) -> list["Place"]:
+        """Places this one is within, nearest first.
+
+        Merged places are followed to their target; the chain stops at a
+        deleted place, a repeat, or a bounded depth, so bad data cannot loop.
+        """
+        chain: list[Place] = []
+        seen = {self.pk}
+        node = self.within
+        while node is not None and len(chain) < _MAX_WITHIN_DEPTH:
+            final = node.final_item
+            if not isinstance(final, Place) or final.is_deleted or final.pk in seen:
+                break
+            seen.add(final.pk)
+            chain.append(final)
+            node = final.within
+        return chain
+
+    def contained_places_qs(self) -> "models.QuerySet[Place]":
+        return self.contained_places.filter(
+            is_deleted=False, merged_to_item__isnull=True
+        )
+
+    @cached_property
+    def contained_place_count(self) -> int:
+        return self.contained_places_qs().count()
+
+    @cached_property
+    def contained_place_list(self) -> list["Place"]:
+        return list(self.contained_places_qs().order_by("pk")[:CONTAINED_PLACES_LIMIT])
+
+    @property
+    def has_coordinates(self) -> bool:
+        return self.latitude is not None and self.longitude is not None
+
+    @property
+    def geo_uri(self) -> str | None:
+        if self.latitude is None or self.longitude is None:
+            return None
+        return f"geo:{_format_coordinate(self.latitude)},{_format_coordinate(self.longitude)}"
+
+    @property
+    def osm_id(self) -> str | None:
+        if self.primary_lookup_id_type == IdType.OpenStreetMap:
+            return self.primary_lookup_id_value
+        for res in self.external_resources.all():
+            if res.id_type == IdType.OpenStreetMap:
+                return res.id_value
+        return None
+
+    @property
+    def osm_url(self) -> str | None:
+        osm_id = self.osm_id
+        return OSM_BASE_URL + osm_id if osm_id else None
+
+    @property
+    def has_osm_data(self) -> bool:
+        return any(
+            res.id_type == IdType.OpenStreetMap for res in self.external_resources.all()
+        )
+
+    @property
+    def country_name(self) -> str:
+        code = (self.address or {}).get("country")
+        return country_display_name(code) if code else ""
+
+    @property
+    def display_address(self) -> str:
+        address = self.address or {}
+        parts = [
+            address.get("street"),
+            address.get("locality"),
+            address.get("region"),
+            address.get("postal_code"),
+            self.country_name,
+        ]
+        return ", ".join(p for p in parts if p)
+
+    @property
+    def display_kind(self) -> str:
+        if self.place_type in PlaceType.values:
+            return str(PlaceType(self.place_type).label)
+        if self.kind in PlaceKind.values:
+            return str(PlaceKind(self.kind).label)
+        return ""
+
+    def _normalize_place_fields(self) -> bool:
+        changed = False
+        pair = coerce_coordinates(self.latitude, self.longitude)
+        lat, lon = pair if pair else (None, None)
+        if (self.latitude, self.longitude) != (lat, lon):
+            self.latitude, self.longitude = lat, lon
+            changed = True
+        address = normalize_address(self.address)
+        if address != (self.address or {}):
+            self.address = address
+            changed = True
+        if self.kind not in PlaceKind.values:
+            self.kind = PlaceKind.VENUE
+            changed = True
+        if self.place_type and self.place_type not in PlaceType.values:
+            self.place_type = PlaceType.OTHER
+            changed = True
+        return changed
+
+    def normalize_metadata(self, override_resources=None) -> bool:
+        r = super().normalize_metadata(override_resources)
+        r |= self._normalize_place_fields()
+        return r
+
+    def _should_replace_metadata(self, key, incoming, overwrite=False) -> bool:
+        if key in self.COORDINATE_FIELDS:
+            # set as a pair by _adopt_coordinates, which keeps a 0.0 value
+            return False
+        return super()._should_replace_metadata(key, incoming, overwrite)
+
+    def _adopt_coordinates(
+        self, latitude: Any, longitude: Any, overwrite: bool
+    ) -> bool:
+        pair = coerce_coordinates(latitude, longitude)
+        if pair is None or (self.has_coordinates and not overwrite):
+            return False
+        if (self.latitude, self.longitude) == pair:
+            return False
+        self.latitude, self.longitude = pair
+        return True
+
+    def merge_data_from_external_resource(
+        self, p, ignore_existing_content: bool = False
+    ):
+        type(self).normalize_legacy_metadata(p.metadata)
+        self._adopt_coordinates(
+            p.metadata.get("latitude"),
+            p.metadata.get("longitude"),
+            ignore_existing_content,
+        )
+        super().merge_data_from_external_resource(p, ignore_existing_content)
+
+    def _merge_into(self, to_item: Self) -> None:
+        if to_item._adopt_coordinates(self.latitude, self.longitude, False):
+            to_item.save(update_fields=["latitude", "longitude"])
+        super()._merge_into(to_item)
+        within_id = to_item.within_id
+        if within_id == self.pk:
+            # the target sat inside the place merged into it
+            within_id = None
+        if within_id is None and self.within_id not in (None, to_item.pk):
+            if not to_item.within_creates_cycle(self.within_id):
+                within_id = self.within_id
+        if within_id != to_item.within_id:
+            to_item.within_id = within_id
+            to_item.save(update_fields=["within"])
+        # a place above the target cannot also sit inside it
+        above_target = set(to_item._ancestor_ids(to_item.within_id))
+        Place.objects.filter(within_id=self.pk).exclude(pk=to_item.pk).exclude(
+            pk__in=above_target
+        ).update(within_id=to_item.pk)
+
+    def to_indexable_titles(self) -> list[str]:
+        return list({t["text"] for t in self.localized_title if t["text"]})
+
+    def to_schema_org(self):
+        data = super().to_schema_org()
+        data["@type"] = "Place"
+        address = self.address or {}
+        if address:
+            postal: dict[str, str] = {"@type": "PostalAddress"}
+            for key, prop in (
+                ("street", "streetAddress"),
+                ("locality", "addressLocality"),
+                ("region", "addressRegion"),
+                ("postal_code", "postalCode"),
+                ("country", "addressCountry"),
+            ):
+                if address.get(key):
+                    postal[prop] = address[key]
+            data["address"] = postal
+        if self.has_coordinates:
+            data["geo"] = {
+                "@type": "GeoCoordinates",
+                "latitude": self.latitude,
+                "longitude": self.longitude,
+            }
+        parent = self.live_within
+        if parent:
+            data["containedInPlace"] = {
+                "@type": "Place",
+                "name": parent.display_title,
+                "url": parent.absolute_url,
+            }
+        if self.official_site:
+            data["sameAs"] = self.official_site
+        return data

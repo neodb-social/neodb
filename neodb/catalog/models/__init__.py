@@ -46,6 +46,13 @@ from .performance import (
     PerformanceProductionSchema,
     PerformanceSchema,
 )
+from .place import (
+    Place,
+    PlaceKind,
+    PlaceRefSchema,
+    PlaceSchema,
+    PlaceType,
+)
 from .podcast import (
     Podcast,
     PodcastEpisode,
@@ -147,6 +154,11 @@ __all__ = [
     "PerformanceProduction",
     "PerformanceProductionSchema",
     "PerformanceSchema",
+    "Place",
+    "PlaceKind",
+    "PlaceRefSchema",
+    "PlaceSchema",
+    "PlaceType",
     "Podcast",
     "PodcastEpisode",
     "PodcastEpisodeSchema",

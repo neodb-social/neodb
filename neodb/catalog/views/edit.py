@@ -91,6 +91,8 @@ def _display_value(value: Any) -> str:
         return "-"
     if isinstance(value, str):
         return value
+    if isinstance(value, Item):
+        return value.absolute_url
     return json.dumps(value, ensure_ascii=False, indent=2, sort_keys=True, default=str)
 
 

@@ -43,6 +43,8 @@ from .models import (
     PerformanceProduction,
     PerformanceProductionSchema,
     PerformanceSchema,
+    Place,
+    PlaceSchema,
     Podcast,
     PodcastEpisode,
     PodcastEpisodeSchema,
@@ -88,6 +90,7 @@ class SearchResult(Schema):
         | PerformanceSchema
         | PodcastEpisodeSchema
         | PeopleSchema
+        | PlaceSchema
     ]
     pages: int
     count: int
@@ -171,6 +174,7 @@ class SearchableItemCategory(Enum):
     Game = "game"
     Podcast = "podcast"
     Performance = "performance"
+    Place = "place"
 
 
 class CreditItemType(str, Enum):
@@ -829,6 +833,16 @@ def get_performance(request, item_uuid: str, response: HttpResponse):
 )
 def get_performance_production(request, item_uuid: str, response: HttpResponse):
     return _get_item(PerformanceProduction, item_uuid, response)
+
+
+@api.get(
+    "/place/{item_uuid}",
+    response={200: PlaceSchema, 302: RedirectedResult, 404: Result},
+    auth=None,
+    tags=["catalog"],
+)
+def get_place(request, item_uuid: str, response: HttpResponse):
+    return _get_item(Place, item_uuid, response)
 
 
 class RecommendationResult(Schema):
