@@ -269,6 +269,38 @@ def test_checkin_location_and_piece_reach_the_wire(identity: Identity, config_sy
 
 
 @pytest.mark.django_db
+def test_review_article_carries_checkin_and_location(identity: Identity, config_system):
+    """A review with a place posts as an Article whose relatedWith holds the
+    Review and the Checkin, with the place as its location."""
+    post = Post.create_local(author=identity, content="<p>reviewed a show</p>")
+    post.type = Post.Types.article
+    post.type_data = {
+        "object": {
+            "name": "My Review Title",
+            "tag": [_ITEM_TAG],
+            "relatedWith": [_REVIEW_AP, _CHECKIN_AP],
+            "location": _CHECKIN_LOCATION,
+        }
+    }
+    post.save()
+    ns = "https://neodb.net/ns#"
+    as_ns = "https://www.w3.org/ns/activitystreams#"
+    wire = canonicalise(post.to_create_ap(), include_security=True)
+    obj = jsonld.expand(wire)[0][as_ns + "object"][0]
+    assert obj["@type"] == [as_ns + "Article"]
+    assert [p["@type"] for p in obj[ns + "relatedWith"]] == [
+        [ns + "Review"],
+        [ns + "Checkin"],
+    ]
+    assert obj[as_ns + "location"][0][as_ns + "url"] == [{"@id": _PLACE_URL}]
+    for trusted in (False, True):
+        received = canonicalise(copy.deepcopy(wire), outbound=False, trusted=trusted)
+        assert received["object"]["type"] == "Article"
+        assert received["object"]["location"] == _CHECKIN_LOCATION
+        assert received["object"]["relatedWith"] == [_REVIEW_AP, _CHECKIN_AP]
+
+
+@pytest.mark.django_db
 def test_to_ap_includes_multiple_related_with(identity: Identity, config_system):
     """All objects (Status + Comment + Rating) appear in the relatedWith list."""
     post = Post.create_local(author=identity, content="<p>marked a book</p>")

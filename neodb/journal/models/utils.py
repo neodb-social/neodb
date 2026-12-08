@@ -35,10 +35,14 @@ def cleanup_deleted_post(post_pk: int) -> None:
     takahe.ap_handlers.post_deleted queue callback.
     """
     for piece in Piece.objects.filter(posts__id=post_pk):
-        if piece.local and piece.__class__ not in (Note, Article, Checkin):
-            # Marks/Reviews/Comments are NeoDB-managed; keep the piece even
-            # if the user nukes the timeline post (legacy behavior), but
-            # refresh its index doc, which may reference the deleted post
+        if piece.local and (
+            piece.__class__ not in (Note, Article, Checkin)
+            or (isinstance(piece, Checkin) and piece.source_id)
+        ):
+            # Marks/Reviews/Comments, and the visits of marks and reviews,
+            # are NeoDB-managed; keep the piece even if the user nukes the
+            # timeline post (legacy behavior), but refresh its index doc,
+            # which may reference the deleted post
             piece.update_index()
             continue
         # delete piece if the deleted post is the most recent one for the piece
@@ -75,6 +79,10 @@ def reset_journal_visibility_for_user(owner: APIdentity, visibility: int):
     Comment.objects.filter(owner=owner).update(visibility=visibility)
     Rating.objects.filter(owner=owner).update(visibility=visibility)
     Review.objects.filter(owner=owner).update(visibility=visibility)
+    # a visit of a mark or review is never wider than it
+    Checkin.objects.filter(
+        owner=owner, source__isnull=False, visibility__lt=visibility
+    ).update(visibility=visibility)
 
 
 def remove_uploaded_files_by_identity(owner: APIdentity) -> int:

@@ -1,6 +1,8 @@
 import logging
 from datetime import datetime
-from typing import Any, override
+from enum import Enum
+from functools import cached_property
+from typing import TYPE_CHECKING, Any, Literal, override
 
 from django.conf import settings
 from django.db import models, transaction
@@ -10,17 +12,42 @@ from django.utils.html import escape
 from django.utils.translation import gettext as _
 
 from catalog.models import Item, Place
+from journal.search import JournalIndex
+from takahe.models import Post
+from takahe.utils import Takahe
 from users.models import APIdentity
 
 from .attachment import Attachment, PostMediaMixin
-from .common import Content
-from .mark import Mark
+from .common import Content, Piece, PiecePost, VisibilityType
 from .renderers import render_post_with_macro, render_spoiler_text, render_text
-from .shelf import ShelfType
+from .shelf import ShelfMember, ShelfType
+
+if TYPE_CHECKING:
+    from .review import Review
 
 logger = logging.getLogger(__name__)
 
 MAX_CHECKIN_PHOTOS = 4
+# marks "at <place>" in the HTML of a mark or review post
+PLACE_PHRASE_CLASS = "neodb-place"
+
+
+class Unchanged(Enum):
+    """The place of a mark or review is not part of the change."""
+
+    UNCHANGED = "unchanged"
+
+
+UNCHANGED = Unchanged.UNCHANGED
+PlaceChange = Place | None | Literal[Unchanged.UNCHANGED]
+
+
+def tells_about_others(post: Post) -> bool:
+    """Whether a post tells about a piece other than a check-in, such as a
+    mark or a review with its check-in in it."""
+    obj = (post.type_data or {}).get("object") or {}
+    related = obj.get("relatedWith") or []
+    return any(isinstance(o, dict) and o.get("type") != "Checkin" for o in related)
 
 
 class Checkin(PostMediaMixin, Content):
@@ -45,6 +72,19 @@ class Checkin(PostMediaMixin, Content):
         on_delete=models.SET_NULL,
         related_name="related_checkins",
     )
+    # the mark or review whose "Where" made this check-in; when they have
+    # the same visibility, the post of the source tells about the visit and
+    # the check-in has no post of its own
+    source = models.ForeignKey(
+        Piece,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="linked_checkins",
+    )
+    # the visit of an earlier finish of the source, which a later finish
+    # does not change
+    past_visit = models.BooleanField(default=False)
 
     class Meta:
         indexes = [
@@ -70,6 +110,109 @@ class Checkin(PostMediaMixin, Content):
     @property
     def delete_url(self) -> str:
         return reverse("journal:checkin_delete", args=[self.uuid])
+
+    @cached_property
+    def source_piece(self) -> Piece | None:
+        """The mark or review of this visit, as its own class."""
+        if not self.source_id:
+            return None
+        return Piece.objects.filter(pk=self.source_id).first()
+
+    @property
+    def embedded(self) -> bool:
+        """Whether the posts of the source tell about this visit."""
+        source = self.source_piece
+        return source is not None and source.visibility == self.visibility
+
+    def private_root(self) -> Piece:
+        source = self.source_piece
+        return source if source is not None and self.embedded else self
+
+    @property
+    def place_phrase(self) -> str:
+        """HTML for "at <place>" in the post of the source.
+
+        The marker class lets an older post lose the phrase without knowing
+        the current title or address of the place.
+        """
+        link = f"{settings.SITE_INFO['site_url']}/~neodb~{self.item.url}"
+        place = f'<a href="{link}">{escape(self.item.display_title)}</a>'
+        phrase = _("at {place}").format(place=place)
+        return f' <span class="{PLACE_PHRASE_CLASS}">{phrase}</span>'
+
+    def embed_in(self, data: dict[str, Any]) -> None:
+        """Add this visit to the ActivityPub data of the post of its source."""
+        data["object"]["relatedWith"].append(self.ap_object)
+        location = self.ap_location
+        if location:
+            data["object"]["location"] = location
+
+    def _shared_posts(self) -> list[Post]:
+        posts = Post.objects.filter(pk__in=self.all_post_ids).only("pk", "type_data")
+        return [p for p in posts if tells_about_others(p)]
+
+    def remove_from_posts(self, rerendered: set[int] | None = None) -> None:
+        """Take this visit out of the posts of its source, and unlink them.
+
+        A post in ``rerendered`` is only unlinked, as its source renders it
+        again right after.
+        """
+        shared = [p.pk for p in self._shared_posts()]
+        if not shared:
+            return
+        edited = [
+            pk
+            for pk in shared
+            if pk not in (rerendered or set())
+            and Takahe.remove_from_post(pk, self.absolute_url, PLACE_PHRASE_CLASS)
+        ]
+        PiecePost.objects.filter(piece=self, post_id__in=shared).delete()
+        self._invalidate_post_caches()
+        if edited:
+            JournalIndex.instance().replace_posts(Takahe.get_posts(edited))
+
+    def delete_own_posts(self) -> None:
+        """Delete the posts of this visit that tell about nothing else."""
+        shared = {p.pk for p in self._shared_posts()}
+        own = [pk for pk in self.all_post_ids if pk not in shared]
+        if own:
+            Takahe.delete_posts(own)
+            PiecePost.objects.filter(piece=self, post_id__in=own).delete()
+            self._invalidate_post_caches()
+
+    def sync_to_timeline(self, update_mode: int = 0):
+        if self.embedded:
+            return None
+        # its own post must never be one that tells about another piece
+        self.remove_from_posts()
+        return super().sync_to_timeline(update_mode)
+
+    def sync_to_social_accounts(
+        self, update_mode: int = 0, platforms: list[str] | None = None
+    ):
+        if self.embedded:
+            return
+        return super().sync_to_social_accounts(update_mode, platforms)
+
+    def delete_from_timeline(self):
+        self.remove_from_posts()
+        super().delete_from_timeline()
+
+    def update_index(self):
+        source = self.source_piece if self.embedded else None
+        if source is None:
+            super().update_index()
+            return
+        # indexed within the doc of its source, which has the same post
+        super().delete_index()
+        source.update_index()
+
+    def delete(self, *args, **kwargs):
+        source = self.source_piece
+        r = super().delete(*args, **kwargs)
+        if source is not None:
+            source.update_index()
+        return r
 
     @property
     def ap_object(self) -> dict[str, Any]:
@@ -165,10 +308,51 @@ class Checkin(PostMediaMixin, Content):
         if checkin and checkin.latest_post_id == post.pk:
             Attachment.sync_from_post(checkin, post)
             related_id = related.pk if related else None
-            if checkin.related_item_id != related_id:
-                cls.objects.filter(pk=checkin.pk).update(related_item_id=related_id)
+            source = cls._source_in_post(owner, related, post)
+            source_id = source.pk if source else None
+            if (checkin.related_item_id, checkin.source_id) != (related_id, source_id):
+                cls.objects.filter(pk=checkin.pk).update(
+                    related_item_id=related_id, source_id=source_id
+                )
                 checkin.related_item_id = related_id
+                checkin.source_id = source_id
         return checkin
+
+    @classmethod
+    def forget_untold(cls, post: Post) -> None:
+        """For a remote post of a mark or review that tells of no visit: the
+        visit it told of is gone, and an older visit is a past one."""
+        for checkin in cls.objects.filter(
+            local=False, past_visit=False, source__post_relations__post_id=post.pk
+        ).distinct():
+            source = checkin.source_piece
+            if checkin.latest_post_id == post.pk:
+                checkin.delete()
+            elif source and source.latest_post_id == post.pk:
+                cls.objects.filter(pk=checkin.pk).update(past_visit=True)
+
+    @staticmethod
+    def _source_in_post(
+        owner: APIdentity, item: Item | None, post: Post
+    ) -> Piece | None:
+        """The mark or review on ``item`` that a post of ``owner`` tells about
+        together with a visit."""
+        from .review import Review  # review.py imports this module
+
+        if item is None:
+            return None
+        pieces = Piece.objects.filter(post_relations__post_id=post.pk).instance_of(
+            ShelfMember, Review
+        )
+        return next(
+            (
+                p
+                for p in pieces
+                if getattr(p, "owner_id", None) == owner.pk
+                and getattr(p, "item_id", None) == item.pk
+            ),
+            None,
+        )
 
     def get_crosspost_postfix(self) -> str:
         tags = render_post_with_macro(
@@ -217,6 +401,8 @@ class Checkin(PostMediaMixin, Content):
         return params
 
     def to_indexable_doc(self) -> dict[str, Any]:
+        if self.embedded:
+            return {}
         items = [self.item]
         if self.related_item:
             items.append(self.related_item)
@@ -233,6 +419,8 @@ class Checkin(PostMediaMixin, Content):
         The check-in post tells about the visit, so the mark gets no post of
         its own. A mark on another shelf than wishlist is left alone.
         """
+        from .mark import Mark  # mark.py imports this module
+
         others = Checkin.objects.filter(owner=self.owner, item=self.item).exclude(
             pk=self.pk
         )
@@ -305,6 +493,8 @@ class Checkin(PostMediaMixin, Content):
 
         ``attachments`` None keeps the photos.
         """
+        if self.source_id:
+            raise ValueError(_("Change this place in its mark or review."))
         with transaction.atomic():
             self.content = content
             self.visibility = visibility
@@ -316,3 +506,100 @@ class Checkin(PostMediaMixin, Content):
             self.crosspost_when_save = share_to_mastodon
             self.language_when_save = language
             self.save()
+
+    @classmethod
+    def current_for(cls, source: Piece) -> "Checkin | None":
+        """The visit of the current finish of a mark, or of a review."""
+        return (
+            cls.objects.filter(source_id=source.pk, past_visit=False)
+            .order_by("-pk")
+            .first()
+        )
+
+    @classmethod
+    def update_for_source(
+        cls,
+        source: "ShelfMember | Review",
+        place: PlaceChange,
+        place_private: bool | None,
+        last_visibility: int | None,
+        new_visit: bool = False,
+        rerendered: set[int] | None = None,
+    ) -> "Checkin | None":
+        """Apply the "Where" of a mark or review, before its post is synced.
+
+        ``place`` UNCHANGED keeps the current visit and None removes it.
+        ``new_visit`` starts one more finish: the visits so far become past
+        visits, which stay as they are. Without ``place_private``, a visit more private
+        than its source stays so, and any other follows the source.
+        ``rerendered`` holds the post that the coming sync renders again.
+        """
+        if isinstance(source.item, Place):
+            # a mark of a place is not at another place
+            return None
+        if (
+            place is not UNCHANGED
+            and place is not None
+            and not isinstance(place, Place)
+        ):
+            raise ValueError(_("Only a place can have check-ins."))
+        if new_visit:
+            cls.objects.filter(source_id=source.pk, past_visit=False).update(
+                past_visit=True
+            )
+            if place is UNCHANGED:
+                return None
+        current = None if new_visit else cls.current_for(source)
+        if place is UNCHANGED:
+            if current is None or current.place is None:
+                return current
+            place = current.place
+        if place is None:
+            if current is not None:
+                current.remove_from_posts(rerendered)
+                current.delete()
+            return None
+        assert isinstance(place, Place)
+        if place_private is None:
+            place_private = (
+                current is not None
+                and last_visibility is not None
+                and current.visibility > last_visibility
+            )
+        visibility = VisibilityType.Private if place_private else source.visibility
+        embedded = visibility == source.visibility
+        if current is None:
+            checkin = cls(
+                owner=source.owner,
+                item=place,
+                source=source,
+                visibility=visibility,
+                created_time=source.created_time,
+                related_item=source.item,
+            )
+            checkin.__dict__["source_piece"] = source
+            checkin.save(post_when_save=False, index_when_save=False)
+            checkin.mark_been_there()
+            if embedded:
+                checkin.sync_to_webhooks("create")
+            else:
+                checkin.save(created=True)
+            return checkin
+        current.__dict__["source_piece"] = source
+        moved = current.item_id != place.pk
+        if moved or not embedded:
+            current.remove_from_posts(rerendered)
+        if embedded:
+            current.delete_own_posts()
+        current.item = place
+        current.visibility = visibility
+        current.created_time = source.created_time
+        current.related_item = source.item
+        if embedded:
+            current.save(post_when_save=False, index_when_save=False)
+            current.sync_to_webhooks("update")
+        else:
+            current.save()
+        if moved:
+            current.mark_been_there()
+        return current

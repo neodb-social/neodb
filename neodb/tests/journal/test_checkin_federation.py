@@ -6,7 +6,7 @@ import pytest
 from django.test import Client
 
 from catalog.models import Item, Movie, Place
-from journal.models import Checkin, ShelfMember, ShelfType
+from journal.models import Checkin, Review, ShelfMember, ShelfType
 from takahe import ap_handlers
 from takahe.ap_handlers import post_fetched
 from takahe.models import Post
@@ -46,11 +46,13 @@ class TestCheckinInbound:
     def _status(self, item: Item) -> dict[str, Any]:
         return self._piece("Status", item, status="complete")
 
-    def _fetch(self, tag: Item, pieces: list[dict[str, Any]]) -> Post:
+    def _fetch(
+        self, tag: Item, pieces: list[dict[str, Any]], typ: str = "Note"
+    ) -> Post:
         self.count += 1
         obj = {
             "id": f"https://remote.example/post/{self.count}",
-            "type": "Note",
+            "type": typ,
             "published": PUBLISHED,
             "attributedTo": self.actor,
             "content": "<p>checked in</p>",
@@ -62,7 +64,7 @@ class TestCheckinInbound:
             local=False,
             object_uri=obj["id"],
             content=obj["content"],
-            type="Note",
+            type=typ,
             type_data={"object": obj},
             visibility=Post.Visibilities.public,
             state="fanned_out",
@@ -70,6 +72,64 @@ class TestCheckinInbound:
         post_fetched(post.pk, obj)
         self.post_obj = obj
         return post
+
+    def _refetch(self, post: Post, pieces: list[dict[str, Any]]) -> None:
+        obj = {**post.type_data["object"], "relatedWith": pieces}  # type: ignore
+        post.type_data = {"object": obj}
+        post.save()
+        post_fetched(post.pk, obj)
+
+    def test_mark_post_with_place(self):
+        status = self._status(self.movie)
+        visit = self._piece("Checkin", self.place, relatedItem=self.movie.absolute_url)
+        post = self._fetch(self.movie, [status, visit])
+        member = ShelfMember.objects.get(owner=self.identity)
+        checkin = Checkin.objects.get(owner=self.identity)
+        assert checkin.item_id == self.place.pk
+        assert checkin.related_item_id == self.movie.pk
+        assert checkin.source_id == member.pk
+        assert checkin.latest_post_id == member.latest_post_id == post.pk
+        assert Checkin.current_for(member) == checkin
+        # the peer takes the place out of the post
+        self._refetch(post, [status])
+        assert not Checkin.objects.filter(pk=checkin.pk).exists()
+        assert ShelfMember.objects.filter(pk=member.pk).exists()
+
+    def test_mark_again_without_place(self):
+        visit = self._piece("Checkin", self.place, relatedItem=self.movie.absolute_url)
+        status = self._status(self.movie)
+        old = self._fetch(self.movie, [status, visit])
+        checkin = Checkin.objects.get(owner=self.identity)
+        later = "2025-04-01T20:00:00+00:00"
+        new = self._fetch(
+            self.movie, [{**status, "published": later, "updated": later}]
+        )
+        member = ShelfMember.objects.get(owner=self.identity)
+        assert member.latest_post_id == new.pk
+        checkin.refresh_from_db()
+        assert checkin.past_visit
+        assert checkin.latest_post_id == old.pk
+        assert Checkin.current_for(member) is None
+
+    def test_review_post_with_place(self):
+        review = self._piece(
+            "Review",
+            self.movie,
+            name="Title",
+            content="Body",
+            mediaType="text/markdown",
+        )
+        visit = self._piece("Checkin", self.place, relatedItem=self.movie.absolute_url)
+        post = self._fetch(self.movie, [review, visit], typ="Article")
+        r = Review.objects.get(owner=self.identity)
+        checkin = Checkin.objects.get(owner=self.identity)
+        assert checkin.item_id == self.place.pk
+        assert checkin.related_item_id == self.movie.pk
+        assert checkin.source_id == r.pk
+        assert checkin.latest_post_id == post.pk
+        self._refetch(post, [review])
+        assert not Checkin.objects.filter(pk=checkin.pk).exists()
+        assert Review.objects.filter(pk=r.pk).exists()
 
     def test_standalone(self):
         obj = self._piece(

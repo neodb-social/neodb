@@ -32,6 +32,7 @@ from .renderers import render_post_with_macro, render_rating, render_spoiler_tex
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
+    from .checkin import Checkin
     from .comment import Comment
     from .mark import Mark
     from .rating import Rating
@@ -531,6 +532,9 @@ class ShelfMember(ListMember):
         # if self.visibility and self.owner.user.mastodon:
         #     postfix += f" @{self.owner.user.mastodon.handle}"
         content = f"{render_rating(self.sibling_rating.grade) if self.sibling_rating else ''} \n{txt}\n{postfix}"
+        checkin = self.embedded_checkin
+        if checkin:
+            action += checkin.place_phrase
         return {
             "prepend_content": action,
             "content": content,
@@ -571,13 +575,32 @@ class ShelfMember(ListMember):
             data["object"]["relatedWith"].append(self.sibling_comment.ap_object)
         if self.sibling_rating:
             data["object"]["relatedWith"].append(self.sibling_rating.ap_object)
+        checkin = self.embedded_checkin
+        if checkin:
+            checkin.embed_in(data)
         return data
 
     def sync_to_timeline(self, update_mode: int = 0):
         post = super().sync_to_timeline(update_mode)
         if post and self.sibling_comment:
             self.sibling_comment.link_post_id(post.id)
+        checkin = self.embedded_checkin if post else None
+        if post and checkin:
+            checkin.link_post_id(post.id)
         return post
+
+    @property
+    def embedded_checkin(self) -> "Checkin | None":
+        """The visit that the post of this mark tells about: the latest one
+        with the same visibility, never for a wish."""
+        from .checkin import Checkin  # checkin.py imports this module
+
+        if self.shelf_type == ShelfType.WISHLIST:
+            return None
+        checkin = Checkin.current_for(self)
+        if checkin and checkin.visibility == self.visibility and checkin.place:
+            return checkin
+        return None
 
     def to_indexable_doc(self) -> dict[str, Any]:
         from .tag import Tag
@@ -594,12 +617,17 @@ class ShelfMember(ListMember):
             # ids.append(self.sibling_comment.pk)
             classes.append("Comment")
             content = [self.sibling_comment.text]
+        items = [self.item]
+        checkin = self.embedded_checkin
+        if checkin:
+            classes.append("Checkin")
+            items.append(checkin.item)
         return {
             "piece_id": ids,
             "piece_class": classes,
-            "item_id": [self.item.id],
-            "item_class": [self.item.__class__.__name__],
-            "item_title": self.item.to_indexable_titles(),
+            "item_id": [i.id for i in items],
+            "item_class": [i.__class__.__name__ for i in items],
+            "item_title": [t for i in items for t in i.to_indexable_titles()],
             "shelf_type": self.shelf_type,
             "rating": rating,
             "tag": [Tag.deep_cleanup_title(t, replacement="_") for t in self.tags],
@@ -636,7 +664,22 @@ class ShelfMember(ListMember):
         return Rating.objects.filter(owner=self.owner, item=self.item).first()
 
     def private_siblings(self) -> list[Piece]:
-        return [p for p in (self.sibling_comment, self.sibling_rating) if p]
+        from .checkin import Checkin  # checkin.py imports this module
+
+        siblings: list[Piece] = [
+            p for p in (self.sibling_comment, self.sibling_rating) if p
+        ]
+        return siblings + list(Checkin.objects.filter(source_id=self.pk))
+
+    def delete(self, *args, **kwargs):
+        from .checkin import Checkin  # checkin.py imports this module
+
+        # its visits go with it; each takes itself out of any older post
+        linked = list(Checkin.objects.filter(source_id=self.pk))
+        r = super().delete(*args, **kwargs)
+        for checkin in linked:
+            checkin.delete()
+        return r
 
     def private_post_ids(self) -> set[int]:
         # earlier statuses of the mark keep their posts in the log

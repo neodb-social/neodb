@@ -210,6 +210,8 @@ def update_checkin(request, checkin_uuid: str, c_in: CheckinInSchema):
     checkin = Checkin.get_by_url_and_owner(checkin_uuid, owner.pk)
     if not checkin:
         return NOT_FOUND
+    if checkin.source_id:
+        return Status(400, {"message": "Change this place in its mark or review"})
     related_item, attachments, error = _parse_input(owner, c_in)
     if error:
         return Status(400, {"message": error})

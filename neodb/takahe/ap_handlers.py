@@ -407,6 +407,8 @@ def _post_fetched(pk, local, post_data, create: bool | None = None):
         pc = cls.update_by_ap_object(owner, item, p, post)
         if pc and cls in [ShelfMember] and not local:
             remote_marks.append(pc)
+    if not local and not any(p["type"] == "Checkin" for p in pieces):
+        Checkin.forget_untold(post)
     for mark in remote_marks:
         mark.update_index()
 

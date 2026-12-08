@@ -73,6 +73,8 @@ def checkin_edit(
         checkin = get_object_or_404(
             Checkin, owner=owner, item=item, uid=get_uuid_or_404(checkin_uuid)
         )
+        if checkin.source_id:
+            raise BadRequest(_("Change this place in its mark or review."))
     photos = checkin.attachment_list if checkin else []
     initial = {
         "content": checkin.content if checkin else "",

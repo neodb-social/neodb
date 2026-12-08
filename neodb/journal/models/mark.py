@@ -22,6 +22,7 @@ from takahe.utils import Takahe
 from users.models import APIdentity
 from users.models.user import User
 
+from .checkin import UNCHANGED, Checkin, PlaceChange
 from .comment import Comment
 from .note import Note
 from .rating import Rating
@@ -694,6 +695,8 @@ class Mark:
         language: str | None = None,
         again: bool = False,
         publish: bool = True,
+        place: PlaceChange = UNCHANGED,
+        place_private: bool | None = None,
     ):
         """change shelf, comment or rating
 
@@ -704,6 +707,11 @@ class Mark:
 
         Without ``publish`` the mark gets no post and no crosspost, for a mark
         that another piece's post already tells about.
+
+        ``place`` is where the owner saw the item, as a check-in told in the
+        mark post: UNCHANGED keeps it, None removes it. One more finish with a
+        place adds a visit; a finish added to the history only, or a wish,
+        takes no place.
         """
         # A Mark may have cached this row before a crosspost replaced its ID.
         self.shelfmember = (
@@ -755,6 +763,9 @@ class Mark:
                 )
                 again = False
                 created_time = None
+                # the earlier finish has no post to tell where it was, and
+                # the place of the current one is not about it
+                place = UNCHANGED
 
         shelfmember_changed, update_mode, log_entry = self._update_shelf_member(
             shelf_type,
@@ -771,6 +782,20 @@ class Mark:
         )
         self._update_rating(rating_grade, normalized_visibility, last_visibility)
         self._update_log_entry(log_entry)
+        if shelf_type != ShelfType.WISHLIST and publish:
+            shelfmember = self.shelfmember
+            assert shelfmember is not None
+            latest = shelfmember.latest_post_id
+            Checkin.update_for_source(
+                shelfmember,
+                place,
+                place_private,
+                last_visibility,
+                new_visit=again,
+                # a new status starts a new post; any other change renders
+                # or reposts the latest one
+                rerendered={latest} if latest and update_mode != 2 else None,
+            )
 
         self._sync_timeline(
             update_mode,
