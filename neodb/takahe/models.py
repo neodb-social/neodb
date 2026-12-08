@@ -1829,7 +1829,7 @@ class Post(models.Model):
                     value=option["name"][:50],
                 ).count()
         if save:
-            self.save()
+            self.save(update_fields=["type_data", "updated"])
 
     @cached_property
     def converted_preview_card(self):

@@ -219,7 +219,9 @@ def test_stats_of_a_copy_loaded_before_narrowing_keep_it(
         identity=other_identity, post=stale, type="like", state="fanned_out"
     )
 
+    # the handlers of a remote like or boost also recalculate type_data
     stale.calculate_stats()
+    stale.calculate_type_data()
 
     post = Post.objects.get(pk=stale.pk)
     assert post.visibility == Post.Visibilities.mentioned

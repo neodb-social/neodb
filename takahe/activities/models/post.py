@@ -1491,7 +1491,7 @@ class Post(StatorModel):
                     value=vote_value(option.name),
                 ).count()
         if save:
-            self.save()
+            self.save(update_fields=["type_data", "updated"])
 
     def question_local_voters(self) -> list[Identity]:
         """

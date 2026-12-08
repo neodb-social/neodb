@@ -214,6 +214,19 @@ def test_editing_a_copy_loaded_before_narrowing_keeps_it(user):
     assert post.state == "made_private"
 
 
+def test_stats_of_a_copy_loaded_before_narrowing_keep_it(user):
+    post = _post(user)
+    stale = Post.objects.get(pk=post.pk)
+    make_post_private(post)
+
+    stale.calculate_stats()
+    stale.calculate_type_data()
+
+    post = Post.objects.get(pk=stale.pk)
+    assert post.visibility == Takahe.Visibilities.mentioned
+    assert post.state == "made_private"
+
+
 def _deferred_deletes(queue: FakeQueue) -> list[tuple]:
     return [(f, args) for f, args, _ in queue.jobs if f is delete_posts_later]
 
