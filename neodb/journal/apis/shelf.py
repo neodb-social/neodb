@@ -32,7 +32,7 @@ from journal.models.common import (
 )
 from journal.models.comment import Comment
 from journal.models.rating import Rating
-from journal.models.shelf import ShelfMember
+from journal.models.shelf import ShelfManager, ShelfMember
 from takahe.utils import Takahe
 from users.apis import UserIdentitySchema
 from users.models import User
@@ -416,6 +416,7 @@ def get_marks_by_item_list(request, item_uuids: str, response: HttpResponse):
     response={
         200: Result,
         307: RedirectedResult,
+        400: Result,
         401: Result,
         403: Result,
         404: Result,
@@ -431,6 +432,9 @@ def mark_item(request, item_uuid: str, mark: MarkInSchema, response: HttpRespons
 
     updating mark without `rating_grade`, `comment_text` or `tags` field will clear them.
 
+    A place or an exhibition can only be on the wishlist or complete shelf;
+    other shelf types return HTTP 400.
+
     If the item was merged into another one, HTTP 307 is returned; repeat the
     request against the returned url.
     """
@@ -439,6 +443,14 @@ def mark_item(request, item_uuid: str, mark: MarkInSchema, response: HttpRespons
     )
     if not item:
         return redirect
+    if not ShelfManager.accepts_shelf(mark.shelf_type, item.category):
+        return Status(
+            400,
+            {
+                "message": f"shelf_type {mark.shelf_type.value} is not available "
+                f"for {item.category.value}"
+            },
+        )
     if mark.created_time:
         if mark.created_time.tzinfo is None:
             mark.created_time = timezone.make_aware(

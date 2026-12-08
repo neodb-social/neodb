@@ -281,6 +281,8 @@ The following settings can still be set in `.env` for bootstrap or backward-comp
  - `MAL_API_CLIENT_ID` - client id of an app registered at https://myanimelist.net/apiconfig, required for MyAnimeList
  - `TVDB_API_KEY` - project API key from https://thetvdb.com/api-information, required for TheTVDB
  - `STEAM_API_KEY`
+ - `NEODB_NOMINATIM_URL` - Nominatim service for OpenStreetMap places, default `https://nominatim.openstreetmap.org`; the public instance allows one request per second, see its [usage policy](https://operations.osmfoundation.org/policies/nominatim/)
+ - `NEODB_PHOTON_URL` - Photon service for searching OpenStreetMap places, default `https://photon.komoot.io`; set it empty to turn place search off
 
 ### Scraping providers
  - `NEODB_DOWNLOADER_PROVIDERS`

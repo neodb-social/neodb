@@ -47,6 +47,8 @@ _supported_ap_catalog_item_types = [
     "PodcastEpisode",
     "Performance",
     "PerformanceProduction",
+    "Exhibition",
+    "Place",
 ]
 
 

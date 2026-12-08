@@ -20,6 +20,7 @@ from catalog.common.scrapers import ParseError
 from catalog.models import (
     Album,
     Edition,
+    Exhibition,
     ExternalResource,
     Game,
     Item,
@@ -27,6 +28,7 @@ from catalog.models import (
     Movie,
     Performance,
     PerformanceProduction,
+    Place,
     Podcast,
     TVEpisode,
     TVSeason,
@@ -68,6 +70,8 @@ class FediverseInstance(AbstractSite):
         "podcast": Podcast,
         "performance": Performance,
         "performanceproduction": PerformanceProduction,
+        "exhibition": Exhibition,
+        "place": Place,
     }
     request_header = {
         "User-Agent": settings.NEODB_USER_AGENT,

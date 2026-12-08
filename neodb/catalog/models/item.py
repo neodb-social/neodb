@@ -245,6 +245,7 @@ class CreditRole(models.TextChoices):
     Host = "host", _("host")
     OriginalCreator = "original_creator", _("original creator")
     Crew = "crew", _("crew")
+    Curator = "curator", _("curator")
     # Organization roles
     Publisher = "publisher", _("publisher")
     Developer = "developer", _("developer")
@@ -877,6 +878,12 @@ class Item(PolymorphicModel):
             index = CatalogIndex.instance()
             index.replace_item(self)
 
+    @staticmethod
+    def enqueue_index_update(item_ids: list[int]) -> None:
+        from catalog.search import CatalogIndex
+
+        CatalogIndex.enqueue_replace_items(item_ids)
+
     def delete_index(self):
         from catalog.search import CatalogIndex
 
@@ -1034,7 +1041,9 @@ class Item(PolymorphicModel):
         that serialize through ItemSchema (which reads parent_uuid
         unconditionally) should additionally call ``Item.prefetch_edition_works``.
         """
-        from .performance import PerformanceProduction
+        from .exhibition import Exhibition
+        from .performance import Performance, PerformanceProduction
+        from .place import Place
         from .podcast import PodcastEpisode
         from .tv import TVEpisode, TVSeason
 
@@ -1042,6 +1051,8 @@ class Item(PolymorphicModel):
         tvepisodes: list[TVEpisode] = []
         podcastepisodes: list[PodcastEpisode] = []
         performanceproductions: list[PerformanceProduction] = []
+        places: list[Place] = []
+        events: list[Exhibition | Performance | PerformanceProduction] = []
 
         for i in items:
             if isinstance(i, TVSeason):
@@ -1052,6 +1063,11 @@ class Item(PolymorphicModel):
                 podcastepisodes.append(i)
             elif isinstance(i, PerformanceProduction):
                 performanceproductions.append(i)
+                events.append(i)
+            elif isinstance(i, Place):
+                places.append(i)
+            elif isinstance(i, (Exhibition, Performance)):
+                events.append(i)
 
         if tvseasons:
             prefetch_related_objects(tvseasons, "show")
@@ -1061,6 +1077,24 @@ class Item(PolymorphicModel):
             prefetch_related_objects(podcastepisodes, "program")
         if performanceproductions:
             prefetch_related_objects(performanceproductions, "show")
+        if places:
+            # PlaceSchema reads the direct parent
+            prefetch_related_objects(places, "within")
+        # one prefetch per model: prefetch_related_objects reads the
+        # relation from the first instance only
+        for cls in (Exhibition, Performance, PerformanceProduction):
+            held = [i for i in events if type(i) is cls]
+            if held:
+                Item._prefetch_venues(held)
+
+    @staticmethod
+    def _prefetch_venues(items: "list[Any]") -> None:
+        """The venue of each item, with the URLs its reference carries."""
+        prefetch_related_objects(
+            items,
+            "venue",
+            Item.external_resources_prefetch(lookup="venue__external_resources"),
+        )
 
     @staticmethod
     def prefetch_latest_episodes(items: "Iterable[Item]") -> None:
