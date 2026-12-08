@@ -72,6 +72,20 @@ class TestGoodreadsImporter:
         assert not GoodreadsImporter.validate_file(bad)
 
     @use_local_response
+    def test_reimport_leaves_a_review_written_here_alone(self):
+        GoodreadsImporter.create(self.user, visibility=0, file=self.CSV_PATH).run()
+        imported = Review.objects.get(owner=self.identity, item=self.book_1001)
+        own = Review.update_item_review(
+            self.book_1001, self.identity, "My second take", "written here", create=True
+        )
+        assert own is not None
+        GoodreadsImporter.create(self.user, visibility=0, file=self.CSV_PATH).run()
+        reviews = Review.objects.filter(owner=self.identity, item=self.book_1001)
+        assert {r.pk for r in reviews} == {imported.pk, own.pk}
+        own.refresh_from_db()
+        assert (own.title, own.body) == ("My second take", "written here")
+
+    @use_local_response
     def test_import_csv(self):
         task = GoodreadsImporter.create(self.user, visibility=0, file=self.CSV_PATH)
         task.run()

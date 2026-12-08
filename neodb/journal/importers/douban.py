@@ -351,7 +351,9 @@ class DoubanImporter(Task):
             return
         if (
             self.metadata["mode"] == 1
-            and Review.objects.filter(owner=self.user.identity, item=item).exists()
+            and Review.objects.filter(
+                owner=self.user.identity, item=item, title=title
+            ).exists()
         ):
             return 2
         content = re.sub(
@@ -379,20 +381,25 @@ class DoubanImporter(Task):
         # upload/ itself -- otherwise a Douban import (hundreds of images) is
         # invisible to the upload registry and never reclaimed on account
         # deletion.
-        review = None
+        # Douban allows several reviews of one subject; they are told apart
+        # by title, so a second one is added and a re-import updates in place
+        review = (
+            Review.objects.filter(owner=self.user.identity, item=item, title=title)
+            .order_by("-created_time", "-pk")
+            .first()
+        )
         try:
-            review, _ = Review.objects.update_or_create(
-                owner=self.user.identity, item=item, defaults=params
-            )
-        except Exception:
-            logger.warning(f"{prefix} update multiple review {review_url}")
-            review = (
-                Review.objects.filter(owner=self.user.identity, item=item)
-                .order_by("-created_time")
-                .first()
-            )
             if review:
-                Review.objects.filter(pk=review.pk).update(**params)
+                for k, v in params.items():
+                    setattr(review, k, v)
+                review.save()
+            else:
+                review = Review.objects.create(
+                    owner=self.user.identity, item=item, **params
+                )
+        except Exception:
+            logger.exception(f"{prefix} saving review failed {review_url}")
+            review = None
         if review:
             # Its own try, for two reasons. Inside the one above, a link
             # failure was reported as the "update multiple review" case and

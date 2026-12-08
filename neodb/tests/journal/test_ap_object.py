@@ -863,6 +863,96 @@ class TestUpdateByApObjectDuplicateRows:
         remaining = Review.objects.filter(owner=self.identity, item=self.book)
         assert remaining.count() == 1
 
+    def _review_obj(self, n: int, name: str, updated: str) -> dict:
+        return {
+            "id": f"https://example.com/review/{n}",
+            "type": "Review",
+            "name": name,
+            "content": f"body of {name}",
+            "mediaType": "text/markdown",
+            "published": "2021-01-01T00:00:00+00:00",
+            "updated": updated,
+            "attributedTo": self.identity.actor_uri,
+            "withRegardTo": self.book.absolute_url,
+            "href": f"https://example.com/review/{n}",
+        }
+
+    def test_review_duplicates_linked_to_one_post_are_consolidated(self):
+        # two fetch workers raced on one post: each made a row and linked it
+        rows = []
+        for edited in ["2021-06-01T00:00:00+00:00", "2021-06-02T00:00:00+00:00"]:
+            row = Review.objects.create(
+                item=self.book,
+                owner=self.identity,
+                title="raced",
+                body="raced",
+                local=False,
+                remote_id="https://example.com/review/1",
+                visibility=0,
+            )
+            row.link_post_id(66681)
+            Review.objects.filter(pk=row.pk).update(edited_time=edited)
+            rows.append(row)
+        result = Review.update_by_ap_object(
+            self.identity,
+            self.book,
+            self._review_obj(1, "final", "2023-01-01T00:00:00+00:00"),
+            _make_remote_post(self.identity.pk, post_id=66681),
+        )
+        assert result is not None
+        remaining = list(Review.objects.filter(owner=self.identity, item=self.book))
+        assert [r.pk for r in remaining] == [result.pk]
+        assert remaining[0].title == "final"
+        assert remaining[0].latest_post_id == 66681
+
+    def test_reviews_of_one_item_do_not_overwrite_each_other(self):
+        first = Review.update_by_ap_object(
+            self.identity,
+            self.book,
+            self._review_obj(1, "first", "2021-01-01T00:00:00+00:00"),
+            _make_remote_post(self.identity.pk, post_id=66671),
+        )
+        second = Review.update_by_ap_object(
+            self.identity,
+            self.book,
+            self._review_obj(2, "second", "2021-01-01T00:00:00+00:00"),
+            _make_remote_post(self.identity.pk, post_id=66672),
+        )
+        assert first is not None and second is not None
+        assert first.pk != second.pk
+        # an edit arrives on a refetched post, so only the AP id can match
+        edited = Review.update_by_ap_object(
+            self.identity,
+            self.book,
+            self._review_obj(1, "first, edited", "2022-01-01T00:00:00+00:00"),
+            _make_remote_post(self.identity.pk, post_id=66673),
+        )
+        assert edited is not None and edited.pk == first.pk
+        titles = Review.objects.filter(owner=self.identity, item=self.book)
+        assert {r.title for r in titles} == {"first, edited", "second"}
+
+    def test_review_stored_without_remote_id_is_adopted(self):
+        legacy = Review.objects.create(
+            item=self.book,
+            owner=self.identity,
+            title="old",
+            body="old",
+            local=False,
+            visibility=0,
+        )
+        Review.objects.filter(pk=legacy.pk).update(
+            edited_time="2020-01-01T00:00:00+00:00"
+        )
+        result = Review.update_by_ap_object(
+            self.identity,
+            self.book,
+            self._review_obj(1, "new", "2022-01-01T00:00:00+00:00"),
+            _make_remote_post(self.identity.pk, post_id=66674),
+        )
+        assert result is not None and result.pk == legacy.pk
+        assert result.remote_id == "https://example.com/review/1"
+        assert Review.objects.filter(owner=self.identity, item=self.book).count() == 1
+
 
 @pytest.mark.django_db(databases="__all__")
 class TestUpdateByApObjectMissingUpdated:

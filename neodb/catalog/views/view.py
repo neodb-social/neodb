@@ -213,7 +213,7 @@ def retrieve(request, item_path, item_uuid):
             Item, uid=get_uuid_or_404(request.GET.get("focus"))
         )
     mark = None
-    review = None
+    reviews = []
     my_collections = []
     collection_list = []
     child_item_comments = []
@@ -234,7 +234,7 @@ def retrieve(request, item_path, item_uuid):
         child_item_comments = Comment.objects.filter(
             owner=request.user.identity, item__in=item.child_items.all()
         )
-        review = mark.review
+        reviews = mark.reviews
         my_collections = item.collections.all().filter(owner=request.user.identity)
         collection_list = (
             item.collections.all()
@@ -258,7 +258,7 @@ def retrieve(request, item_path, item_uuid):
             "item_editable": item.is_editable_by(request.user),
             "focus_item": focus_item,
             "mark": mark,
-            "review": review,
+            "reviews": reviews,
             "child_item_comments": child_item_comments,
             "following_mark_count": following_mark_count,
             "my_collections": my_collections,

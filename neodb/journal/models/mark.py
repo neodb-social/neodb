@@ -248,8 +248,18 @@ class Mark:
         return self.comment.html if self.comment else None
 
     @cached_property
+    def reviews(self) -> list[Review]:
+        """All reviews of the item by the owner, newest first."""
+        return list(
+            Review.objects.filter(owner=self.owner, item=self.item).order_by(
+                "-created_time", "-pk"
+            )
+        )
+
+    @cached_property
     def review(self) -> Review | None:
-        return Review.objects.filter(owner=self.owner, item=self.item).first()
+        """The newest review; ``reviews`` has them all."""
+        return self.reviews[0] if self.reviews else None
 
     @classmethod
     def get_marks_by_items(
@@ -261,7 +271,7 @@ class Mark:
             m.rating = None
             m.shelfmember = None
             m.comment = None
-            m.review = None
+            m.reviews = []
             m.tags = []
             m.notes = []
             marks[i.pk] = m
@@ -277,8 +287,12 @@ class Mark:
             marks[c.item_id].comment = c
         for g in Rating.objects.filter(item__in=items).filter(q):
             marks[g.item_id].rating = g
-        for r in Review.objects.filter(item__in=items).filter(q):
-            marks[r.item_id].review = r
+        for r in (
+            Review.objects.filter(item__in=items)
+            .filter(q)
+            .order_by("-created_time", "-pk")
+        ):
+            marks[r.item_id].reviews.append(r)
         for n in Note.objects.filter(item__in=items).filter(q):
             marks[n.item_id].notes.append(n)
         for t in (
@@ -295,8 +309,7 @@ class Mark:
                 pieces_to_prefetch.append(m.shelfmember)
             if m.comment:
                 pieces_to_prefetch.append(m.comment)
-            if m.review:
-                pieces_to_prefetch.append(m.review)
+            pieces_to_prefetch.extend(m.reviews)
         prefetch_latest_posts(pieces_to_prefetch)
         return marks
 

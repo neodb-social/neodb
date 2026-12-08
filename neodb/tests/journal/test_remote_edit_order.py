@@ -74,6 +74,16 @@ CASES: list[tuple[Any, Callable[..., dict], Any, Any, Callable[[Any], Any]]] = [
 ]
 
 
+def _version_ids(cls: Any) -> tuple[int, int]:
+    """AP ids of an older and a newer version of one piece.
+
+    An owner may hold several reviews of an item, so a review is matched by
+    its AP id and two ids are two reviews. The other pieces are one per
+    owner and item, whatever their id.
+    """
+    return (1, 1) if cls is Review else (1, 2)
+
+
 @pytest.mark.django_db(databases="__all__")
 class TestRemoteEditOrder:
     @pytest.fixture(autouse=True)
@@ -91,10 +101,12 @@ class TestRemoteEditOrder:
         self.book = Edition.objects.create(title="A Book")
 
     def _post(self, obj: dict) -> Post:
+        # two posts may carry versions of one object
+        n = Post.objects.filter(object_uri__startswith=obj["id"]).count()
         return Post.objects.create(
             author_id=self.owner.pk,
             local=False,
-            object_uri=obj["id"],
+            object_uri=obj["id"] + (f"#{n}" if n else ""),
             content="",
             type="Note",
             type_data={"object": {"relatedWith": [obj]}},
@@ -124,9 +136,10 @@ class TestRemoteEditOrder:
 
     @pytest.mark.parametrize("cls,build,old,new,read", CASES)
     def test_older_version_from_another_post_ignored(self, cls, build, old, new, read):
-        self._apply(cls, build(2, new, T2))
+        older_id, newer_id = _version_ids(cls)
+        self._apply(cls, build(newer_id, new, T2))
         # e.g. an older post refetched after takahe pruned it
-        self._apply(cls, build(1, old, T1))
+        self._apply(cls, build(older_id, old, T1))
         assert read(cls.objects.get(owner=self.owner, item=self.book)) == new
 
     @pytest.mark.parametrize("cls,build,old,new,read", CASES)
@@ -136,7 +149,7 @@ class TestRemoteEditOrder:
         cls.objects.filter(owner=self.owner, item=self.book).update(
             edited_time=timezone.now()
         )
-        self._apply(cls, build(2, new, T2))
+        self._apply(cls, build(_version_ids(cls)[1], new, T2))
         assert read(cls.objects.get(owner=self.owner, item=self.book)) == old
 
     def test_note_delayed_edit_applies(self):

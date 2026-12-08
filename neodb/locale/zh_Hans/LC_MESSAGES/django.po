@@ -1404,7 +1404,7 @@ msgid "Edit"
 msgstr "编辑"
 
 #: catalog/templates/_item_user_pieces.html:136
-msgid "My review"
+msgid "My reviews"
 msgstr "我的评论"
 
 #: catalog/templates/_item_user_pieces.html:170
@@ -12520,3 +12520,7 @@ msgstr[0] "你在 %(year)s 年标记了 %(counter)s 部作品。"
 #: journal/templates/search_results_collections.html:29
 msgid "No collections matching your search query."
 msgstr "没有匹配的收藏单。"
+
+#: journal/templates/review_edit.html:48
+msgid "You already reviewed this item. This will be a new review. To change an earlier one, open it:"
+msgstr "你已经评论过这个条目。这将是一篇新的评论。要修改之前的评论，请打开："

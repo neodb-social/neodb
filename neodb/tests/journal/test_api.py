@@ -1692,6 +1692,68 @@ def test_note_api_crud():
 
 
 @pytest.mark.django_db(databases="__all__")
+def test_review_api_several_reviews_of_one_item():
+    user = User.register(email="reviews@example.com", username="reviewsuser")
+    other = User.register(email="reviews2@example.com", username="reviewsother")
+    item = Edition.objects.create(title="Twice Reviewed Book")
+    app = Takahe.get_or_create_app(
+        "Review API Tests",
+        "https://example.org",
+        "https://example.org/callback",
+        owner_pk=user.identity.pk,
+    )
+    auth = {
+        "HTTP_AUTHORIZATION": f"Bearer {Takahe.refresh_token(app, user.identity.pk, user.pk)}"
+    }
+    other_auth = {
+        "HTTP_AUTHORIZATION": f"Bearer {Takahe.refresh_token(app, other.identity.pk, other.pk)}"
+    }
+    client = Client()
+
+    def body(title: str) -> str:
+        return json.dumps({"title": title, "content": title, "visibility": 0})
+
+    def send(method: str, path: str, title: str, **extra):
+        return getattr(client, method)(
+            path, data=body(title), content_type="application/json", **extra
+        )
+
+    collection = f"/api/me/review/item/{item.uuid}/"
+    first = send("post", collection, "First", **auth)
+    second = send("post", collection, "Second", **auth)
+    assert first.status_code == 200 and second.status_code == 200
+    first_uuid, second_uuid = first.json()["uuid"], second.json()["uuid"]
+    assert first_uuid != second_uuid
+
+    listed = client.get(collection, **auth).json()
+    assert [r["uuid"] for r in listed["data"]] == [second_uuid, first_uuid]
+
+    # the item-keyed endpoints act on the newest review and add no row
+    legacy = f"/api/me/review/item/{item.uuid}"
+    assert client.get(legacy, **auth).json()["uuid"] == second_uuid
+    assert send("post", legacy, "Second, edited", **auth).status_code == 200
+    assert Review.objects.filter(owner=user.identity, item=item).count() == 2
+    titles = dict(Review.objects.filter(item=item).values_list("title", "body"))
+    assert set(titles) == {"Second, edited", "First"}
+
+    one = f"/api/me/review/{first_uuid}"
+    assert send("put", one, "Hijacked", **other_auth).status_code == 404
+    assert client.delete(one, **other_auth).status_code == 404
+    updated = send("put", one, "First, edited", **auth)
+    assert updated.status_code == 200
+    assert updated.json()["title"] == "First, edited"
+    titles = set(Review.objects.filter(item=item).values_list("title", flat=True))
+    assert titles == {"Second, edited", "First, edited"}
+
+    assert client.delete(one, **auth).status_code == 200
+    assert client.delete(one, **auth).status_code == 404
+    remaining = Review.objects.filter(owner=user.identity, item=item)
+    assert [r.uuid for r in remaining.all()] == [second_uuid]
+    assert client.delete(legacy, **auth).status_code == 200
+    assert not remaining.exists()
+
+
+@pytest.mark.django_db(databases="__all__")
 def test_review_api_crud_and_public_fetch():
     user = User.register(email="review@example.com", username="reviewuser")
     item = Edition.objects.create(title="Review Book")

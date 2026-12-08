@@ -169,7 +169,7 @@ class CsvImporter(BaseImporter):
                 )
                 return "skipped"
 
-            # Create/update the review
+            # an item may hold several reviews, told apart by title
             Review.update_item_review(
                 item,
                 owner,
@@ -177,6 +177,8 @@ class CsvImporter(BaseImporter):
                 review_content,
                 created_time=created_time,
                 visibility=self.metadata.get("visibility", 0),
+                review=existing_review,
+                create=existing_review is None,
             )
             return "imported"
         except Exception as e:

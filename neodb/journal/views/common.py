@@ -1,3 +1,4 @@
+from copy import copy
 from functools import wraps
 
 import filetype
@@ -290,7 +291,12 @@ def render_list(
         Rating.attach_to_items(items)
         marks = Mark.get_marks_by_items(target, items, request.user)
         for m in members:
-            m.__dict__["mark"] = marks.get(m.item_id) or Mark(target, m.item)
+            mark = marks.get(m.item_id) or Mark(target, m.item)
+            if isinstance(m, Review):
+                # an item may be reviewed several times; each row shows its own
+                mark = copy(mark)
+                mark.review = m
+            m.__dict__["mark"] = mark
     shelf_labels = (
         ShelfManager.get_labels_for_category(item_category) if item_category else []
     )

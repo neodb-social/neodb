@@ -1551,7 +1551,7 @@ class Content(Piece):
         return f"{self.__class__.__name__}:{self.uuid}@{self.item}"
 
     # content fields compared by dedupe_newest; only types where (owner,
-    # item) is logically unique should set this (Comment, Review). The
+    # item) is logically unique should set this (Comment). The
     # empty default means nothing is ever deleted by accident.
     dedupe_content_fields: tuple[str, ...] = ()
 
@@ -1561,10 +1561,10 @@ class Content(Piece):
         duplicates whose dedupe_content_fields all match it.
 
         Only for types where (owner, item) is logically unique but not
-        DB-enforced (Comment, Review — unlike Rating/ShelfMember there is no
+        DB-enforced (Comment — unlike Rating/ShelfMember there is no
         unique constraint, so concurrent inbound fetch workers can race
-        duplicate rows in). Never use for Note, which allows multiple pieces
-        per (owner, item) by design.
+        duplicate rows in). Never use for Review or Note, which allow
+        multiple pieces per (owner, item) by design.
         """
         pieces = list(
             cls.objects.filter(owner=owner, item=item).order_by("-edited_time", "-pk")
@@ -1577,6 +1577,51 @@ class Content(Piece):
                     logger.warning(f"deleting duplicate {dup!r} of {newest!r}")
                     dup.delete()
         return newest
+
+    @classmethod
+    def match_ap_object(
+        cls, owner: APIdentity, item: Item, obj: dict[str, Any], post_id: int
+    ) -> Self | None:
+        """The row an inbound piece updates: the one linked to its post,
+        else the one with its AP id. An owner may hold several pieces of
+        an item, so owner and item alone never match.
+
+        Concurrent fetch workers can race rows in for one AP id; the newest
+        is kept and the rest are deleted here.
+        """
+        p = cls.get_by_post_id(post_id)
+        if p and p.owner_id != owner.pk:
+            p = None
+        remote_id = obj.get("id")
+        rows = (
+            list(
+                cls.objects.filter(owner=owner, remote_id=remote_id).order_by(
+                    "-edited_time", "-pk"
+                )
+            )
+            if remote_id
+            else []
+        )
+        if rows and (p is None or p.remote_id == remote_id):
+            # raced rows may all link the post, so this runs on a post
+            # match as well
+            p = rows[0]
+            for dup in rows[1:]:
+                logger.warning(f"deleting duplicate {dup!r} of {p!r}")
+                dup.delete()
+            if rows[1:]:
+                # the duplicate may have shared its index doc
+                p.update_index()
+        if p or not remote_id:
+            return p
+        # a row stored before remote ids were recorded
+        return (
+            cls.objects.filter(
+                owner=owner, item=item, local=False, remote_id__isnull=True
+            )
+            .order_by("-edited_time", "-pk")
+            .first()
+        )
 
     @classmethod
     def apply_ap_update(

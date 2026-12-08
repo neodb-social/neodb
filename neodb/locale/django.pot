@@ -1407,7 +1407,7 @@ msgid "Edit"
 msgstr ""
 
 #: catalog/templates/_item_user_pieces.html:136
-msgid "My review"
+msgid "My reviews"
 msgstr ""
 
 #: catalog/templates/_item_user_pieces.html:170
@@ -12467,4 +12467,8 @@ msgstr[1] ""
 
 #: journal/templates/search_results_collections.html:29
 msgid "No collections matching your search query."
+msgstr ""
+
+#: journal/templates/review_edit.html:48
+msgid "You already reviewed this item. This will be a new review. To change an earlier one, open it:"
 msgstr ""

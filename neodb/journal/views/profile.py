@@ -669,7 +669,8 @@ def profile_shelf_items(request: AuthedHttpRequest, user_name, category, shelf_t
                 Item.external_resources_prefetch(lookup="item__external_resources"),
             )
         )
-        items = [review.item for review in items_queryset[:20]]
+        # an item reviewed several times shows once
+        items = list({r.item_id: r.item for r in items_queryset[:20]}.values())
         total = items_queryset.count()
     else:
         # Regular shelf type
