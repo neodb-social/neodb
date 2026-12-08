@@ -19,7 +19,8 @@
     </header>
     <div>
       {% if earlier_comments %}
-        <details class="comment-earlier">
+        <details class="comment-earlier"
+                 {% if earlier_comments|length <= 3 %}open{% endif %}>
           <summary>{% trans "Your earlier comments" %}</summary>
           {% for c in earlier_comments %}
             <p>

@@ -77,23 +77,12 @@ class Comment(Content):
             if p:
                 p.delete()
             return
-        published = datetime.fromisoformat(obj["published"])
-        if in_mark:
-            # posts may arrive out of order, or be fetched later; the comment
-            # of an earlier entry must not take the mark from a later one
-            newer = cls.objects.filter(
-                owner=owner, item=item, standalone=False, created_time__gt=published
-            )
-            if p:
-                newer = newer.exclude(pk=p.pk)
-            if newer.exists():
-                in_mark = False
         d = {
             "text": content,
             "local": False,
             "remote_id": obj["id"],
             "visibility": Takahe.visibility_t2n(post.visibility),
-            "created_time": published,
+            "created_time": datetime.fromisoformat(obj["published"]),
             "edited_time": datetime.fromisoformat(updated),
         }
         if in_mark is not None:

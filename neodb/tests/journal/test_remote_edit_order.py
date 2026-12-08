@@ -218,19 +218,43 @@ class TestRemoteEditOrder:
         assert free.standalone is True
         assert Comment.objects.filter(owner=self.owner, item=self.book).count() == 2
 
-    def test_earlier_marks_comment_arriving_late_does_not_take_the_mark(self):
-        newer = {**_comment(2, "second read", T2), "published": T1}
-        older = _comment(1, "first read", T1)
-        current = Comment.update_by_ap_object(
-            self.owner, self.book, newer, self._post(newer), in_mark=True
+    def _fetch(self, *pieces: dict, post: Post | None = None) -> Post:
+        post = post or self._post(pieces[0])
+        tag = [{"type": "Edition", "href": self.book.absolute_url}]
+        post_fetched(post.pk, {"tag": tag, "relatedWith": list(pieces)})
+        return post
+
+    def _marks_comments(self) -> list[str]:
+        return list(
+            Comment.objects.filter(
+                owner=self.owner, item=self.book, standalone=False
+            ).values_list("text", flat=True)
         )
-        late = Comment.update_by_ap_object(
-            self.owner, self.book, older, self._post(older), in_mark=True
-        )
-        assert current is not None and late is not None
-        current.refresh_from_db()
-        assert current.standalone is False
-        assert late.standalone is True
+
+    def test_post_of_an_earlier_entry_arriving_late_does_not_take_the_mark(self):
+        self._fetch(_status(2, "complete", T2), _comment(2, "second read", T2))
+        self._fetch(_status(1, "wishlist", T1), _comment(1, "first read", T1))
+        assert self._marks_comments() == ["second read"]
+        late = Comment.objects.get(owner=self.owner, item=self.book, standalone=True)
+        assert late.text == "first read"
+
+    def test_late_post_does_not_take_the_mark_from_an_entry_with_no_comment(self):
+        self._fetch(_status(2, "complete", T2))
+        self._fetch(_status(1, "wishlist", T1), _comment(1, "first read", T1))
+        assert self._marks_comments() == []
+        assert Comment.objects.get(owner=self.owner, item=self.book).standalone
+
+    def test_new_entry_with_no_comment_detaches_the_earlier_comment(self):
+        self._fetch(_status(1, "wishlist", T1), _comment(1, "first read", T1))
+        assert self._marks_comments() == ["first read"]
+        self._fetch(_status(2, "complete", T2))
+        assert self._marks_comments() == []
+        assert Comment.objects.get(owner=self.owner, item=self.book).standalone
+
+    def test_edit_of_the_entry_keeps_its_comment_with_the_mark(self):
+        post = self._fetch(_status(1, "wishlist", T1), _comment(1, "first read", T1))
+        self._fetch(_status(1, "complete", T2), post=post)
+        assert self._marks_comments() == ["first read"]
 
     def test_fetched_mark_post_carries_the_marks_comment(self):
         tag = [{"type": "Edition", "href": self.book.absolute_url}]

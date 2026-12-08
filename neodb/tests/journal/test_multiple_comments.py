@@ -293,7 +293,13 @@ def test_comment_from_before_the_flag_is_edited_as_its_own_piece(reader):
     user, book, client = reader
     old = _legacy_comment(user, book, "from before")
     url = reverse("journal:comment", args=[book.uuid])
-    assert old in client.get(url).context["earlier_comments"]
+    response = client.get(url)
+    assert old in response.context["earlier_comments"]
+    # a short list is open, so the comment to fix is in view at once
+    (earlier,) = html.fromstring(response.content).xpath(
+        '//details[@class="comment-earlier"]'
+    )
+    assert earlier.get("open") is not None
 
     edit_url = reverse("journal:comment", args=[book.uuid, old.uuid])
     response = client.get(edit_url)
