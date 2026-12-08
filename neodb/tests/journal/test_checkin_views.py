@@ -50,6 +50,20 @@ class TestCheckinViews:
         assert r.status_code == 400
         assert Client().get(self.url).status_code == 302
 
+    def test_dialog_defaults_from_preference(self):
+        preference = self.user.preference
+        preference.default_visibility = 2
+        preference.mastodon_default_repost = True
+        preference.save()
+        form = self.client.get(self.url).context["form"]
+        assert form["visibility"].value() == 2
+        assert form["share_to_mastodon"].value() is True
+        checkin = Checkin.check_in(self.identity, self.place, visibility=1)
+        url = reverse("journal:checkin", args=[self.place.uuid, checkin.uuid])
+        form = self.client.get(url).context["form"]
+        assert form["visibility"].value() == 1
+        assert form["share_to_mastodon"].value() is False
+
     def test_create_and_edit(self):
         r = self.client.post(
             self.url,

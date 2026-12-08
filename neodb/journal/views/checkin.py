@@ -90,12 +90,14 @@ def checkin_edit(
         if checkin.source_id:
             raise BadRequest(_("Change this place in its mark or review."))
     photos = checkin.attachment_list if checkin else []
+    preference = request.user.preference
     initial = {
         "content": checkin.content if checkin else "",
         "visit_time": checkin.created_time if checkin else timezone.now(),
-        "visibility": checkin.visibility if checkin else 0,
+        "visibility": checkin.visibility if checkin else preference.default_visibility,
         "language": post_language_initial(request.user, checkin),
-        "share_to_mastodon": False,
+        # as in the review editor, only a new check-in crossposts by default
+        "share_to_mastodon": False if checkin else preference.mastodon_default_repost,
     }
     form = CheckinForm(request.POST or None, initial=initial, photos=photos)
     context = {
