@@ -18,7 +18,16 @@ from common.models import (
 )
 
 from .common import IdType, ItemCategory
-from .item import ExternalResource, Item, ItemSchema, ItemType
+from .item import (
+    ExternalResource,
+    ExternalResourceSchema,
+    Item,
+    ItemSchema,
+    ItemType,
+)
+
+if TYPE_CHECKING:
+    from .exhibition import Exhibition
 
 logger = logging.getLogger(__name__)
 
@@ -131,6 +140,12 @@ class PlaceRefSchema(Schema):
     kind: str
 
 
+class VenueRefSchema(PlaceRefSchema):
+    """The place an event is held at, with the ids a peer can match it on."""
+
+    external_resources: list[ExternalResourceSchema] = []
+
+
 class PlaceSchema(ItemSchema):
     # kind, latitude and longitude carry no default, so items of other types
     # never validate as a place in the union of search results
@@ -155,6 +170,7 @@ class PlaceSchema(ItemSchema):
 class Place(Item):
     if TYPE_CHECKING:
         contained_places: models.QuerySet["Place"]
+        exhibitions: models.QuerySet["Exhibition"]
         within_id: int | None
     schema = PlaceSchema
     type = ItemType.Place
@@ -287,7 +303,14 @@ class Place(Item):
             if parent_id is not None and children.filter(pk=parent_id).exists():
                 parent_id = None
             children.update(within_id=parent_id)
+            # the row is deleted without on_delete, so unlink what is held here
+            for events in self._event_querysets():
+                events.update(venue=None)
             return super().recast_to(model)
+
+    def _event_querysets(self) -> "list[models.QuerySet[Item]]":
+        """Items held at this place, deleted and merged ones included."""
+        return [self.exhibitions.all()]
 
     @property
     def live_within(self) -> "Place | None":
@@ -462,6 +485,8 @@ class Place(Item):
         Place.objects.filter(within_id=self.pk).exclude(pk=to_item.pk).exclude(
             pk__in=above_target
         ).update(within_id=to_item.pk)
+        for events in self._event_querysets():
+            events.update(venue=to_item)
 
     def to_indexable_titles(self) -> list[str]:
         return list({t["text"] for t in self.localized_title if t["text"]})
@@ -507,3 +532,71 @@ class Place(Item):
         if self.official_site:
             data["sameAs"] = self.official_site
         return data
+
+
+def place_from_ref(ref: Any) -> Place | None:
+    """The live place here that a venue reference names, if any.
+
+    The reference matches on its own URL or on a URL of its external
+    resources, as a local item or a resource already known here; nothing is
+    fetched, so an unknown place stays unlinked.
+    """
+    if not isinstance(ref, dict):
+        return None
+    urls = [ref.get("id")] + [
+        r.get("url") for r in ref.get("external_resources") or [] if isinstance(r, dict)
+    ]
+    for url in urls:
+        if not isinstance(url, str) or not url.startswith(("https://", "http://")):
+            continue
+        item = Item.get_by_remote_url(url)
+        final = item.final_item if item else None
+        if isinstance(final, Place) and not final.is_deleted:
+            return final
+    return None
+
+
+class VenueMixin:
+    """An item held at a place, linked through its venue column."""
+
+    if TYPE_CHECKING:
+        venue: Place | None
+        venue_id: int | None
+        location: Any
+        metadata: Any
+
+    @property
+    def live_venue(self) -> Place | None:
+        """The venue, following a merge; None when it is deleted."""
+        venue = self.venue if self.venue_id is not None else None
+        final = venue.final_item if venue is not None else None
+        if not isinstance(final, Place) or final.is_deleted:
+            return None
+        return final
+
+    def _set_location_name(self, name: str) -> bool:
+        if self.location:
+            return False
+        self.location = name
+        return True
+
+    def adopt_venue(self, resources: list[ExternalResource]) -> bool:
+        """Link the venue a resource names, if that place is known here.
+
+        For an unknown place its name goes to the location text, so it is
+        not lost. A venue already set is kept.
+        """
+        if self.venue_id is not None:
+            return False
+        for res in resources:
+            ref = (res.metadata or {}).get("venue")
+            place = place_from_ref(ref)
+            if place:
+                self.venue = place
+                return True
+        for res in resources:
+            ref = (res.metadata or {}).get("venue")
+            name = ref.get("title") if isinstance(ref, dict) else None
+            if isinstance(name, str) and name.strip():
+                return self._set_location_name(name.strip())
+        return False

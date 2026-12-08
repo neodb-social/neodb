@@ -245,6 +245,7 @@ class CreditRole(models.TextChoices):
     Host = "host", _("host")
     OriginalCreator = "original_creator", _("original creator")
     Crew = "crew", _("crew")
+    Curator = "curator", _("curator")
     # Organization roles
     Publisher = "publisher", _("publisher")
     Developer = "developer", _("developer")
@@ -1034,6 +1035,7 @@ class Item(PolymorphicModel):
         that serialize through ItemSchema (which reads parent_uuid
         unconditionally) should additionally call ``Item.prefetch_edition_works``.
         """
+        from .exhibition import Exhibition
         from .performance import PerformanceProduction
         from .place import Place
         from .podcast import PodcastEpisode
@@ -1044,6 +1046,7 @@ class Item(PolymorphicModel):
         podcastepisodes: list[PodcastEpisode] = []
         performanceproductions: list[PerformanceProduction] = []
         places: list[Place] = []
+        exhibitions: list[Exhibition] = []
 
         for i in items:
             if isinstance(i, TVSeason):
@@ -1056,6 +1059,8 @@ class Item(PolymorphicModel):
                 performanceproductions.append(i)
             elif isinstance(i, Place):
                 places.append(i)
+            elif isinstance(i, Exhibition):
+                exhibitions.append(i)
 
         if tvseasons:
             prefetch_related_objects(tvseasons, "show")
@@ -1068,6 +1073,17 @@ class Item(PolymorphicModel):
         if places:
             # PlaceSchema reads the direct parent
             prefetch_related_objects(places, "within")
+        if exhibitions:
+            Item._prefetch_venues(exhibitions)
+
+    @staticmethod
+    def _prefetch_venues(items: "list[Any]") -> None:
+        """The venue of each item, with the URLs its reference carries."""
+        prefetch_related_objects(
+            items,
+            "venue",
+            Item.external_resources_prefetch(lookup="venue__external_resources"),
+        )
 
     @staticmethod
     def prefetch_latest_episodes(items: "Iterable[Item]") -> None:

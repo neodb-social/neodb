@@ -203,7 +203,7 @@ class ItemCategory(models.TextChoices):
     Podcast = "podcast", _("Podcast")
     Performance = "performance", _("Performance")
     # FanFic = "fanfic", _("FanFic")
-    # Exhibition = "exhibition", _("Exhibition")
+    Exhibition = "exhibition", _("Exhibition")
     Place = "place", _("Place")
     People = "people", _("Person / Organization")
     Collection = "collection", _("Collection")
@@ -217,6 +217,7 @@ class AvailableItemCategory(models.TextChoices):
     Game = "game", _("Game")
     Podcast = "podcast", _("Podcast")
     Performance = "performance", _("Performance")
+    Exhibition = "exhibition", _("Exhibition")
     Place = "place", _("Place")
 
 
