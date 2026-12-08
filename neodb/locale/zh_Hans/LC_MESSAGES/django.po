@@ -1403,6 +1403,10 @@ msgstr "添加笔记"
 msgid "Edit"
 msgstr "编辑"
 
+#: journal/wrapped/text.py:492
+msgid "My review"
+msgstr "我的评论"
+
 #: catalog/templates/_item_user_pieces.html:136
 msgid "My reviews"
 msgstr "我的评论"

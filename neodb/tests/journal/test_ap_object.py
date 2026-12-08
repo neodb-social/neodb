@@ -953,6 +953,37 @@ class TestUpdateByApObjectDuplicateRows:
         assert result.remote_id == "https://example.com/review/1"
         assert Review.objects.filter(owner=self.identity, item=self.book).count() == 1
 
+    def test_stale_update_still_adopts_a_review_stored_without_remote_id(self):
+        legacy = Review.objects.create(
+            item=self.book,
+            owner=self.identity,
+            title="old",
+            body="old",
+            local=False,
+            visibility=0,
+        )
+        stale = "2020-01-01T00:00:00+00:00"
+        first = Review.update_by_ap_object(
+            self.identity,
+            self.book,
+            self._review_obj(1, "one", stale),
+            _make_remote_post(self.identity.pk, post_id=66675),
+        )
+        assert first is not None and first.pk == legacy.pk
+        legacy.refresh_from_db()
+        assert (legacy.title, legacy.remote_id) == (
+            "old",
+            "https://example.com/review/1",
+        )
+        # another review of the item no longer matches the adopted row
+        second = Review.update_by_ap_object(
+            self.identity,
+            self.book,
+            self._review_obj(2, "two", stale),
+            _make_remote_post(self.identity.pk, post_id=66676),
+        )
+        assert second is not None and second.pk != legacy.pk
+
 
 @pytest.mark.django_db(databases="__all__")
 class TestUpdateByApObjectMissingUpdated:

@@ -1406,6 +1406,10 @@ msgstr ""
 msgid "Edit"
 msgstr ""
 
+#: journal/wrapped/text.py:492
+msgid "My review"
+msgstr ""
+
 #: catalog/templates/_item_user_pieces.html:136
 msgid "My reviews"
 msgstr ""

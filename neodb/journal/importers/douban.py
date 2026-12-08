@@ -394,12 +394,12 @@ class DoubanImporter(Task):
                     setattr(review, k, v)
                 review.save()
             else:
-                review = Review.objects.create(
-                    owner=self.user.identity, item=item, **params
-                )
+                review = Review(owner=self.user.identity, item=item, **params)
+                review.save()
         except Exception:
             logger.exception(f"{prefix} saving review failed {review_url}")
-            review = None
+            if review is not None and not review.pk:
+                review = None
         if review:
             # Its own try, for two reasons. Inside the one above, a link
             # failure was reported as the "update multiple review" case and
