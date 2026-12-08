@@ -27,6 +27,16 @@
                  title="{% trans 'Edit' %}">{% trans "Edit" %}</a>
             </span>
           </li>
+        {% elif post.piece.classname == "checkin" and post.author_id == request.user.identity.pk %}
+          <li>
+            <span>
+              <a href="#"
+                 hx-get="{% url 'journal:checkin' post.piece.item.uuid post.piece.uuid %}"
+                 hx-target="body"
+                 hx-swap="beforeend"
+                 title="{% trans 'Edit' %}">{% trans "Edit" %}</a>
+            </span>
+          </li>
         {% endif %}
         {% if post.author_id == request.user.identity.pk %}
           {% if post.visibility != 3 %}

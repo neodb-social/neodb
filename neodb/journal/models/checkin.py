@@ -4,6 +4,7 @@ from typing import Any, override
 
 from django.conf import settings
 from django.db import models, transaction
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import escape
 from django.utils.translation import gettext as _
@@ -59,6 +60,10 @@ class Checkin(PostMediaMixin, Content):
     @property
     def place(self) -> Place | None:
         return self.item if isinstance(self.item, Place) else None
+
+    @property
+    def delete_url(self) -> str:
+        return reverse("journal:checkin_delete", args=[self.uuid])
 
     @property
     def ap_object(self) -> dict[str, Any]:

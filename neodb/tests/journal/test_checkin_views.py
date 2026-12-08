@@ -135,6 +135,19 @@ class TestCheckinViews:
         assert r.status_code == 302
         assert not Checkin.objects.filter(pk=checkin.pk).exists()
 
+    def test_post_page(self):
+        checkin = Checkin.check_in(self.identity, self.place, "hello")
+        post_url = reverse(
+            "journal:post_view", args=[self.identity.handle, checkin.latest_post_id]
+        )
+        html = self.client.get(post_url).content.decode()
+        assert self.place.url in html
+        assert reverse("journal:checkin", args=[self.place.uuid, checkin.uuid]) in html
+        assert reverse("journal:checkin_delete", args=[checkin.uuid]) in html
+        html = _client(self.other).get(post_url).content.decode()
+        assert self.place.url in html
+        assert reverse("journal:checkin_delete", args=[checkin.uuid]) not in html
+
     def test_place_page(self):
         html = self.client.get(self.place.url).content.decode()
         assert reverse("catalog:checkins", args=["place", self.place.uuid]) in html

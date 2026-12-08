@@ -7,7 +7,16 @@ from django.utils import timezone
 from PIL import Image
 
 from catalog.models import Movie, Place, PlaceType
-from journal.models import Attachment, Checkin, Mark, ShelfMember, ShelfType
+from journal.models import (
+    Attachment,
+    Checkin,
+    Mark,
+    ShelfMember,
+    ShelfType,
+    journal_exists_for_item,
+    update_journal_for_merged_item,
+)
+from journal.models.utils import cleanup_deleted_post, remove_data_by_identity
 from takahe.models import Post
 from users.models import User
 
@@ -193,3 +202,44 @@ class TestCheckin:
         assert doc["item_id"] == [self.place.pk, self.movie.pk]
         assert doc["item_class"] == ["Place", "Movie"]
         assert doc["content"] == ["Front row"]
+
+    def test_merge(self):
+        checkin = Checkin.check_in(
+            self.identity, self.place, "Front row", related_item=self.movie
+        )
+        place2 = Place.objects.create(
+            localized_title=[{"lang": "en", "text": "Grand Rex"}],
+            place_type=PlaceType.CINEMA,
+        )
+        movie2 = Movie.objects.create(
+            localized_title=[{"lang": "en", "text": "The movie"}]
+        )
+        self.place.merge_to(place2)
+        update_journal_for_merged_item(self.place.uuid)
+        self.movie.merge_to(movie2)
+        update_journal_for_merged_item(self.movie.uuid)
+        checkin = Checkin.objects.get(pk=checkin.pk)
+        assert checkin.item == place2
+        assert checkin.related_item == movie2
+        type_data = _post(checkin).type_data
+        assert type_data is not None
+        obj = type_data["object"]
+        assert obj["tag"] == [place2.ap_object_ref]
+        assert obj["relatedWith"][0]["relatedItem"] == movie2.absolute_url
+
+    def test_journal_exists(self):
+        assert not journal_exists_for_item(self.place)
+        Checkin.check_in(self.identity, self.place, related_item=self.movie)
+        assert journal_exists_for_item(self.place)
+        assert journal_exists_for_item(self.movie)
+
+    def test_post_deleted(self):
+        checkin = Checkin.check_in(self.identity, self.place)
+        assert checkin.latest_post_id
+        cleanup_deleted_post(checkin.latest_post_id)
+        assert not Checkin.objects.filter(pk=checkin.pk).exists()
+
+    def test_remove_data(self):
+        Checkin.check_in(self.identity, self.place, attachments=[_photo(self.identity)])
+        remove_data_by_identity(self.identity)
+        assert not Checkin.objects.filter(owner=self.identity).exists()

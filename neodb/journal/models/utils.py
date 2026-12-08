@@ -11,6 +11,7 @@ from users.models import APIdentity, User
 
 from .article import Article
 from .attachment import Attachment
+from .checkin import Checkin
 from .collection import Collection, CollectionMember, FeaturedCollection
 from .comment import Comment
 from .common import Content, Debris, Piece, narrow_posts
@@ -34,7 +35,7 @@ def cleanup_deleted_post(post_pk: int) -> None:
     takahe.ap_handlers.post_deleted queue callback.
     """
     for piece in Piece.objects.filter(posts__id=post_pk):
-        if piece.local and piece.__class__ not in (Note, Article):
+        if piece.local and piece.__class__ not in (Note, Article, Checkin):
             # Marks/Reviews/Comments are NeoDB-managed; keep the piece even
             # if the user nukes the timeline post (legacy behavior), but
             # refresh its index doc, which may reference the deleted post
@@ -142,6 +143,7 @@ def remove_data_by_identity(owner: APIdentity):
     TagMember.objects.filter(owner=owner).delete()
     Tag.objects.filter(owner=owner).delete()
     Note.objects.filter(owner=owner).delete()
+    Checkin.objects.filter(owner=owner).delete()
     CollectionMember.objects.filter(owner=owner).delete()
     Collection.objects.filter(owner=owner).delete()
     FeaturedCollection.objects.filter(owner=owner).delete()
@@ -204,10 +206,13 @@ def update_journal_for_merged_item(
         if isinstance(p, (Content, ListMember)):
             Debris.create_from_piece(p)
         p.delete()
+    for c in Checkin.objects.filter(related_item=legacy_item):
+        c.related_item = new_item
+        c.save(update_fields=["related_item"])
 
 
 def journal_exists_for_item(item: Item) -> bool:
     for cls in list(Content.__subclasses__()) + list(ListMember.__subclasses__()):
         if cls.objects.filter(item=item).exists():
             return True
-    return False
+    return Checkin.objects.filter(related_item=item).exists()
