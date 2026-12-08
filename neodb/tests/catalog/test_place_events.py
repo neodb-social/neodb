@@ -1,4 +1,5 @@
-from datetime import date
+import re
+from datetime import UTC, date, datetime
 from unittest.mock import patch
 
 import pytest
@@ -8,15 +9,16 @@ from django.test.utils import CaptureQueriesContext
 
 from catalog.models import (
     Exhibition,
+    ExhibitionKind,
     Performance,
     PerformanceProduction,
     Place,
     PlaceEvents,
     PlaceKind,
 )
-from catalog.models.place_events import PAST_EVENTS_SHOWN
+from catalog.models.place_events import PAST_EVENTS_SHOWN, today_bounds
 
-TODAY = date(2026, 6, 15)
+TODAY = datetime(2026, 6, 15, 12, 0, tzinfo=UTC)
 
 
 def _place(title: str, **kwargs) -> Place:
@@ -47,8 +49,8 @@ def _titles(events: list) -> list[str]:
     return [e.item.display_title for e in events]
 
 
-def _page(place: Place) -> str:
-    with patch("catalog.models.place_events.timezone.localdate", return_value=TODAY):
+def _page(place: Place, now: datetime = TODAY) -> str:
+    with patch("catalog.models.place_events.timezone.now", return_value=now):
         r = Client().get(place.url)
     assert r.status_code == 200
     return r.content.decode()
@@ -176,6 +178,37 @@ class TestPlaceEvents:
         events = PlaceEvents.for_place(Place.objects.get(pk=city.pk), TODAY)
         assert _titles(events.also_here) == ["In the loop"]
 
+    @pytest.mark.parametrize("zone", ["Asia/Tokyo", "America/New_York", "UTC"])
+    def test_today_anywhere_on_earth(self, settings, zone):
+        settings.TIME_ZONE = zone
+        # 23:30 UTC: still 10 March at UTC-12, already 11 March at UTC+14
+        now = datetime(2026, 3, 10, 23, 30, tzinfo=UTC)
+        assert today_bounds(now) == (date(2026, 3, 10), date(2026, 3, 11))
+        venue = _place("Hall")
+
+        def held(title: str, opening: date | None, closing: date | None) -> None:
+            _exhibition(title, venue=venue, opening_date=opening, closing_date=closing)
+
+        held("Opened in the east", date(2026, 3, 11), date(2026, 3, 20))
+        held("Last day in the west", date(2026, 3, 1), date(2026, 3, 10))
+        held("Opens on the 12th", date(2026, 3, 12), date(2026, 3, 20))
+        held("Ended on the 9th", date(2026, 3, 1), date(2026, 3, 9))
+        held("Open from the 11th", date(2026, 3, 11), None)
+        held("Open from the 12th", date(2026, 3, 12), None)
+        held("Open until the 10th", None, date(2026, 3, 10))
+        held("Open until the 9th", None, date(2026, 3, 9))
+        with patch("catalog.models.place_events.timezone.now", return_value=now):
+            events = PlaceEvents.for_place(venue)
+        assert _titles(events.on_now) == ["Last day in the west", "Opened in the east"]
+        assert _titles(events.upcoming) == ["Open from the 12th", "Opens on the 12th"]
+        assert _titles(events.past) == ["Open until the 9th", "Ended on the 9th"]
+        assert _titles(events.also_here) == [
+            "Open from the 11th",
+            "Open until the 10th",
+        ]
+        html = _page(venue, now)
+        assert html.index("Last day in the west") < html.index("<h5>Upcoming</h5>")
+
 
 @pytest.mark.django_db(databases="__all__")
 class TestPlaceEventsPage:
@@ -187,7 +220,12 @@ class TestPlaceEventsPage:
             opening_date=date(2026, 6, 1),
             closing_date=date(2026, 6, 30),
         )
-        _exhibition("Soon", venue=venue, opening_date=date(2026, 9, 1))
+        _exhibition(
+            "Soon",
+            venue=venue,
+            opening_date=date(2026, 9, 1),
+            kind=ExhibitionKind.FESTIVAL,
+        )
         _exhibition("Before", venue=venue, closing_date=date(2026, 1, 1))
         _show("Always", venue=venue)
         html = _page(venue)
@@ -197,6 +235,10 @@ class TestPlaceEventsPage:
         assert "<h5>Also here</h5>" in html
         assert "2026-06-01 ~ 2026-06-30" in html
         assert "~ 2026-01-01" in html
+        # what each entry is follows its title
+        assert re.search(r"Now</a>\s*<small>exhibition</small>", html)
+        assert re.search(r"Soon</a>\s*<small>festival</small>", html)
+        assert re.search(r"Always</a>\s*<small>performance</small>", html)
         positions = [html.index(t) for t in ("On now", "Upcoming", "Past", "Also here")]
         assert positions == sorted(positions)
 

@@ -2,6 +2,7 @@
   {% for event in events %}
     <li>
       <a href="{{ event.item.url }}">{{ event.item.display_title }}</a>
+      {% if event.kind %}<small>{{ event.kind }}</small>{% endif %}
       {% if event.period %}<small>{{ event.period }}</small>{% endif %}
       {% if event.venue %}
         <small><a href="{{ event.venue.url }}">{{ event.venue.display_title }}</a></small>

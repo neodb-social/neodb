@@ -1,13 +1,15 @@
 """What is held at a place: its exhibitions and shows, grouped by date."""
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timedelta
+from datetime import timezone as dt_timezone
 from typing import Any
 
 from django.db.models import Exists, OuterRef, Q, QuerySet, Value
 from django.db.models.fields.json import KT
 from django.db.models.functions import Coalesce, NullIf
 from django.utils import timezone
+from django.utils.translation import gettext_lazy as _
 
 from common.models import date_range
 
@@ -27,6 +29,17 @@ UNDATED_EVENTS_SHOWN = 50
 
 _LIVE = Q(is_deleted=False, merged_to_item__isnull=True)
 
+# a place has no time zone here, so an event counts as on while its dates hold
+# today anywhere on Earth: from UTC-12 to UTC+14
+_EARLIEST_ZONE = dt_timezone(timedelta(hours=-12))
+_LATEST_ZONE = dt_timezone(timedelta(hours=14))
+
+
+def today_bounds(now: datetime | None = None) -> tuple[date, date]:
+    """The earliest and the latest date that is today somewhere on Earth."""
+    now = now or timezone.now()
+    return now.astimezone(_EARLIEST_ZONE).date(), now.astimezone(_LATEST_ZONE).date()
+
 
 def _date_text(value: Any) -> str:
     if isinstance(value, date):
@@ -40,6 +53,12 @@ class PlaceEvent:
     start: date | None
     end: date | None
     venue: Place | None
+
+    @property
+    def kind(self) -> str:
+        if isinstance(self.item, Exhibition):
+            return self.item.display_kind
+        return str(_("performance"))
 
     @property
     def period(self) -> str:
@@ -76,13 +95,13 @@ class PlaceEvents:
         return self.also_here_count > len(self.also_here)
 
     @classmethod
-    def for_place(cls, place: Place, today: date | None = None) -> "PlaceEvents":
+    def for_place(cls, place: Place, now: datetime | None = None) -> "PlaceEvents":
         """The events at a place and at the places within it.
 
         Each level of places within costs one query and each event type one
         more, so the count does not grow with the number of events.
         """
-        today = today or timezone.localdate()
+        earliest, latest = today_bounds(now)
         venues = _venues(place)
         events = []
         for item in _read_events(list(venues)):
@@ -93,17 +112,14 @@ class PlaceEvents:
             events.append(PlaceEvent(item, start, end, venue))
         r = cls()
         for e in events:
-            if e.start and e.end:
-                if e.end < today:
-                    r.past.append(e)
-                elif e.start > today:
-                    r.upcoming.append(e)
-                else:
-                    r.on_now.append(e)
-            elif e.start and e.start > today:
-                r.upcoming.append(e)
-            elif e.end and e.end < today:
+            # past once it has ended everywhere, upcoming until it has
+            # started somewhere
+            if e.end and e.end < earliest:
                 r.past.append(e)
+            elif e.start and e.start > latest:
+                r.upcoming.append(e)
+            elif e.start and e.end:
+                r.on_now.append(e)
             else:
                 r.also_here.append(e)
         r.on_now.sort(key=lambda e: (e.end, e.item.display_title))
@@ -123,7 +139,7 @@ def _venues(place: Place) -> dict[int, Place]:
     """The place and the live places within it, a few levels down."""
     venues = {place.pk: place}
     level = [place.pk]
-    for _ in range(EVENT_AREA_DEPTH):
+    for _depth in range(EVENT_AREA_DEPTH):
         room = EVENT_AREA_VENUE_LIMIT - len(venues) + 1
         if not level or room <= 0:
             break
