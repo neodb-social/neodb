@@ -7,7 +7,7 @@ from django.conf import settings
 
 from catalog.models import Edition, Item, ItemCategory
 from common.storage import generate_media_key, media_file_writer
-from journal.models import Note, Review, ShelfMember, q_item_in_category
+from journal.models import Checkin, Note, Review, ShelfMember, q_item_in_category
 from users.models import Task
 
 #
@@ -40,6 +40,15 @@ _note_heading = [
     "progress",
     "title",
     "content",
+]
+
+_checkin_heading = [
+    "title",
+    "info",
+    "links",
+    "timestamp",
+    "content",
+    "related_links",
 ]
 
 
@@ -82,6 +91,32 @@ class CsvExporter(Task):
         for ext in item.external_resources.all():
             links.append(ext.url)
         return " ".join(links)
+
+    def write_checkins(self, path: str) -> int:
+        checkins = (
+            Checkin.objects.filter(owner=self.user.identity)
+            .prefetch_related("item", "related_item")
+            .order_by("created_time")
+        )
+        count = 0
+        with open(path, "w") as csvfile:
+            writer = csv.writer(csvfile)
+            writer.writerow(_checkin_heading)
+            for checkin in checkins:
+                count += 1
+                item = checkin.item
+                related = checkin.related_item
+                writer.writerow(
+                    [
+                        item.display_title,
+                        self.get_item_info(item),
+                        self.get_item_links(item),
+                        checkin.created_time.isoformat(),
+                        checkin.content,
+                        self.get_item_links(related) if related else "",
+                    ]
+                )
+        return count
 
     def run(self):
         user = self.user
@@ -165,6 +200,8 @@ class CsvExporter(Task):
                         note.content,
                     ]
                     writer.writerow(line)
+            if category == ItemCategory.Place:
+                total += self.write_checkins(csv_file_path + "_checkin.csv")
 
         key = generate_media_key(settings.EXPORT_FILE_PATH_ROOT, f"{self.filename}.zip")
         with media_file_writer(key) as filename:

@@ -17,6 +17,7 @@ from common.storage import generate_media_key, media_file_writer
 from journal.models import (
     Article,
     Attachment,
+    Checkin,
     Collection,
     Comment,
     Note,
@@ -39,7 +40,7 @@ logger = logging.getLogger(__name__)
 # that also yields ``Debris`` (tombstones left by catalog item merges), which
 # has no ``ap_object`` and used to abort the whole export with
 # NotImplementedError for any user who had one.
-_CONTENT_CLASSES = (Rating, Comment, Review, Note)
+_CONTENT_CLASSES = (Rating, Comment, Review, Note, Checkin)
 
 
 class NdjsonExporter(Task):
@@ -214,8 +215,8 @@ class NdjsonExporter(Task):
             attachments.append(entry)
         return attachments
 
-    def _bundle_note_attachments(self, note: Note) -> list[dict[str, str]]:
-        """Attachment records for a Note, from the upload registry.
+    def _bundle_note_attachments(self, note: Note | Checkin) -> list[dict[str, str]]:
+        """Attachment records for a Note or Checkin, from the upload registry.
 
         The registry is the one source for note media: it holds our own copy
         of what was posted (the only thing left once takahe has pruned the
@@ -252,7 +253,9 @@ class NdjsonExporter(Task):
                         images = self._bundle_body_images(p.body)
                         if images:
                             o["images"] = images
-                    elif isinstance(p, Note):
+                    elif isinstance(p, (Note, Checkin)):
+                        if isinstance(p, Checkin) and p.related_item:
+                            self.ref(p.related_item)
                         attachments = self._bundle_note_attachments(p)
                         if attachments:
                             o["attachments"] = attachments

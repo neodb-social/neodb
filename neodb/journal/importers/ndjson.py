@@ -14,13 +14,15 @@ from django.core.files.storage import default_storage
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from catalog.models import ExternalResource, Item
+from catalog.models import ExternalResource, Item, Place
 from catalog.sites.fedi import FediverseInstance
 from common.models.lang import detect_language
 from common.validators import is_storable_url
 from journal.models import (
     Article,
+    MAX_CHECKIN_PHOTOS,
     Attachment,
+    Checkin,
     Collection,
     Comment,
     Mark,
@@ -643,13 +645,7 @@ class NdjsonImporter(BaseImporter):
                     **({"created_time": published_dt} if published_dt else {}),
                 )
                 note.save(post_when_save=False, index_when_save=False)
-            restored: list[Attachment] = []
-            for atta in data.get("attachments") or []:
-                if not isinstance(atta, dict):
-                    continue
-                a = self._restore_note_attachment(owner, atta)
-                if a:
-                    restored.append(a)
+            restored = self._restore_attachments(owner, data)
             # set, not add: this path now updates an existing note in place, and
             # each import registers freshly copied files, so adding would grow
             # the note's media on every re-import of an edited record. The
@@ -665,6 +661,70 @@ class NdjsonImporter(BaseImporter):
             return "imported"
         except Exception:
             logger.exception("Error importing note")
+            return "failed"
+
+    def _restore_attachments(
+        self, owner: APIdentity, data: Dict[str, Any]
+    ) -> list[Attachment]:
+        restored: list[Attachment] = []
+        for atta in data.get("attachments") or []:
+            if not isinstance(atta, dict):
+                continue
+            a = self._restore_note_attachment(owner, atta)
+            if a:
+                restored.append(a)
+        return restored
+
+    def import_checkin(self, data: Dict[str, Any]) -> BaseImporter.ImportResult:
+        """Import a check-in from NDJSON data.
+
+        The mark of the place has a record of its own, so the check-in does
+        not change it.
+        """
+        try:
+            owner = self.user.identity
+            content_data = data.get("content", {})
+            published_dt = self.parse_datetime(content_data.get("published"))
+            updated_dt = self._archive_updated(content_data)
+            item_url = content_data.get("withRegardTo", "")
+            place = self.items.get(item_url)
+            if not isinstance(place, Place):
+                raise KeyError(f"Could not find place: {item_url}")
+            related_item = self.items.get(content_data.get("relatedItem") or "")
+            fields = {
+                "content": content_data.get("content", ""),
+                "related_item": related_item,
+                "visibility": self._visibility(data),
+                "metadata": data.get("metadata") or {},
+            }
+            # a user may check in many times at one place, so the visit time
+            # is what identifies this one
+            checkin = Checkin.objects.filter(
+                owner=owner, item=place, created_time=published_dt
+            ).first()
+            created = checkin is None
+            if checkin is None:
+                checkin = Checkin(
+                    owner=owner,
+                    item=place,
+                    **fields,
+                    **({"created_time": published_dt} if published_dt else {}),
+                )
+            elif self._is_current(checkin, updated_dt, published_dt):
+                return "skipped"
+            else:
+                for k, v in fields.items():
+                    setattr(checkin, k, v)
+            # posted by the last save, when the photos are in
+            checkin.save(post_when_save=False, index_when_save=False)
+            restored = self._restore_attachments(owner, data)
+            if restored or checkin.attachment_records.exists():
+                checkin.attachment_records.set(restored[:MAX_CHECKIN_PHOTOS])
+            checkin.save(created=created)
+            self._restore_edited_time(checkin, updated_dt)
+            return "imported"
+        except Exception:
+            logger.exception("Error importing check-in")
             return "failed"
 
     def import_comment(self, data: Dict[str, Any]) -> BaseImporter.ImportResult:
@@ -854,6 +914,7 @@ class NdjsonImporter(BaseImporter):
             "ShelfMember": self.import_shelf_member,
             "Review": self.import_review,
             "Note": self.import_note,
+            "Checkin": self.import_checkin,
             "Collection": self.import_collection,
             "ShelfLog": self.import_shelf_log,
             # the exporter writes lowercase "post"; "Post" is accepted too so

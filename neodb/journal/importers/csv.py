@@ -7,8 +7,8 @@ from typing import Dict
 
 from django.utils import timezone
 
-from catalog.models import ItemCategory
-from journal.models import Mark, Note, Review, ShelfManager
+from catalog.models import ItemCategory, Place
+from journal.models import Checkin, Mark, Note, Review, ShelfManager
 
 from .base import (
     BaseImporter,
@@ -31,7 +31,7 @@ _CSV_CATEGORIES = [
     ItemCategory.Exhibition,
     ItemCategory.Place,
 ]
-_CSV_FILE_TYPES = ["mark", "review", "note"]
+_CSV_FILE_TYPES = ["mark", "review", "note", "checkin"]
 _CSV_MEMBER_NAMES = frozenset(
     f"{category}_{file_type}.csv"
     for category in _CSV_CATEGORIES
@@ -255,6 +255,52 @@ class CsvImporter(BaseImporter):
             logger.error(f"Error importing note: {e}")
             self.metadata["failed_items"].append(
                 f"Error importing note for {row.get('title', '')}: {str(e)}"
+            )
+            return "failed"
+
+    def import_checkin(self, row: Dict[str, str]) -> str:
+        """Import a check-in from a CSV row.
+
+        The mark of the place has a row of its own, so the check-in does not
+        change it.
+        """
+        try:
+            links = row.get("links", "").strip().split()
+            place = self.get_item_by_info_and_links(
+                row.get("title", ""), row.get("info", ""), links
+            )
+            if not isinstance(place, Place):
+                self.metadata["failed_items"].append(
+                    f"Could not find place for check-in: {row.get('links', '')}"
+                )
+                return "failed"
+            owner = self.user.identity
+            created_time = (
+                self.parse_datetime(row.get("timestamp", "")) or timezone.now()
+            )
+            if Checkin.objects.filter(
+                owner=owner, item=place, created_time=created_time
+            ).exists():
+                return "skipped"
+            related_links = row.get("related_links", "").strip().split()
+            related_item = (
+                self.get_item_by_info_and_links("", "", related_links)
+                if related_links
+                else None
+            )
+            Checkin.objects.create(
+                owner=owner,
+                item=place,
+                content=row.get("content", ""),
+                related_item=related_item,
+                created_time=created_time,
+                visibility=self.metadata.get("visibility", 0),
+            )
+            return "imported"
+        except Exception as e:
+            logger.error(f"Error importing check-in: {e}")
+            self.metadata["failed_items"].append(
+                f"Error importing check-in for {row.get('title', '')}: {str(e)}"
             )
             return "failed"
 
