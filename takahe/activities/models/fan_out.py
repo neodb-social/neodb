@@ -214,9 +214,12 @@ class FanOutStates(StateGraph):
             case (FanOut.Types.post_deleted, False):
                 post = instance.subject_post
                 # Send it to the remote inbox; a 4xx is expected if the remote
-                # processed our identity deletion earlier
+                # processed our identity deletion earlier. A retraction carries
+                # its document, because the post no longer shows its old audience.
                 if state := cls._deliver(
-                    post.author, instance, post.to_fan_out_ap(instance.type)
+                    post.author,
+                    instance,
+                    instance.subject_document or post.to_fan_out_ap(instance.type),
                 ):
                     return state
 

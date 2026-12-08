@@ -25,7 +25,7 @@ from .atproto import (
     build_subject,
     format_datetime,
 )
-from .common import q_item_in_category
+from .common import Piece, q_item_in_category
 from .itemlist import List, ListMember
 from .renderers import render_post_with_macro, render_rating, render_spoiler_text
 
@@ -574,6 +574,19 @@ class ShelfMember(ListMember):
         from .rating import Rating
 
         return Rating.objects.filter(owner=self.owner, item=self.item).first()
+
+    def private_siblings(self) -> list[Piece]:
+        return [p for p in (self.sibling_comment, self.sibling_rating) if p]
+
+    def private_post_ids(self) -> set[int]:
+        # earlier statuses of the mark keep their posts in the log
+        ids = super().private_post_ids()
+        ids.update(
+            ShelfLogEntryPost.objects.filter(
+                log_entry__owner_id=self.owner_id, log_entry__item_id=self.item_id
+            ).values_list("post_id", flat=True)
+        )
+        return ids
 
     @cached_property
     def mark(self) -> "Mark":
