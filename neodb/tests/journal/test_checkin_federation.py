@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from catalog.models import Item, Movie, Place
 from journal.models import Checkin, Review, ShelfMember, ShelfType
+from journal.search import JournalIndex
 from takahe import ap_handlers
 from takahe.ap_handlers import post_fetched
 from takahe.models import Post
@@ -96,6 +97,41 @@ class TestCheckinInbound:
         self._refetch(post, [status])
         assert not Checkin.objects.filter(pk=checkin.pk).exists()
         assert ShelfMember.objects.filter(pk=member.pk).exists()
+
+    def test_index_after_linking(self, monkeypatch):
+        docs: dict[str, dict] = {}
+
+        def replace(index, batch):
+            docs.update({d["id"]: d for d in batch if d})
+            return len(batch)
+
+        def delete(index, piece_ids):
+            for k in [
+                k for k, d in docs.items() if set(d["piece_id"]) & set(piece_ids)
+            ]:
+                del docs[k]
+
+        monkeypatch.setattr(JournalIndex, "replace_docs", replace)
+        monkeypatch.setattr(JournalIndex, "delete_by_piece", delete)
+        visit = self._piece("Checkin", self.place, relatedItem=self.movie.absolute_url)
+        post = self._fetch(self.place, [visit])
+        checkin = Checkin.objects.get(owner=self.identity)
+        assert docs[str(post.pk)]["piece_id"] == [checkin.pk]
+        assert docs[str(post.pk)]["item_id"] == [self.place.pk, self.movie.pk]
+
+        movie_post = self._fetch(
+            self.movie,
+            [
+                self._status(self.movie),
+                self._piece("Checkin", self.place, relatedItem=self.movie.absolute_url),
+            ],
+        )
+        member = ShelfMember.objects.get(owner=self.identity)
+        doc = docs[str(movie_post.pk)]
+        # one doc for the post: the visit is told within the mark
+        assert doc["piece_id"] == [member.pk]
+        assert doc["item_id"] == [self.movie.pk, self.place.pk]
+        assert "Checkin" in doc["piece_class"]
 
     def test_mark_again_without_place(self):
         visit = self._piece("Checkin", self.place, relatedItem=self.movie.absolute_url)

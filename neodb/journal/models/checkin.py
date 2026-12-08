@@ -357,6 +357,9 @@ class Checkin(PostMediaMixin, Content):
                 )
                 checkin.related_item_id = related_id
                 checkin.source_id = source_id
+                checkin.__dict__.pop("source_piece", None)
+                # the save indexed the check-in before it was linked
+                checkin.update_index()
         return checkin
 
     @classmethod
