@@ -1,5 +1,6 @@
 from .article import *  # noqa
 from .attachment import *  # noqa
+from .checkin import *  # noqa
 from .collection import *  # noqa
 from .note import *  # noqa
 from .review import *  # noqa
@@ -8,9 +9,18 @@ from .tag import *  # noqa
 from .post import *  # noqa
 from .search import *  # noqa
 
-from journal.models import Article, Collection, Note, Piece, Review, ShelfMember
+from journal.models import (
+    Article,
+    Checkin,
+    Collection,
+    Note,
+    Piece,
+    Review,
+    ShelfMember,
+)
 
 from .article import ArticleSchema
+from .checkin import CheckinSchema
 from .collection import CollectionSchema
 from .note import NoteSchema
 from .review import ReviewSchema
@@ -23,5 +33,6 @@ Piece.webhook_schemas.update(
         Review: ReviewSchema,
         Collection: CollectionSchema,
         Article: ArticleSchema,
+        Checkin: CheckinSchema,
     }
 )

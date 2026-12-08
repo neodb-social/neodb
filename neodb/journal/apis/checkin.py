@@ -1,0 +1,234 @@
+import uuid
+from datetime import datetime
+from typing import Any
+
+from django.db.models import QuerySet
+from django.http import HttpRequest, HttpResponse
+from ninja import Field, Schema, Status
+from ninja.pagination import paginate
+
+from catalog.models import Item, ItemSchema, Place
+from common.api import (
+    NOT_FOUND,
+    OK,
+    PageNumberPagination,
+    RedirectedResult,
+    Result,
+    api,
+    resolve_item_for_read,
+    resolve_item_for_write,
+)
+from common.sentry import record_activity
+from takahe.utils import Takahe
+from users.apis import UserIdentitySchema
+from users.models import APIdentity
+
+from ..models import MAX_CHECKIN_PHOTOS, Attachment, Checkin
+from .attachment import AttachmentSchema
+
+
+class CheckinSchema(Schema):
+    id: str = Field(alias="absolute_url")
+    uuid: str
+    url: str
+    api_url: str
+    post_id: int | None = Field(alias="latest_post_id")
+    item: ItemSchema
+    related_item: ItemSchema | None = None
+    owner: UserIdentitySchema
+    content: str
+    attachments: list[AttachmentSchema]
+    visibility: int = Field(ge=0, le=2)
+    created_time: datetime
+
+    @staticmethod
+    def resolve_api_url(obj: Checkin) -> str:
+        return f"/api/me/checkin/{obj.uuid}"
+
+    @staticmethod
+    def resolve_attachments(obj: Checkin) -> list[Attachment]:
+        return list(obj.attachment_records.all())
+
+
+class CheckinInSchema(Schema):
+    content: str = ""
+    visibility: int = Field(ge=0, le=2)
+    created_time: datetime | None = Field(
+        None, description="time of the visit; now if empty, never later than now"
+    )
+    related_item_uuid: str | None = Field(
+        None, description="uuid of the catalog item seen at the place"
+    )
+    attachments: list[str] | None = Field(
+        None,
+        description=f"uuids of photos uploaded with /api/me/attachment/, up to {MAX_CHECKIN_PHOTOS}; on update, null keeps the photos",
+    )
+    post_to_fediverse: bool = False
+
+
+class CheckinPageNumberPagination(PageNumberPagination):
+    """Pagination that batch-loads takahe identities after slicing."""
+
+    def paginate_queryset(
+        self,
+        queryset: QuerySet,
+        pagination: PageNumberPagination.Input,
+        request: HttpRequest,
+        **params: Any,
+    ):
+        val = super().paginate_queryset(queryset, pagination, request, **params)
+        data = val.get("data")
+        if data:
+            Takahe.prefetch_takahe_identities([c.owner for c in data])
+        return val
+
+
+def _parse_input(
+    owner: APIdentity, c_in: CheckinInSchema
+) -> tuple[Item | None, list[Attachment] | None, str]:
+    """The related item and the photos of the input, or an error message."""
+    related_item = None
+    if c_in.related_item_uuid:
+        related_item = Item.get_by_url(c_in.related_item_uuid, resolve_merge=True)
+        if not related_item or related_item.is_deleted:
+            return None, None, "Related item not found"
+    if c_in.attachments is None:
+        return related_item, None, ""
+    if len(c_in.attachments) > MAX_CHECKIN_PHOTOS:
+        return None, None, f"Up to {MAX_CHECKIN_PHOTOS} attachments"
+    try:
+        uids = [uuid.UUID(a) for a in c_in.attachments]
+    except ValueError:
+        return None, None, "Attachment not found"
+    found = {a.uid: a for a in Attachment.objects.filter(owner=owner, uid__in=uids)}
+    if len(found) != len(set(uids)):
+        return None, None, "Attachment not found"
+    return related_item, [found[u] for u in dict.fromkeys(uids)], ""
+
+
+@api.get(
+    "/me/checkin/item/{item_uuid}/",
+    response={
+        200: list[CheckinSchema],
+        302: RedirectedResult,
+        401: Result,
+        403: Result,
+        404: Result,
+    },
+    tags=["checkin"],
+)
+@paginate(CheckinPageNumberPagination)
+def list_checkins_for_item(request, item_uuid: str, response: HttpResponse):
+    """
+    List check-ins by current user at a place, latest visit first
+
+    Check-ins by others are in `/api/item/{uuid}/posts/?type=checkin`.
+
+    If the item was merged into another one, HTTP 302 is returned.
+    """
+    item, redirect = resolve_item_for_read(
+        item_uuid, "/api/me/checkin/item/{uuid}/", response
+    )
+    if not item:
+        return redirect
+    return (
+        Checkin.objects.filter(owner=request.user.identity, item=item)
+        .select_related("owner")
+        .prefetch_related("item", "related_item", "attachment_records")
+        .order_by("-created_time")
+    )
+
+
+@api.post(
+    "/me/checkin/item/{item_uuid}/",
+    response={
+        200: CheckinSchema,
+        307: RedirectedResult,
+        400: Result,
+        401: Result,
+        403: Result,
+        404: Result,
+    },
+    tags=["checkin"],
+)
+def add_checkin_for_item(
+    request, item_uuid: str, c_in: CheckinInSchema, response: HttpResponse
+):
+    """
+    Check in at a place
+
+    The item must be a place. At the first check-in there, a place which is not
+    marked or is on the wishlist shelf goes to the complete shelf.
+
+    If the item was merged into another one, HTTP 307 is returned; repeat the
+    request against the returned url.
+    """
+    item, redirect = resolve_item_for_write(
+        item_uuid, "/api/me/checkin/item/{uuid}/", response
+    )
+    if not item:
+        return redirect
+    if not isinstance(item, Place):
+        return Status(400, {"message": "Only a place can have check-ins"})
+    owner = request.user.identity
+    related_item, attachments, error = _parse_input(owner, c_in)
+    if error:
+        return Status(400, {"message": error})
+    checkin = Checkin.check_in(
+        owner,
+        item,
+        content=c_in.content,
+        visibility=c_in.visibility,
+        created_time=c_in.created_time,
+        related_item=related_item,
+        attachments=attachments,
+        share_to_mastodon=c_in.post_to_fediverse,
+        application_id=getattr(request, "application_id", None),
+    )
+    record_activity("checkin", "api")
+    return checkin
+
+
+@api.put(
+    "/me/checkin/{checkin_uuid}",
+    response={200: CheckinSchema, 400: Result, 401: Result, 403: Result, 404: Result},
+    tags=["checkin"],
+)
+def update_checkin(request, checkin_uuid: str, c_in: CheckinInSchema):
+    """
+    Update a check-in.
+    """
+    owner = request.user.identity
+    checkin = Checkin.get_by_url_and_owner(checkin_uuid, owner.pk)
+    if not checkin:
+        return NOT_FOUND
+    related_item, attachments, error = _parse_input(owner, c_in)
+    if error:
+        return Status(400, {"message": error})
+    checkin.application_id_when_save = getattr(request, "application_id", None)
+    checkin.edit(
+        content=c_in.content,
+        visibility=c_in.visibility,
+        created_time=c_in.created_time,
+        related_item=related_item,
+        attachments=attachments,
+        share_to_mastodon=c_in.post_to_fediverse,
+    )
+    record_activity("checkin", "api")
+    return checkin
+
+
+@api.delete(
+    "/me/checkin/{checkin_uuid}",
+    response={200: Result, 401: Result, 403: Result, 404: Result},
+    tags=["checkin"],
+)
+def delete_checkin(request, checkin_uuid: str):
+    """
+    Delete a check-in and its post. The mark of the place is kept.
+    """
+    checkin = Checkin.get_by_url_and_owner(checkin_uuid, request.user.identity.pk)
+    if not checkin:
+        return NOT_FOUND
+    checkin.delete()
+    return OK

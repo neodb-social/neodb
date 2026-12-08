@@ -112,9 +112,9 @@ Once the application holds no token with `push` scope for the user any more
 everywhere), its webhook is removed, at the latest when the next change
 would have been delivered.
 
-When the user's marks, reviews, notes, collections or articles change,
-a JSON document is POSTed to the URL with `Content-Type: application/json`
-and a `User-Agent` like `NeoDB/1.0 (+https://neodb.social)`:
+When the user's marks, reviews, notes, collections, articles or check-ins
+change, a JSON document is POSTed to the URL with
+`Content-Type: application/json` and a `User-Agent` like `NeoDB/1.0 (+https://neodb.social)`:
 
 ```
 {
@@ -145,11 +145,13 @@ and a `User-Agent` like `NeoDB/1.0 (+https://neodb.social)`:
 - `changes` is a list. Today each delivery carries one entry; consumers
   should nonetheless loop over it. A ping from the developer console sends
   the same document with an empty list.
-- `type` is one of `mark`, `review`, `note`, `collection`, `article`;
+- `type` is one of `mark`, `review`, `note`, `collection`, `article`,
+  `checkin`;
   `action` is `create`, `update` or `delete`.
 - On `create` and `update`, `object` is exactly what the API returns for the
   piece (as in `GET /api/me/shelf/item/{uuid}`, `/api/me/note/item/{uuid}/`,
-  `/api/review/{uuid}`, `/api/collection/{uuid}`, `/api/article/{uuid}`),
+  `/api/review/{uuid}`, `/api/collection/{uuid}`, `/api/article/{uuid}`,
+  `/api/me/checkin/item/{uuid}/`),
   minus fields the API documents as deprecated.
 - On `delete`, `object` only identifies the piece: `{"uuid": "..."}`, or
   `{"item": {"uuid": "..."}}` for a mark, since marks are addressed by item.
