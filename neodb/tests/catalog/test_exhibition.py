@@ -567,11 +567,20 @@ class TestExhibitionPages:
         html = r.content.decode()
         assert f'href="{moma.url}"' in html
         assert "11 W 53rd St, New York" in html
-        assert "<span>2024-05-01</span>" in html
-        assert "<span>2024-09-01</span>" in html
+        assert "dates: <span>2024-05-01 ~ 2024-09-01</span>" in html
+        assert "opening date" not in html
         assert "Floor 6" in html
         assert "Henri Matisse" in html
         assert "ExhibitionEvent" in html
+        e.opening_date = None
+        e.save()
+        html = Client().get(e.url).content.decode()
+        assert "closing date: <span>2024-09-01</span>" in html
+        assert "dates:" not in html
+        e.opening_date, e.closing_date = date(2024, 5, 1), None
+        e.save()
+        html = Client().get(e.url).content.decode()
+        assert "opening date: <span>2024-05-01</span>" in html
 
     def test_edit_page(self):
         client = Client()
@@ -599,13 +608,16 @@ class TestExhibitionPages:
             opening_date=date(2024, 5, 1),
             closing_date=date(2024, 9, 1),
         )
-        other = _exhibition("Comic Con", location="Javits Center")
+        other = _exhibition(
+            "Comic Con", location="Javits Center", closing_date=date(2024, 7, 21)
+        )
         Mark(user.identity, e).update(ShelfType.WISHLIST, visibility=0)
         Mark(user.identity, other).update(ShelfType.WISHLIST, visibility=0)
         r = client.get(f"/users/{user.username}/wishlist/exhibition/")
         assert r.status_code == 200
         html = r.content.decode()
-        assert "<span>2024-05-01 ~ 2024-09-01</span>" in html
+        assert "dates: <span>2024-05-01 ~ 2024-09-01</span>" in html
+        assert "closing date: <span>2024-07-21</span>" in html
         assert "<span>MoMA</span>" in html
         assert "<span>Javits Center</span>" in html
 

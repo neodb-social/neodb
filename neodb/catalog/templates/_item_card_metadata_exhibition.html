@@ -3,8 +3,8 @@
 {% block brief %}
   <div class="multi-fields">
     {% if item.display_kind %}<span>{{ item.display_kind }}</span>{% endif %}
-    {% if item.opening_date %}
-      <span>{{ item.opening_date|date:"Y-m-d" }}{% if item.closing_date %} ~ {{ item.closing_date|date:"Y-m-d" }}{% endif %}</span>
+    {% if item.opening_date or item.closing_date %}
+      <span>{% include "_exhibition_dates.html" %}</span>
     {% endif %}
     {% with item.live_venue as venue %}
       {% if venue %}
