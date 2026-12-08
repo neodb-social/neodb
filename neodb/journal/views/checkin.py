@@ -2,8 +2,10 @@ import json
 import logging
 from typing import Any
 
+from asgiref.sync import async_to_sync
 from django import forms
 from django.contrib.auth.decorators import login_required
+from django.core.cache import cache
 from django.core.exceptions import BadRequest
 from django.http import (
     Http404,
@@ -14,21 +16,17 @@ from django.http import (
 )
 from django.shortcuts import get_object_or_404, render
 from django.utils import timezone
+from django.utils.translation import get_language
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 from django.views.decorators.vary import vary_on_headers
 
-from catalog.common.sites import SiteManager
-from catalog.models import Item, ItemCategory, Place, SiteName
 from catalog.common.downloaders import short_requests
-from catalog.search import (
-    ExternalSources,
-    get_fetch_lock,
-    release_fetch_lock,
-    suggest_items,
-)
+from catalog.common.sites import SiteManager
+from catalog.models import Item, ItemCategory, Place
+from catalog.search import get_fetch_lock, release_fetch_lock, suggest_items
 from catalog.sites.osm import OpenStreetMap, nominatim_url, photon_url
 from common.activitypub import activitypub_media_type, journal_ap_response
 from common.sentry import record_activity
@@ -46,6 +44,7 @@ logger = logging.getLogger(__name__)
 
 PLACE_QUERY_MAX = 100
 PLACE_SEARCH_OSM_SIZE = 8
+PLACE_SEARCH_CACHE_TTL = 300
 # seconds that a pick waits for Nominatim
 PLACE_PICK_TIMEOUT = 5
 
@@ -246,13 +245,15 @@ def place_search(request: AuthedHttpRequest) -> HttpResponse:
     places: list[dict[str, str]] = []
     osm_results = []
     if osm:
-        # the place search of the catalog, with its cache; a pick takes only
-        # an OpenStreetMap place
-        osm_results = [
-            r
-            for r in ExternalSources.search(q, 1, ItemCategory.Place.value)
-            if r.source_site == SiteName.OpenStreetMap
-        ][:PLACE_SEARCH_OSM_SIZE]
+        # only the OpenStreetMap search, so the text goes to no peer; its
+        # list is not the one the catalog search caches, so its key differs
+        key = f"place_osm_{get_language()}_{q}"
+        osm_results = cache.get(key)
+        if osm_results is None:
+            osm_results = async_to_sync(OpenStreetMap.search_task)(
+                q, 1, ItemCategory.Place.value, PLACE_SEARCH_OSM_SIZE
+            )
+            cache.set(key, osm_results, PLACE_SEARCH_CACHE_TTL)
     else:
         places = [
             {"uuid": s.url.rsplit("/", 1)[-1], "title": s.title, "alt": s.alt_title}

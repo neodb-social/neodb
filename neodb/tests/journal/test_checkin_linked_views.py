@@ -21,6 +21,7 @@ from catalog.models import (
 )
 from catalog.common import downloaders
 from catalog.search import ExternalSearchResultItem, Suggestion
+from catalog.sites.fedi import FediverseInstance
 from catalog.sites.osm import OpenStreetMap
 from journal.models import Checkin, Mark, Review, ShelfType
 from journal.views.checkin import PLACE_PICK_TIMEOUT
@@ -196,29 +197,19 @@ def test_place_search(user, amc, monkeypatch, isolated_cache):
             )
         ]
 
+    def no_peers(*args, **kwargs):
+        raise AssertionError("the text went to the peers")
+
     monkeypatch.setattr(OpenStreetMap, "search_task", search_task)
+    monkeypatch.setattr(FediverseInstance, "search_tasks", no_peers)
     html = client.get(url, {"q": "amc", "osm": "1"}).content.decode()
     assert reverse("journal:place_pick") in html
     assert "node/251373380" in html
     assert "place-search-osm" not in html
-    # the results of the catalog search, cached for both
+    # cached under a key of its own, not the one of the catalog search
     client.get(url, {"q": "amc", "osm": "1"})
     assert calls == ["amc"]
-    cached = cache.get(f"ext_p1_{get_language()}_search_place_amc")
-    assert [r.source_url for r in cached] == [
-        "https://www.openstreetmap.org/node/251373380"
-    ]
-    # a peer place cannot be picked
-    cache.set(
-        f"ext_p1_{get_language()}_search_place_rex",
-        [
-            ExternalSearchResultItem(
-                None, "peer.example", "https://peer.example/place/x", "Rex", "", "", ""
-            )
-        ],
-    )
-    html = client.get(url, {"q": "rex", "osm": "1"}).content.decode()
-    assert "peer.example" not in html and calls == ["amc"]
+    assert cache.get(f"ext_p1_{get_language()}_search_place_amc") is None
     assert _client().get(url, {"q": "amc"}).status_code == 302
 
 
