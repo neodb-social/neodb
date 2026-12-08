@@ -100,6 +100,22 @@ class TestLinkedCheckinApi:
         # with no viewer to tell, only a place its post tells about
         assert MarkSchema.from_orm(member).place is None  # type: ignore
 
+    def test_private_place_choice_on_a_private_mark(self):
+        self._mark(visibility=2, place_uuid=self.amc.uuid, place_private=True)
+        path = f"/api/me/shelf/item/{self.movie.uuid}"
+        assert self._call("get", path, token=self.token).json()["place_private"]
+        # the mark becomes public; the choice made before is kept
+        assert self._mark(visibility=0, place_uuid=self.amc.uuid).status_code == 200
+        member = mark_member(self.user, self.movie)
+        post = member.latest_post
+        assert post and post.visibility == Takahe.Visibilities.public
+        post.refresh_from_db()
+        obj = post.type_data["object"]  # type: ignore
+        assert "Checkin" not in [o["type"] for o in obj["relatedWith"]]
+        assert "location" not in obj and "neodb-place" not in post.content
+        assert Checkin.objects.get(source_id=member.pk).visibility == 2
+        assert self._call("get", path, token=self.token).json()["place_private"]
+
     def test_public_place_on_others_shelf(self):
         self._mark(place_uuid=self.amc.uuid)
         path = f"/api/user/{self.user.username}/shelf/complete"

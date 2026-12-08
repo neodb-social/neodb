@@ -43,6 +43,8 @@ MAX_CHECKIN_PHOTOS = 4
 PLACE_PHRASE_CLASS = "neodb-place"
 # set on a mark or review by Checkin.attach_shown
 SHOWN_CHECKIN_ATTR = "_shown_checkin"
+# in the metadata of a linked check-in: the owner chose that only they see it
+PLACE_PRIVATE_KEY = "place_private"
 
 
 class Unchanged(Enum):
@@ -154,6 +156,15 @@ class Checkin(PostMediaMixin, Content):
             return None
         checkin = cls.current_for(source)
         return checkin if checkin and checkin.told_by(source) else None
+
+    def place_private_for(self, source_visibility: int | None) -> bool:
+        """Whether the owner chose in the "Where" of the source that only they
+        see this visit. A visit linked before the choice was stored tells it
+        by being more private than ``source_visibility``."""
+        chosen = self.metadata.get(PLACE_PRIVATE_KEY)
+        if isinstance(chosen, bool):
+            return chosen
+        return source_visibility is not None and self.visibility > source_visibility
 
     @property
     def in_source_doc(self) -> bool:
@@ -673,9 +684,9 @@ class Checkin(PostMediaMixin, Content):
         ``place`` UNCHANGED keeps the current visit and None removes it.
         ``new_visit`` starts one more finish: the visits so far become past
         visits, which stay as they are, but never wider than the source.
-        Without ``place_private``, a visit more private than its source stays
-        so, and any other follows the source. ``rerendered`` holds the post
-        that the coming sync renders again.
+        ``place_private`` True or False is stored as the choice of the owner;
+        None keeps the choice made before. ``rerendered`` holds the post that
+        the coming sync renders again.
         """
         if isinstance(source.item, Place):
             # a mark of a place is not at another place, so it has no visits
@@ -699,11 +710,11 @@ class Checkin(PostMediaMixin, Content):
                 current.delete()
             return None
         assert isinstance(place, Place)
+        # only an explicit choice is stored; without one the visit keeps its own
+        chosen = {} if place_private is None else {PLACE_PRIVATE_KEY: place_private}
         if place_private is None:
-            place_private = (
-                current is not None
-                and last_visibility is not None
-                and current.visibility > last_visibility
+            place_private = current is not None and current.place_private_for(
+                last_visibility
             )
         visibility = VisibilityType.Private if place_private else source.visibility
         embedded = visibility == source.visibility
@@ -715,6 +726,7 @@ class Checkin(PostMediaMixin, Content):
                 visibility=visibility,
                 created_time=source.created_time,
                 related_item=source.item,
+                metadata=chosen,
             )
             checkin.__dict__["source_piece"] = source
             checkin.save(post_when_save=False, index_when_save=False)
@@ -734,6 +746,7 @@ class Checkin(PostMediaMixin, Content):
         current.visibility = visibility
         current.created_time = source.created_time
         current.related_item = source.item
+        current.metadata = {**current.metadata, **chosen}
         if embedded:
             current.save(post_when_save=False, index_when_save=False)
             current.sync_to_webhooks("update")

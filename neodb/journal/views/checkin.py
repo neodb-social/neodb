@@ -217,7 +217,7 @@ def place_picker_context(source: Piece | None, item: Item) -> dict[str, Any]:
         "place_picker": True,
         "place": checkin.place if checkin else None,
         "place_private": bool(
-            checkin and source and checkin.visibility > source.visibility
+            checkin and source and checkin.place_private_for(source.visibility)
         ),
     }
 

@@ -138,7 +138,7 @@ class MarkSchema(Schema):
         None, description="where the item was seen, if the viewer may see it"
     )
     place_private: bool | None = Field(
-        None, description="whether the place is more private than the mark"
+        None, description="whether only the owner can see the place"
     )
 
     @staticmethod
@@ -149,7 +149,7 @@ class MarkSchema(Schema):
     @staticmethod
     def resolve_place_private(obj: Any, context: dict[str, Any] | None) -> bool | None:
         checkin = shown_checkin(obj, context)
-        return checkin.visibility > obj.visibility if checkin else None
+        return checkin.place_private_for(obj.visibility) if checkin else None
 
 
 class MarkInSchema(Schema):
@@ -166,7 +166,7 @@ class MarkInSchema(Schema):
     )
     place_private: bool | None = Field(
         None,
-        description="only you can see the place; when absent a place more private than the mark stays so",
+        description="only you can see the place; when absent the choice made before is kept",
     )
 
 

@@ -13,6 +13,7 @@ from catalog.models import Exhibition, ExternalResource, IdType, Movie, Place
 from catalog.search import ExternalSearchResultItem, Suggestion
 from catalog.sites.osm import OpenStreetMap
 from journal.models import Checkin, Mark, Review, ShelfType
+from takahe.utils import Takahe
 from tests.conftest import mark_member
 from users.models import User
 
@@ -68,6 +69,35 @@ def test_mark_dialog_has_the_place(user, movie, amc):
     # a mark of a place is not at another place
     html = client.get(reverse("journal:mark", args=[amc.uuid])).content.decode()
     assert "place_shown" not in html
+
+
+def test_private_place_choice_on_a_private_mark(user, movie, amc):
+    client = _client(user)
+    url = reverse("journal:mark", args=[movie.uuid])
+    _mark(
+        client,
+        movie,
+        visibility=2,
+        place_shown="1",
+        place=amc.uuid,
+        place_private="on",
+    )
+    # the mark becomes public, with the form as the dialog shows it
+    html = client.get(url).content.decode()
+    shown = (
+        {"place_private": "on"}
+        if 'name="place_private"\n           checked' in html
+        else {}
+    )
+    _mark(client, movie, visibility=0, place_shown="1", place=amc.uuid, **shown)
+    member = mark_member(user, movie)
+    post = member.latest_post
+    assert post and post.visibility == Takahe.Visibilities.public
+    post.refresh_from_db()
+    obj = post.type_data["object"]  # type: ignore
+    assert "Checkin" not in [o["type"] for o in obj["relatedWith"]]
+    assert "location" not in obj and "neodb-place" not in post.content
+    assert Checkin.objects.get(source_id=member.pk).visibility == 2
 
 
 def test_mark_form_sets_keeps_and_removes(user, movie, amc):

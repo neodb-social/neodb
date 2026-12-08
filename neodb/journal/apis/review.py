@@ -49,7 +49,7 @@ class ReviewSchema(Schema):
         None, description="where the item was seen, if the viewer may see it"
     )
     place_private: bool | None = Field(
-        None, description="whether the place is more private than the review"
+        None, description="whether only the owner can see the place"
     )
 
     @staticmethod
@@ -60,7 +60,7 @@ class ReviewSchema(Schema):
     @staticmethod
     def resolve_place_private(obj: Any, context: dict[str, Any] | None) -> bool | None:
         checkin = shown_checkin(obj, context)
-        return checkin.visibility > obj.visibility if checkin else None
+        return checkin.place_private_for(obj.visibility) if checkin else None
 
 
 class ReviewInSchema(Schema):
@@ -76,7 +76,7 @@ class ReviewInSchema(Schema):
     )
     place_private: bool | None = Field(
         None,
-        description="only you can see the place; when absent a place more private than the review stays so",
+        description="only you can see the place; when absent the choice made before is kept",
     )
 
 
