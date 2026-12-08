@@ -131,6 +131,8 @@ class WikidataTypes:
     FILM_FESTIVAL_EDITION = "Q27787439"  # film festival edition
     BOOK_FAIR_EDITION = "Q107474077"  # book fair edition
     FAN_CONVENTION_EDITION = "Q135656546"  # fan convention edition
+    ART_CATALOG = "Q47114558"  # art catalog
+    CATALOG = "Q2352616"  # catalog
 
 
 # Wikidata Properties NeoDB reads; IdTypeMapping keys stay raw strings
@@ -144,6 +146,7 @@ class WikidataProperties:
     PUBLICATION_DATE = "P577"
     START_TIME = "P580"
     END_TIME = "P582"
+    POINT_IN_TIME = "P585"
     LOCATION = "P276"
     OFFICIAL_WEBSITE = "P856"
     WORK_AVAILABLE_AT_URL = "P953"
@@ -367,6 +370,10 @@ class WikiData(AbstractSite):
         WikidataTypes.BOOK_FAIR_EDITION: ExhibitionKind.FAIR,
         WikidataTypes.FAN_CONVENTION_EDITION: ExhibitionKind.CONVENTION,
     }
+    # The catalog of an exhibition is often given the class of the exhibition
+    # too (Q121414217 is both an art catalog and a temporary exhibition); with
+    # one of these direct classes the entity stays a work.
+    NOT_EXHIBITION_CLASSES = {WikidataTypes.ART_CATALOG, WikidataTypes.CATALOG}
 
     # Classes too generic to identify a category on their own. They still count
     # as a direct 'instance of' value, but are ignored while walking up the
@@ -460,6 +467,23 @@ class WikiData(AbstractSite):
             return None
         # Wikidata time format: +YYYY-MM-DDTHH:MM:SSZ
         return self._f_date(value["time"].removeprefix("+").split("T")[0])
+
+    # Wikidata time precision -> length of the ISO date it is exact to
+    _DATE_PRECISION_LENGTHS = {9: 4, 10: 7, 11: 10}
+
+    def _extract_precise_date(self, entity_data: dict, property_id: str) -> str | None:
+        """A date from a time property, cut to the precision it is given with
+
+        A value known to the month may still carry a day, such as 01.
+        """
+        value = self._extract_property_value(entity_data, property_id)
+        d = self._extract_date(entity_data, property_id)
+        if not d or d.startswith("-") or not isinstance(value, dict):
+            return None
+        precision = value.get("precision")
+        if not isinstance(precision, int) or precision < 9:
+            return None
+        return d[: self._DATE_PRECISION_LENGTHS.get(precision, 10)]
 
     def _extract_url(self, entity_data: dict, property_id: str) -> str | None:
         """Extract a URL from a url or string property"""
@@ -586,7 +610,9 @@ class WikiData(AbstractSite):
             return model
         if self._place_class(instance_of):
             return Place
-        if self._exhibition_kind(instance_of):
+        if self._exhibition_kind(
+            instance_of
+        ) and not self.NOT_EXHIBITION_CLASSES.intersection(instance_of):
             return Exhibition
         model = self._walk_ancestor_types(
             instance_of,
@@ -845,12 +871,17 @@ class WikiData(AbstractSite):
         )
         kind = self._exhibition_kind(instance_of) or ExhibitionKind.EXHIBITION
         data.metadata["kind"] = kind.value
-        data.metadata["opening_date"] = self._extract_date(
-            entity_data, WikidataProperties.START_TIME
-        )
-        data.metadata["closing_date"] = self._extract_date(
-            entity_data, WikidataProperties.END_TIME
-        )
+        opening = self._extract_precise_date(entity_data, WikidataProperties.START_TIME)
+        closing = self._extract_precise_date(entity_data, WikidataProperties.END_TIME)
+        if not opening and not closing:
+            # an event of one day may have only a point in time
+            day = self._extract_precise_date(
+                entity_data, WikidataProperties.POINT_IN_TIME
+            )
+            if day and len(day) == 10:
+                opening = closing = day
+        data.metadata["opening_date"] = opening
+        data.metadata["closing_date"] = closing
         data.metadata["official_site"] = self._extract_url(
             entity_data, WikidataProperties.OFFICIAL_WEBSITE
         )

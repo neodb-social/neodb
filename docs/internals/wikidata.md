@@ -202,9 +202,18 @@ Art exhibition also holds a few series: the Armory Show art fair (Q1709961)
 is typed as art exhibition and art fair, so it comes in as an exhibition with
 no dates.
 
+An entity with a direct P31 value of Q47114558 (art catalog) or Q2352616
+(catalog) is never made an Exhibition by its exhibition class
+(`WikiData.NOT_EXHIBITION_CLASSES`). The catalog of a show is often typed as
+the show too, as Q121414217 is both an art catalog and a temporary exhibition;
+such an entity goes on to the subclass walk, which makes it a Work.
+
 The opening date comes from P580 (start time) and the closing date from P582
-(end time), only when the day is known. Many editions carry only P585 (point
-in time) with the year, so they get no dates. P276 (location) links the venue
+(end time), cut to the precision Wikidata gives, and stored only when the day
+is known. When both are absent, a P585 (point in time) known to the day is
+used for both dates, as for an event of one day. Many editions carry only P585
+with the year, so they get no dates. A date known only to the year or month
+never replaces a stored day on a refresh. P276 (location) links the venue
 only when a place on this site already holds that Wikidata id, as its own
 resource or as a lookup id of its OpenStreetMap resource. The place is never
 fetched with the exhibition, and an unknown place leaves the location empty,

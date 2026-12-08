@@ -232,6 +232,77 @@ def test_event_series_and_subclasses_are_not_exhibitions():
             site._determine_entity_type(documenta)
 
 
+def test_exhibition_catalog_stays_work():
+    # shaped like Q121414217, an art catalog and a temporary exhibition
+    site = site_for("Q121414217")
+    graph = {
+        WikidataTypes.ART_CATALOG: v1_payload(
+            WikidataTypes.ART_CATALOG, subclass_of=["Q732577"]
+        ),
+        "Q732577": v1_payload("Q732577", subclass_of=[WikidataTypes.WRITTEN_WORK]),
+        WikidataTypes.TEMPORARY_EXHIBITION: v1_payload(
+            WikidataTypes.TEMPORARY_EXHIBITION
+        ),
+    }
+    catalog = entity(
+        "Q121414217",
+        instance_of=[WikidataTypes.ART_CATALOG, WikidataTypes.TEMPORARY_EXHIBITION],
+    )
+    with patch.object(site, "_fetch_entity_by_id", side_effect=graph.get):
+        assert site._determine_entity_type(catalog) == Work
+    plain = entity(
+        "Q999989", instance_of=[WikidataTypes.EXHIBITION, WikidataTypes.CATALOG]
+    )
+    site = site_for("Q999989")
+    with patch.object(site, "_fetch_entity_by_id", return_value=None):
+        with pytest.raises(ParseError):
+            site._determine_entity_type(plain)
+
+
+def _time(time: str, precision: int) -> dict:
+    return v1_statement(
+        {
+            "time": time,
+            "precision": precision,
+            "calendarmodel": "http://www.wikidata.org/entity/Q1985727",
+        }
+    )
+
+
+def test_exhibition_dates_follow_precision():
+    site = site_for("Q999988")
+
+    def dates(**statements: list[dict]) -> tuple[str | None, str | None]:
+        data = ResourceContent(metadata={})
+        site._extract_exhibition_metadata(
+            entity(
+                "Q999988",
+                instance_of=[WikidataTypes.EXHIBITION],
+                statements=statements,
+            ),
+            data,
+        )
+        return data.metadata["opening_date"], data.metadata["closing_date"]
+
+    # a point in time to the day dates an event of one day
+    assert dates(P585=[_time("+2024-05-03T00:00:00Z", 11)]) == (
+        "2024-05-03",
+        "2024-05-03",
+    )
+    assert dates(P585=[_time("+2024-00-00T00:00:00Z", 9)]) == (None, None)
+    assert dates(P585=[_time("+2024-05-01T00:00:00Z", 10)]) == (None, None)
+    # start and end time win over it
+    assert dates(
+        P580=[_time("+2024-05-01T00:00:00Z", 11)],
+        P585=[_time("+2024-05-03T00:00:00Z", 11)],
+    ) == ("2024-05-01", None)
+    # a month given with a day of 01 is kept as the month
+    assert dates(
+        P580=[_time("+1913-02-01T00:00:00Z", 10)],
+        P582=[_time("+1913-03-15T00:00:00Z", 11)],
+    ) == ("1913-02", "1913-03-15")
+
+
 def test_art_museum_and_publishing_house_stays_people():
     # the Metropolitan Museum of Art, P31 as on Wikidata
     met = [WikidataTypes.ART_MUSEUM, WikidataTypes.PUBLISHER, "Q11396960", "Q163740"]
