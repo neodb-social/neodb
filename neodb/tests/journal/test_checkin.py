@@ -153,7 +153,8 @@ class TestCheckin:
         checkin = Checkin.check_in(self.identity, self.place, visibility=2)
         mark = Mark(self.identity, self.place)
         assert mark.shelf_type == ShelfType.COMPLETE
-        assert mark.visibility == 2
+        # the wish keeps its visibility, as its post does
+        assert mark.visibility == 0
         new_posts = {p.pk for p in _live_posts(self.identity)} - wishlist_posts
         assert new_posts == {checkin.latest_post_id}
 
@@ -179,16 +180,6 @@ class TestCheckin:
         assert r.status_code == 200
         html = r.content.decode()
         assert "Must see" not in html and self.user.username not in html
-
-    def test_been_there_narrows_a_wish_to_the_checkin(self):
-        Mark(self.identity, self.place).update(
-            ShelfType.WISHLIST, "Must see", 8, visibility=0
-        )
-        Checkin.check_in(self.identity, self.place, visibility=1)
-        mark = Mark(self.identity, self.place)
-        assert mark.visibility == 1
-        assert mark.comment is not None and mark.comment.visibility == 1
-        assert mark.rating is not None and mark.rating.visibility == 1
 
     def test_mark_does_not_follow_the_checkin(self):
         checkin = Checkin.check_in(self.identity, self.place, visibility=0)

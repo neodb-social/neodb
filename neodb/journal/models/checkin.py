@@ -466,10 +466,9 @@ class Checkin(PostMediaMixin, Content):
         The check-in post tells about the visit, so the mark gets no post of
         its own. A mark on another shelf than wishlist is left alone.
 
-        A wish is never widened: its comment and rating are shown with the
-        visibility of the mark. A check-in more private than the wish narrows
-        it, as the mark then tells the time of that visit. The mark does not
-        follow later changes of the check-in.
+        A wish keeps its own visibility, which its comment and rating and its
+        post share; only a new mark takes the visibility of the check-in. The
+        mark does not follow later changes of the check-in.
         """
         from .mark import Mark  # mark.py imports this module
 
@@ -481,15 +480,9 @@ class Checkin(PostMediaMixin, Content):
         mark = Mark(self.owner, self.item)
         if mark.shelf_type not in (None, ShelfType.WISHLIST):
             return
-        visibility = self.visibility
-        if mark.shelf_type:
-            visibility = max(visibility, mark.visibility)
         mark.update(
             ShelfType.COMPLETE,
-            # given again, so they follow a narrowed visibility
-            comment_text=mark.comment_text,
-            rating_grade=mark.rating_grade,
-            visibility=visibility,
+            visibility=mark.visibility if mark.shelf_type else self.visibility,
             created_time=self.created_time,
             publish=False,
         )
