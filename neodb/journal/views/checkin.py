@@ -132,10 +132,14 @@ def checkin_edit(
         return render(request, "checkin_edit.html", context, status=400)
     data = form.cleaned_data
     if checkin:
+        visit_time = data["visit_time"]
+        # the field has minutes only; the same minute keeps the stored time
+        if visit_time == checkin.created_time.replace(second=0, microsecond=0):
+            visit_time = None
         checkin.edit(
             data["content"],
             data["visibility"],
-            created_time=data["visit_time"],
+            created_time=visit_time,
             related_item=checkin.related_item,
             attachments=kept + added if removed or added else None,
             share_to_mastodon=data["share_to_mastodon"],

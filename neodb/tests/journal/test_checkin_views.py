@@ -1,3 +1,5 @@
+import re
+from datetime import timedelta
 from io import BytesIO
 
 import pytest
@@ -6,6 +8,7 @@ from django.db import connections
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils import timezone
 from PIL import Image
 
 from catalog.models import Movie, Place
@@ -102,6 +105,25 @@ class TestCheckinViews:
         # nobody else can edit it
         r = _client(self.other).get(edit_url)
         assert r.status_code == 404
+
+    def test_edit_keeps_the_seconds(self):
+        visit = timezone.now().replace(second=42, microsecond=123) - timedelta(days=1)
+        checkin = Checkin.check_in(self.identity, self.place, created_time=visit)
+        edit_url = reverse("journal:checkin", args=[self.place.uuid, checkin.uuid])
+        html = self.client.get(edit_url).content.decode()
+        shown = re.search(r'name="visit_time" value="([^"]+)"', html)
+        assert shown
+        data = {"content": "Edited", "visit_time": shown[1], "visibility": 0}
+        assert self.client.post(edit_url, data).status_code == 302
+        checkin.refresh_from_db()
+        assert checkin.content == "Edited"
+        assert checkin.created_time == visit
+        # another minute is taken as given
+        later = (visit + timedelta(minutes=1)).replace(second=0, microsecond=0)
+        data["visit_time"] = timezone.localtime(later).strftime("%Y-%m-%dT%H:%M")
+        assert self.client.post(edit_url, data).status_code == 302
+        checkin.refresh_from_db()
+        assert checkin.created_time == later
 
     def test_photo_limits(self):
         r = self.client.post(
