@@ -18,7 +18,7 @@ from common.models import (
 )
 
 from .common import IdType, ItemCategory
-from .item import Item, ItemSchema, ItemType
+from .item import ExternalResource, Item, ItemSchema, ItemType
 
 logger = logging.getLogger(__name__)
 
@@ -406,12 +406,16 @@ class Place(Item):
             changed = True
         return changed
 
-    def normalize_metadata(self, override_resources=None) -> bool:
+    def normalize_metadata(
+        self, override_resources: list[ExternalResource] | None = None
+    ) -> bool:
         r = super().normalize_metadata(override_resources)
         r |= self._normalize_place_fields()
         return r
 
-    def _should_replace_metadata(self, key, incoming, overwrite=False) -> bool:
+    def _should_replace_metadata(
+        self, key: str, incoming: Any, overwrite: bool = False
+    ) -> bool:
         if key in self.COORDINATE_FIELDS:
             # set as a pair by _adopt_coordinates, which keeps a 0.0 value
             return False
@@ -429,8 +433,8 @@ class Place(Item):
         return True
 
     def merge_data_from_external_resource(
-        self, p, ignore_existing_content: bool = False
-    ):
+        self, p: ExternalResource, ignore_existing_content: bool = False
+    ) -> None:
         type(self).normalize_legacy_metadata(p.metadata)
         self._adopt_coordinates(
             p.metadata.get("latitude"),
