@@ -2,6 +2,8 @@ import pytest
 from django.test import Client
 from django.urls import reverse
 
+from catalog.models import Movie, Place
+from journal.models import Checkin, Mark, ShelfType
 from takahe.models import Post, TimelineEvent
 from users.models import User
 
@@ -119,3 +121,54 @@ def test_post_author_handle_shows_in_timeline_and_notifications():
     single = client.get(f"/@{user.username}/posts/{post.pk}/").content.decode()
     assert "handle post" in single
     assert "post_handle" not in single
+
+
+def _notify(user: User, actor: User, typ: str, post: Post) -> None:
+    TimelineEvent.objects.create(
+        identity_id=user.identity.pk,
+        type=typ,
+        subject_post=post,
+        subject_identity_id=actor.identity.pk,
+    )
+
+
+def test_checkin_notifications():
+    user, client = _member("visitor")
+    fan = User.register(email="checkinfan@example.com", username="checkinfan")
+    place = Place.objects.create(localized_title=[{"lang": "en", "text": "Rex"}])
+    checkin = Checkin.check_in(user.identity, place, "Front row")
+    post = checkin.latest_post
+    assert post is not None
+    _notify(user, fan, TimelineEvent.Types.liked, post)
+    _notify(user, fan, TimelineEvent.Types.boosted, post)
+    reply = _post_by(fan, "nice seat", reply_to=post)
+    _notify(user, fan, TimelineEvent.Types.mentioned, reply)
+
+    r = client.get(reverse("social:events"))
+    assert r.status_code == 200
+    content = r.content.decode()
+    for action in ("liked", "boosted", "replied to"):
+        assert f"{action} your check-in at" in content
+    assert content.count(place.url) >= 3
+    assert "Front row" in content
+    assert "nice seat" in content
+
+
+def test_mark_with_checkin_notification_is_of_the_mark():
+    user, client = _member("markvisitor")
+    fan = User.register(email="markfan@example.com", username="markfan")
+    place = Place.objects.create(localized_title=[{"lang": "en", "text": "AMC"}])
+    movie = Movie.objects.create(localized_title=[{"lang": "en", "text": "Dune"}])
+    Mark(user.identity, movie).update(
+        ShelfType.COMPLETE, "great", None, [], 0, place=place
+    )
+    member = Mark(user.identity, movie).shelfmember
+    assert member is not None
+    post = member.latest_post
+    assert post is not None
+    assert Checkin.objects.get(owner=user.identity).latest_post_id == post.pk
+    _notify(user, fan, TimelineEvent.Types.liked, post)
+
+    content = client.get(reverse("social:events")).content.decode()
+    assert "liked your mark on" in content
+    assert "your check-in" not in content

@@ -13000,3 +13000,24 @@ msgstr ""
 #, python-brace-format
 msgid "at {place}"
 msgstr ""
+
+#: social/templates/event/boosted_checkin.html:2
+#, python-format
+msgid ""
+"\n"
+"boosted your check-in at <a href=\"%(item_url)s\">%(item_title)s</a>\n"
+msgstr ""
+
+#: social/templates/event/liked_checkin.html:2
+#, python-format
+msgid ""
+"\n"
+"liked your check-in at <a href=\"%(item_url)s\">%(item_title)s</a>\n"
+msgstr ""
+
+#: social/templates/event/mentioned_checkin.html:2
+#, python-format
+msgid ""
+"\n"
+"replied to your check-in at <a href=\"%(item_url)s\">%(item_title)s</a>\n"
+msgstr ""
