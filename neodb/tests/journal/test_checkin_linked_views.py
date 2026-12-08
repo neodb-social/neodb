@@ -19,9 +19,11 @@ from catalog.models import (
     Place,
     SiteName,
 )
+from catalog.common import downloaders
 from catalog.search import ExternalSearchResultItem, Suggestion
 from catalog.sites.osm import OpenStreetMap
 from journal.models import Checkin, Mark, Review, ShelfType
+from journal.views.checkin import PLACE_PICK_TIMEOUT
 from takahe.utils import Takahe
 from tests.conftest import mark_member
 from users.models import User
@@ -248,6 +250,31 @@ def test_place_pick_imports(user, monkeypatch, isolated_cache):
     place = Place.get_by_url(picked["uuid"])
     assert isinstance(place, Place)
     assert picked["title"] == "Shakespeare and Company"
+
+
+def test_place_pick_retries_after_a_failed_fetch(user, monkeypatch, isolated_cache):
+    monkeypatch.setattr("catalog.common.downloaders._mock_mode", True)
+    url = "https://www.openstreetmap.org/node/251373380"
+    limits = []
+    original = OpenStreetMap.get_resource_ready
+
+    def flaky(self, *args, **kwargs):
+        limits.append(downloaders._request_limits.get())
+        if len(limits) == 1:
+            raise OSError("Nominatim is down")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(OpenStreetMap, "get_resource_ready", flaky)
+    client = _client(user)
+    r = client.post(reverse("journal:place_pick"), {"url": url})
+    assert "placePicked" not in r and b"Unable to import the place" in r.content
+    assert limits == [(PLACE_PICK_TIMEOUT, 1)]
+    assert cache.get(f"_fetch_lock:{url}") is None
+    cache.delete(f"_fetch_lock:{user.id}")
+    r = client.post(reverse("journal:place_pick"), {"url": url})
+    assert (
+        json.loads(r["HX-Trigger"])["placePicked"]["title"] == "Shakespeare and Company"
+    )
 
 
 def test_place_pick_refuses_other_urls(user, movie):

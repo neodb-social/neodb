@@ -22,7 +22,13 @@ from django.views.decorators.vary import vary_on_headers
 
 from catalog.common.sites import SiteManager
 from catalog.models import Item, ItemCategory, Place, SiteName
-from catalog.search import ExternalSources, get_fetch_lock, suggest_items
+from catalog.common.downloaders import short_requests
+from catalog.search import (
+    ExternalSources,
+    get_fetch_lock,
+    release_fetch_lock,
+    suggest_items,
+)
 from catalog.sites.osm import OpenStreetMap, nominatim_url, photon_url
 from common.activitypub import activitypub_media_type, journal_ap_response
 from common.sentry import record_activity
@@ -40,6 +46,8 @@ logger = logging.getLogger(__name__)
 
 PLACE_QUERY_MAX = 100
 PLACE_SEARCH_OSM_SIZE = 8
+# seconds that a pick waits for Nominatim
+PLACE_PICK_TIMEOUT = 5
 
 
 class CheckinForm(forms.Form):
@@ -269,17 +277,21 @@ def place_pick(request: AuthedHttpRequest) -> HttpResponse:
     """Import an OpenStreetMap place for the "Where" field, then tell the
     field which place it is."""
     site = SiteManager.get_site_by_url(request.POST.get("url", ""))
-    if not isinstance(site, OpenStreetMap):
+    if not isinstance(site, OpenStreetMap) or not site.url:
         raise BadRequest(_("Invalid parameter"))
     item = site.get_item()
     if item is None:
         if not get_fetch_lock(request.user, site.url):
             return _place_pick_error(request, _("Please try again later."))
         try:
-            site.get_resource_ready()
+            # the dialog waits for this fetch
+            with short_requests(PLACE_PICK_TIMEOUT):
+                site.get_resource_ready()
         except Exception as e:
             logger.warning(f"unable to import place {site.url}: {e}")
         item = site.get_item()
+        if item is None:
+            release_fetch_lock(site.url)
     if item and item.merged_to_item:
         item = item.merged_to_item
     if not isinstance(item, Place) or item.is_deleted:

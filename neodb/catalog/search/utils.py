@@ -177,6 +177,11 @@ def mark_fetch_completed(url):
     )
 
 
+def release_fetch_lock(url: str) -> None:
+    """Let the url be fetched again after a fetch that failed."""
+    cache.delete(f"_fetch_lock:{url}")
+
+
 def fetch_job_id(url: str) -> str:
     """The id of the queued fetch job for this url, so a caller can follow its state."""
     return "fetch_" + hashlib.md5(url.encode()).hexdigest()
