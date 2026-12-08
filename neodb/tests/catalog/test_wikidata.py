@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 
 import pytest
 
-from catalog.common import ParseError
+from catalog.common import ParseError, ResourceContent
 from catalog.common.downloaders import (
     BasicDownloader,
     DownloadError,
@@ -171,25 +171,74 @@ def test_place_types():
     assert_entity_type_mapping("Q19675", WikidataTypes.ART_MUSEUM, Place)
     assert_entity_type_mapping("Q1809902", WikidataTypes.MOVIE_THEATER, Place)
     assert_entity_type_mapping("Q193639", WikidataTypes.CONCERT_HALL, Place)
-    assert_entity_type_mapping("Q1503157", WikidataTypes.BOOK_VENDOR, Place)
-    # a venue also typed as a business is a place, whatever the order
-    assert_entity_type_mapping(
-        "Q999981", [WikidataTypes.BUSINESS_ENTERPRISE, WikidataTypes.LIBRARY], Place
-    )
-    assert_entity_type_mapping(
-        "Q999982",
-        [WikidataTypes.THEATER_COMPANY, WikidataTypes.THEATRE_BUILDING],
-        Place,
-    )
+    # a direct class of another model wins over a place class, in any order
+    for types in (
+        [WikidataTypes.BUSINESS_ENTERPRISE, WikidataTypes.LIBRARY],
+        [WikidataTypes.LIBRARY, WikidataTypes.BUSINESS_ENTERPRISE],
+        [WikidataTypes.THEATRE_BUILDING, WikidataTypes.THEATER_COMPANY],
+    ):
+        assert_entity_type_mapping("Q999981", types, People)
+
+
+def test_art_museum_and_publishing_house_stays_people():
+    # the Metropolitan Museum of Art, P31 as on Wikidata
+    met = [WikidataTypes.ART_MUSEUM, WikidataTypes.PUBLISHER, "Q11396960", "Q163740"]
+    assert_entity_type_mapping("Q160236", met, People)
+    assert_entity_type_mapping("Q160236", list(reversed(met)), People)
+
+
+def test_art_museum_alone_is_a_place():
+    site = site_for("Q999984")
+    museum = entity("Q999984", instance_of=[WikidataTypes.ART_MUSEUM])
+    with patch.object(site, "_fetch_entity_by_id", side_effect=AssertionError):
+        assert site._determine_entity_type(museum) == Place
+        data = ResourceContent(metadata={})
+        site._extract_place_metadata(museum, data)
+    assert data.metadata["kind"] == PlaceKind.VENUE
+    assert data.metadata["place_type"] == PlaceType.MUSEUM
+
+
+def test_subclass_of_a_place_class_is_not_a_place():
+    # Project Gutenberg is a digital library, a subclass of library
+    site = site_for("Q22673")
+    graph = {
+        "Q212805": v1_payload(
+            "Q212805", subclass_of=["Q7094076", WikidataTypes.LIBRARY]
+        ),
+        "Q7094076": v1_payload("Q7094076"),
+        WikidataTypes.LIBRARY: v1_payload(WikidataTypes.LIBRARY),
+    }
+    gutenberg = entity("Q22673", instance_of=["Q212805"])
+    with patch.object(site, "_fetch_entity_by_id", side_effect=graph.get):
+        with pytest.raises(ParseError):
+            site._determine_entity_type(gutenberg)
+    # nor through a metropolis, as Paris is typed
+    site = site_for("Q90")
+    graph = {"Q200250": v1_payload("Q200250", subclass_of=[WikidataTypes.CITY])}
+    paris = entity("Q90", instance_of=["Q200250"])
+    with patch.object(site, "_fetch_entity_by_id", side_effect=graph.get):
+        with pytest.raises(ParseError):
+            site._determine_entity_type(paris)
+
+
+def test_place_class_order_is_fixed():
+    site = site_for("Q999985")
+    for types in (
+        [WikidataTypes.CITY, WikidataTypes.MUSEUM],
+        [WikidataTypes.MUSEUM, WikidataTypes.CITY],
+    ):
+        assert site._determine_entity_type(entity("Q999985", instance_of=types)) == (
+            Place
+        )
+        assert site._place_class(types) == (PlaceKind.CITY, None)
+    assert site._place_class(["Q212805"]) is None
 
 
 def test_place_class_and_coordinates():
     site = site_for("Q90")
-    # metropolis -> city, as Paris is typed
-    graph = {"Q200250": v1_payload("Q200250", subclass_of=[WikidataTypes.CITY])}
     paris = entity(
         "Q90",
-        instance_of=["Q200250"],
+        instance_of=[WikidataTypes.CITY],
         statements={
             "P625": [
                 v1_statement(
@@ -205,9 +254,7 @@ def test_place_class_and_coordinates():
             "P11693": [v1_statement("17807753")],
         },
     )
-    with patch.object(site, "_fetch_entity_by_id", side_effect=graph.get):
-        assert site._determine_entity_type(paris) == Place
-        assert site._place_class(paris) == (PlaceKind.CITY, None)
+    assert site._determine_entity_type(paris) == Place
     assert site._extract_coordinates(paris) == (48.856666, 2.352222)
     # a relation is preferred to the node of the same place
     assert {
@@ -241,7 +288,6 @@ def test_place_class_and_coordinates():
         },
     )
     assert site._extract_coordinates(crater) is None
-    assert site._place_class(crater) == (PlaceKind.VENUE, PlaceType.MUSEUM)
 
 
 def test_osm_qid_lookup_property():

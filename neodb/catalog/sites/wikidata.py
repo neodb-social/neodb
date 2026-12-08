@@ -120,7 +120,6 @@ class WikidataTypes:
     CONCERT_HALL = "Q1060829"  # concert hall
     LIBRARY = "Q7075"  # library
     BOOK_SHOP = "Q1365056"  # book shop
-    BOOK_VENDOR = "Q200764"  # book vendor
 
 
 # Wikidata Properties NeoDB reads; IdTypeMapping keys stay raw strings
@@ -321,33 +320,16 @@ class WikiData(AbstractSite):
         WikidataTypes.CREATIVE_WORK: Work,
         WikidataTypes.WRITTEN_WORK: Work,
         WikidataTypes.EDITION: Edition,
-        WikidataTypes.COUNTRY: Place,
-        WikidataTypes.SOVEREIGN_STATE: Place,
-        WikidataTypes.CITY: Place,
-        WikidataTypes.MUSEUM: Place,
-        WikidataTypes.ART_MUSEUM: Place,
-        WikidataTypes.MOVIE_THEATER: Place,
-        WikidataTypes.THEATRE_BUILDING: Place,
-        WikidataTypes.CONCERT_HALL: Place,
-        WikidataTypes.LIBRARY: Place,
-        WikidataTypes.BOOK_SHOP: Place,
-        WikidataTypes.BOOK_VENDOR: Place,
     }
 
-    # Types that have priority over all others; a venue is often also typed
-    # as an organization, which would otherwise make it People
-    PRIORITY_TYPES = [
-        WikidataTypes.TV_SPECIAL,
-        WikidataTypes.MUSEUM,
-        WikidataTypes.ART_MUSEUM,
-        WikidataTypes.MOVIE_THEATER,
-        WikidataTypes.THEATRE_BUILDING,
-        WikidataTypes.CONCERT_HALL,
-        WikidataTypes.LIBRARY,
-        WikidataTypes.BOOK_SHOP,
-    ]
+    # Types that have priority over all others
+    PRIORITY_TYPES = [WikidataTypes.TV_SPECIAL]
 
-    # place classes -> (kind, place type)
+    # Classes that make an entity a Place, with its kind and type. Kept apart
+    # from TYPE_TO_MODEL_MAP: they count only as a direct P31 value, never in
+    # the subclass walk (a digital library is a subclass of library), and any
+    # direct class of another model wins over them. When an entity has more
+    # than one, the first in this order wins, whatever the order of its P31.
     PLACE_CLASSES: dict[str, tuple[PlaceKind, PlaceType | None]] = {
         WikidataTypes.COUNTRY: (PlaceKind.COUNTRY, None),
         WikidataTypes.SOVEREIGN_STATE: (PlaceKind.COUNTRY, None),
@@ -359,7 +341,6 @@ class WikiData(AbstractSite):
         WikidataTypes.CONCERT_HALL: (PlaceKind.VENUE, PlaceType.MUSIC_VENUE),
         WikidataTypes.LIBRARY: (PlaceKind.VENUE, PlaceType.LIBRARY),
         WikidataTypes.BOOK_SHOP: (PlaceKind.VENUE, PlaceType.BOOKSTORE),
-        WikidataTypes.BOOK_VENDOR: (PlaceKind.VENUE, PlaceType.BOOKSTORE),
     }
 
     # Classes too generic to identify a category on their own. They still count
@@ -562,9 +543,9 @@ class WikiData(AbstractSite):
     def _determine_entity_type(self, entity_data: dict) -> type[Item]:
         """Determine the model for an entity from its type properties
 
-        Direct 'instance of' (P31) values decide first, ambiguous ones included;
-        failing that, the subclass graph above the entity is walked up to its
-        nearest mapped ancestor.
+        Direct 'instance of' (P31) values decide first, ambiguous ones included,
+        then a direct place class; failing that, the subclass graph above the
+        entity is walked up to its nearest mapped ancestor.
         """
         instance_of = self._extract_entity_types(
             entity_data, WikidataProperties.INSTANCE_OF
@@ -574,7 +555,12 @@ class WikiData(AbstractSite):
                 self, f"Entity {self.id_value} has no 'instance of' (P31) properties"
             )
 
-        model = self._match_entity_types(instance_of) or self._walk_ancestor_types(
+        model = self._match_entity_types(instance_of)
+        if model:
+            return model
+        if self._place_class(instance_of):
+            return Place
+        model = self._walk_ancestor_types(
             instance_of,
             self._extract_entity_types(entity_data, WikidataProperties.SUBCLASS_OF),
         )
@@ -778,28 +764,14 @@ class WikiData(AbstractSite):
         )
         data.metadata["crew"] = []
 
-    def _place_class(self, entity_data: dict) -> tuple[PlaceKind, PlaceType | None]:
-        """Kind and type from the nearest place class above the entity
-
-        The subclass walk that classified the entity has cached the parents,
-        so this costs no further requests in the common case.
-        """
-        frontier = self._extract_entity_types(
-            entity_data, WikidataProperties.INSTANCE_OF
-        )
-        visited = set(frontier)
-        for _ in range(self.MAX_DEPTH + 1):
-            for class_id in frontier:
-                if class_id in self.PLACE_CLASSES:
-                    return self.PLACE_CLASSES[class_id]
-            parent_types: list[str] = []
-            for class_id in frontier:
-                for parent_type in self._fetch_parent_types(class_id):
-                    if parent_type not in visited:
-                        visited.add(parent_type)
-                        parent_types.append(parent_type)
-            frontier = parent_types
-        return PlaceKind.VENUE, None
+    def _place_class(
+        self, instance_of: list[str]
+    ) -> tuple[PlaceKind, PlaceType | None] | None:
+        """Kind and type of the place class among direct P31 values, if any"""
+        for class_id, place_class in self.PLACE_CLASSES.items():
+            if class_id in instance_of:
+                return place_class
+        return None
 
     def _extract_coordinates(self, entity_data: dict) -> tuple[float, float] | None:
         """Coordinates from P625, if they are on Earth"""
@@ -813,9 +785,12 @@ class WikiData(AbstractSite):
             return None
         return coerce_coordinates(value.get("latitude"), value.get("longitude"))
 
-    def _extract_place_metadata(self, entity_data, data):
+    def _extract_place_metadata(self, entity_data: dict, data: ResourceContent) -> None:
         """Extract Place-specific metadata"""
-        kind, place_type = self._place_class(entity_data)
+        instance_of = self._extract_entity_types(
+            entity_data, WikidataProperties.INSTANCE_OF
+        )
+        kind, place_type = self._place_class(instance_of) or (PlaceKind.VENUE, None)
         data.metadata["kind"] = kind.value
         data.metadata["place_type"] = place_type.value if place_type else ""
         coordinates = self._extract_coordinates(entity_data)

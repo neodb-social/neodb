@@ -14,11 +14,13 @@ Wikidata does not have a fixed type system. An entity declares its types with
 `subclass of` (P279) statements. NeoDB maps a small set of well-known class QIDs
 to its own models in `WikiData.TYPE_TO_MODEL_MAP`.
 
-The classification runs in two steps:
+The classification runs in three steps:
 
 1. Match the entity's direct P31 values against the map. A priority type
    (see below) wins over statement order; otherwise the first mapped value wins.
-2. If no direct value matches, walk up the subclass graph level by level,
+2. If no direct value matches, a direct P31 value that is a place class (see
+   Places below) makes the entity a Place.
+3. Otherwise walk up the subclass graph level by level,
    starting from the entity's direct P279 values and the parents of its P31
    classes. At each level, match all classes on that level against the map.
    The walk stops at the first level with a match, so the nearest mapped
@@ -28,7 +30,9 @@ The classification runs in two steps:
 flowchart TD
     A[entity] --> B{direct P31 in map?}
     B -- yes --> M[model]
-    B -- no --> C[level 1: direct P279 + parents of P31 classes]
+    B -- no --> P{direct P31 a place class?}
+    P -- yes --> PL[Place]
+    P -- no --> C[level 1: direct P279 + parents of P31 classes]
     C --> D{any class in map?}
     D -- yes --> M
     D -- no --> E[next level: parents of previous level]
@@ -113,17 +117,6 @@ The NeoDB category follows from the model.
 | Q196600 | media franchise | Work | book |
 | Q17537576 | creative work | Work | book |
 | Q3331189 | version, edition or translation | Edition | book |
-| Q6256 | country | Place | place |
-| Q3624078 | sovereign state | Place | place |
-| Q515 | city | Place | place |
-| Q33506 | museum | Place | place |
-| Q207694 | art museum | Place | place |
-| Q41253 | movie theater | Place | place |
-| Q24354 | theatre building | Place | place |
-| Q1060829 | concert hall | Place | place |
-| Q7075 | library | Place | place |
-| Q1365056 | book shop | Place | place |
-| Q200764 | book vendor | Place | place |
 
 Q108346082 (release group) and Q2031291 (musical release) are umbrella
 classes: their subclasses (mini album, single album, demo, album release, and
@@ -140,20 +133,44 @@ when an entity has several types. Q1261214 (television special) is one: an
 entity that is both a television episode and a television special becomes a
 Movie, not a TVEpisode.
 
-The venue classes (museum, art museum, movie theater, theatre building,
-concert hall, library, book shop) are the others. A venue is often also typed
-as a business or a theatre company, which would otherwise make it People.
-Book vendor is left out: Wikidata describes it as a company that sells
-books, so it does not tell a shop from a bookselling business.
-
 Places
 ------
 
-The place kind and type come from the nearest class in
-`WikiData.PLACE_CLASSES`, found with the same subclass walk; Paris, typed as a
-metropolis, is a city. Coordinates come from P625, only when the globe is Earth
-(Q2). The OpenStreetMap id comes from P402 (relation), P10689 (way) or P11693
-(node), in that order, as `relation/7444` and the like.
+`WikiData.PLACE_CLASSES` maps place classes to a place kind and type. It is
+kept apart from the type-to-model map, and a place class counts only as a
+direct P31 value:
+
+- The subclass walk never makes an entity a Place. Digital library is a
+  subclass of library, so Project Gutenberg (Q22673) and the Internet Archive
+  (Q461) would otherwise become places.
+- A direct P31 value mapped to any other model wins, whatever the statement
+  order. The Metropolitan Museum of Art (Q160236) is an art museum and a
+  publishing house, so it stays People.
+- The kind and type come from the same direct class that made the entity a
+  Place. When an entity has several, the first in table order wins, so an
+  entity typed both as a city and as a museum is a city.
+
+| Wikidata class | Label | Kind | Type |
+|---|---|---|---|
+| Q6256 | country | country | |
+| Q3624078 | sovereign state | country | |
+| Q515 | city | city | |
+| Q33506 | museum | venue | museum |
+| Q207694 | art museum | venue | museum |
+| Q41253 | movie theater | venue | cinema |
+| Q24354 | theatre building | venue | theater |
+| Q1060829 | concert hall | venue | music venue |
+| Q7075 | library | venue | library |
+| Q1365056 | book shop | venue | bookstore |
+
+Q200764 (book vendor) is left out: Wikidata describes it as a company that
+sells books, so it does not tell a shop from a bookselling business. A city
+typed only through a subclass of city, such as metropolis, is not imported as
+a Place; Paris carries no direct city statement at its best rank.
+
+Coordinates come from P625, only when the globe is Earth (Q2). The
+OpenStreetMap id comes from P402 (relation), P10689 (way) or P11693 (node), in
+that order, as `relation/7444` and the like.
 
 Ambiguous ancestor classes
 --------------------------
