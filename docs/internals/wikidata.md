@@ -113,6 +113,17 @@ The NeoDB category follows from the model.
 | Q196600 | media franchise | Work | book |
 | Q17537576 | creative work | Work | book |
 | Q3331189 | version, edition or translation | Edition | book |
+| Q6256 | country | Place | place |
+| Q3624078 | sovereign state | Place | place |
+| Q515 | city | Place | place |
+| Q33506 | museum | Place | place |
+| Q207694 | art museum | Place | place |
+| Q41253 | movie theater | Place | place |
+| Q24354 | theatre building | Place | place |
+| Q1060829 | concert hall | Place | place |
+| Q7075 | library | Place | place |
+| Q1365056 | book shop | Place | place |
+| Q200764 | book vendor | Place | place |
 
 Q108346082 (release group) and Q2031291 (musical release) are umbrella
 classes: their subclasses (mini album, single album, demo, album release, and
@@ -125,9 +136,24 @@ Priority types
 --------------
 
 `WikiData.PRIORITY_TYPES` lists classes that win over all other mapped classes
-when an entity has several types. There is one entry: Q1261214 (television
-special). An entity that is both a television episode and a television special
-becomes a Movie, not a TVEpisode.
+when an entity has several types. Q1261214 (television special) is one: an
+entity that is both a television episode and a television special becomes a
+Movie, not a TVEpisode.
+
+The venue classes (museum, art museum, movie theater, theatre building,
+concert hall, library, book shop) are the others. A venue is often also typed
+as a business or a theatre company, which would otherwise make it People.
+Book vendor is left out: Wikidata describes it as a company that sells
+books, so it does not tell a shop from a bookselling business.
+
+Places
+------
+
+The place kind and type come from the nearest class in
+`WikiData.PLACE_CLASSES`, found with the same subclass walk; Paris, typed as a
+metropolis, is a city. Coordinates come from P625, only when the globe is Earth
+(Q2). The OpenStreetMap id comes from P402 (relation), P10689 (way) or P11693
+(node), in that order, as `relation/7444` and the like.
 
 Ambiguous ancestor classes
 --------------------------

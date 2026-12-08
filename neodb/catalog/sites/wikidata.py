@@ -26,6 +26,9 @@ from catalog.models import (
     Movie,
     People,
     Performance,
+    Place,
+    PlaceKind,
+    PlaceType,
     Podcast,
     PodcastEpisode,
     TVEpisode,
@@ -33,6 +36,7 @@ from catalog.models import (
     TVShow,
     Work,
 )
+from catalog.models.place import coerce_coordinates
 from catalog.sites.openlibrary import OpenLibrary
 from common.models.lang import SITE_PREFERRED_LANGUAGES
 
@@ -105,6 +109,18 @@ class WikidataTypes:
     ANIMATION_STUDIO = "Q1107679"  # animation studio
     FILM_STUDIO = "Q375336"  # film studio
     THEATER_COMPANY = "Q742421"  # theatre company
+    # Place types
+    COUNTRY = "Q6256"  # country
+    SOVEREIGN_STATE = "Q3624078"  # sovereign state
+    CITY = "Q515"  # city
+    MUSEUM = "Q33506"  # museum
+    ART_MUSEUM = "Q207694"  # art museum
+    MOVIE_THEATER = "Q41253"  # movie theater
+    THEATRE_BUILDING = "Q24354"  # theatre building
+    CONCERT_HALL = "Q1060829"  # concert hall
+    LIBRARY = "Q7075"  # library
+    BOOK_SHOP = "Q1365056"  # book shop
+    BOOK_VENDOR = "Q200764"  # book vendor
 
 
 # Wikidata Properties NeoDB reads; IdTypeMapping keys stay raw strings
@@ -122,6 +138,15 @@ class WikidataProperties:
     NUMBER_OF_EPISODES = "P1113"
     DURATION = "P2047"
     NUMBER_OF_SEASONS = "P2437"
+    COORDINATE_LOCATION = "P625"
+    EARTH = "Q2"  # the globe of a P625 value on Earth
+
+    # OpenStreetMap ids, one property per element type, in order of preference
+    OSM_ELEMENT_PROPERTIES = {
+        "P402": "relation",  # OpenStreetMap relation ID
+        "P10689": "way",  # OpenStreetMap way ID
+        "P11693": "node",  # OpenStreetMap node ID
+    }
 
     IdTypeMapping = {
         "P345": IdType.IMDB,
@@ -227,6 +252,7 @@ class WikiData(AbstractSite):
         Podcast,
         PodcastEpisode,
         Performance,
+        Place,
         Work,
         Album,
         Edition,
@@ -295,10 +321,46 @@ class WikiData(AbstractSite):
         WikidataTypes.CREATIVE_WORK: Work,
         WikidataTypes.WRITTEN_WORK: Work,
         WikidataTypes.EDITION: Edition,
+        WikidataTypes.COUNTRY: Place,
+        WikidataTypes.SOVEREIGN_STATE: Place,
+        WikidataTypes.CITY: Place,
+        WikidataTypes.MUSEUM: Place,
+        WikidataTypes.ART_MUSEUM: Place,
+        WikidataTypes.MOVIE_THEATER: Place,
+        WikidataTypes.THEATRE_BUILDING: Place,
+        WikidataTypes.CONCERT_HALL: Place,
+        WikidataTypes.LIBRARY: Place,
+        WikidataTypes.BOOK_SHOP: Place,
+        WikidataTypes.BOOK_VENDOR: Place,
     }
 
-    # Types that have priority over all others
-    PRIORITY_TYPES = [WikidataTypes.TV_SPECIAL]
+    # Types that have priority over all others; a venue is often also typed
+    # as an organization, which would otherwise make it People
+    PRIORITY_TYPES = [
+        WikidataTypes.TV_SPECIAL,
+        WikidataTypes.MUSEUM,
+        WikidataTypes.ART_MUSEUM,
+        WikidataTypes.MOVIE_THEATER,
+        WikidataTypes.THEATRE_BUILDING,
+        WikidataTypes.CONCERT_HALL,
+        WikidataTypes.LIBRARY,
+        WikidataTypes.BOOK_SHOP,
+    ]
+
+    # place classes -> (kind, place type)
+    PLACE_CLASSES: dict[str, tuple[PlaceKind, PlaceType | None]] = {
+        WikidataTypes.COUNTRY: (PlaceKind.COUNTRY, None),
+        WikidataTypes.SOVEREIGN_STATE: (PlaceKind.COUNTRY, None),
+        WikidataTypes.CITY: (PlaceKind.CITY, None),
+        WikidataTypes.MUSEUM: (PlaceKind.VENUE, PlaceType.MUSEUM),
+        WikidataTypes.ART_MUSEUM: (PlaceKind.VENUE, PlaceType.MUSEUM),
+        WikidataTypes.MOVIE_THEATER: (PlaceKind.VENUE, PlaceType.CINEMA),
+        WikidataTypes.THEATRE_BUILDING: (PlaceKind.VENUE, PlaceType.THEATER),
+        WikidataTypes.CONCERT_HALL: (PlaceKind.VENUE, PlaceType.MUSIC_VENUE),
+        WikidataTypes.LIBRARY: (PlaceKind.VENUE, PlaceType.LIBRARY),
+        WikidataTypes.BOOK_SHOP: (PlaceKind.VENUE, PlaceType.BOOKSTORE),
+        WikidataTypes.BOOK_VENDOR: (PlaceKind.VENUE, PlaceType.BOOKSTORE),
+    }
 
     # Classes too generic to identify a category on their own. They still count
     # as a direct 'instance of' value, but are ignored while walking up the
@@ -597,6 +659,7 @@ class WikiData(AbstractSite):
             Podcast: self._extract_podcast_metadata,
             PodcastEpisode: self._extract_podcast_episode_metadata,
             Performance: self._extract_performance_metadata,
+            Place: self._extract_place_metadata,
             Movie: self._extract_movie_metadata,
             TVShow: self._extract_tv_show_metadata,
             TVSeason: self._extract_tv_season_metadata,
@@ -714,6 +777,53 @@ class WikiData(AbstractSite):
             entity_data, WikidataProperties.OFFICIAL_WEBSITE
         )
         data.metadata["crew"] = []
+
+    def _place_class(self, entity_data: dict) -> tuple[PlaceKind, PlaceType | None]:
+        """Kind and type from the nearest place class above the entity
+
+        The subclass walk that classified the entity has cached the parents,
+        so this costs no further requests in the common case.
+        """
+        frontier = self._extract_entity_types(
+            entity_data, WikidataProperties.INSTANCE_OF
+        )
+        visited = set(frontier)
+        for _ in range(self.MAX_DEPTH + 1):
+            for class_id in frontier:
+                if class_id in self.PLACE_CLASSES:
+                    return self.PLACE_CLASSES[class_id]
+            parent_types: list[str] = []
+            for class_id in frontier:
+                for parent_type in self._fetch_parent_types(class_id):
+                    if parent_type not in visited:
+                        visited.add(parent_type)
+                        parent_types.append(parent_type)
+            frontier = parent_types
+        return PlaceKind.VENUE, None
+
+    def _extract_coordinates(self, entity_data: dict) -> tuple[float, float] | None:
+        """Coordinates from P625, if they are on Earth"""
+        value = self._extract_property_value(
+            entity_data, WikidataProperties.COORDINATE_LOCATION
+        )
+        if not isinstance(value, dict):
+            return None
+        globe = str(value.get("globe") or "").rsplit("/", 1)[-1]
+        if globe != WikidataProperties.EARTH:
+            return None
+        return coerce_coordinates(value.get("latitude"), value.get("longitude"))
+
+    def _extract_place_metadata(self, entity_data, data):
+        """Extract Place-specific metadata"""
+        kind, place_type = self._place_class(entity_data)
+        data.metadata["kind"] = kind.value
+        data.metadata["place_type"] = place_type.value if place_type else ""
+        coordinates = self._extract_coordinates(entity_data)
+        if coordinates:
+            data.metadata["latitude"], data.metadata["longitude"] = coordinates
+        data.metadata["official_site"] = self._extract_url(
+            entity_data, WikidataProperties.OFFICIAL_WEBSITE
+        )
 
     def _extract_movie_metadata(self, entity_data, data):
         """Extract Movie-specific metadata"""
@@ -857,6 +967,13 @@ class WikiData(AbstractSite):
             if id_type in [IdType.OpenLibrary, IdType.OpenLibrary_Work]:
                 id_type = OpenLibrary.guess_id_type(value)
             resources.append({"id_type": id_type, "id_value": value})
+        for property_id, element in WikidataProperties.OSM_ELEMENT_PROPERTIES.items():
+            value = self._extract_property_value(entity_data, property_id)
+            if isinstance(value, str) and value.isdigit():
+                resources.append(
+                    {"id_type": IdType.OpenStreetMap, "id_value": f"{element}/{value}"}
+                )
+                break
         return resources
 
     @staticmethod
@@ -882,8 +999,19 @@ class WikiData(AbstractSite):
         """
         # Find the Wikidata property ID for this ID type
         property_id = None
+        if id_type == IdType.OpenStreetMap:
+            # "relation/7444" is P402 "7444"
+            element, _, id_value = id_value.partition("/")
+            property_id = next(
+                (
+                    p
+                    for p, e in WikidataProperties.OSM_ELEMENT_PROPERTIES.items()
+                    if e == element
+                ),
+                None,
+            )
         # OpenLibrary Edition / Work / Author all share property P648
-        if id_type in (
+        elif id_type in (
             IdType.OpenLibrary,
             IdType.OpenLibrary_Work,
             IdType.OpenLibrary_Author,
