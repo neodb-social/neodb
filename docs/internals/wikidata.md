@@ -198,12 +198,17 @@ Festival (Q1441481), the Frankfurt Book Fair (Q57293) and San Diego Comic-Con
 (Q279385), and NeoDB has no model for a series. One edition of such a series
 uses the edition class instead. An edition typed with the generic Q27968055
 (recurring event edition), as San Diego Comic-Con 2013 is, is not imported.
+Art exhibition also holds a few series: the Armory Show art fair (Q1709961)
+is typed as art exhibition and art fair, so it comes in as an exhibition with
+no dates.
 
 The opening date comes from P580 (start time) and the closing date from P582
 (end time), only when the day is known. Many editions carry only P585 (point
 in time) with the year, so they get no dates. P276 (location) links the venue
-only when that Wikidata item is already a place on this site; the place is
-never fetched with the exhibition.
+only when a place on this site already holds that Wikidata id, as its own
+resource or as a lookup id of its OpenStreetMap resource. The place is never
+fetched with the exhibition, and an unknown place leaves the location empty,
+as Wikidata gives only its id.
 
 Ambiguous ancestor classes
 --------------------------

@@ -1,12 +1,14 @@
 import builtins
 import logging
 import math
+import re
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, Self
 
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction
+from django.db.models import Q
 from django.utils.translation import gettext_lazy as _
 from ninja import Field, Schema
 
@@ -541,25 +543,78 @@ class Place(Item):
         return data
 
 
+# a place comes from these two sources; their URLs give its lookup ids
+_PLACE_ID_URLS = [
+    (
+        IdType.WikiData,
+        re.compile(r"^https?://www\.wikidata\.org/(?:wiki|entity)/(Q\d+)$"),
+    ),
+    (
+        IdType.OpenStreetMap,
+        re.compile(r"^https?://www\.openstreetmap\.org/((?:node|way|relation)/\d+)$"),
+    ),
+]
+# URLs of one venue reference that are looked up, at most
+_VENUE_REF_URL_LIMIT = 10
+
+
+def _live_place(item: Item | None) -> Place | None:
+    final = item.final_item if item else None
+    if isinstance(final, Place) and not final.is_deleted:
+        return final
+    return None
+
+
+def _place_by_lookup_id(url: str) -> Place | None:
+    """The place that holds the id of a Wikidata or OpenStreetMap URL.
+
+    A place from OpenStreetMap keeps its Wikidata id only as a lookup id of
+    its resource, and the other way round, so the URL alone does not find it.
+    """
+    for id_type, pattern in _PLACE_ID_URLS:
+        m = pattern.match(url)
+        if not m:
+            continue
+        id_value = m[1]
+        item_ids = list(
+            ExternalResource.objects.filter(
+                Q(id_type=id_type, id_value=id_value)
+                | Q(other_lookup_ids__contains={id_type: id_value}),
+                item__isnull=False,
+            ).values_list("item_id", flat=True)[:5]
+        )
+        places = Place.objects.filter(
+            Q(pk__in=item_ids)
+            | Q(primary_lookup_id_type=id_type, primary_lookup_id_value=id_value)
+        ).order_by("pk")
+        for place in places:
+            if live := _live_place(place):
+                return live
+    return None
+
+
 def place_from_ref(ref: Any) -> Place | None:
     """The live place here that a venue reference names, if any.
 
     The reference matches on its own URL or on a URL of its external
-    resources, as a local item or a resource already known here; nothing is
-    fetched, so an unknown place stays unlinked.
+    resources, as a local item or a resource already known here, then on the
+    Wikidata or OpenStreetMap id in such a URL; nothing is fetched, so an
+    unknown place stays unlinked.
     """
     if not isinstance(ref, dict):
         return None
     urls = [ref.get("id")] + [
         r.get("url") for r in ref.get("external_resources") or [] if isinstance(r, dict)
     ]
+    urls = [
+        u for u in urls if isinstance(u, str) and u.startswith(("https://", "http://"))
+    ][:_VENUE_REF_URL_LIMIT]
     for url in urls:
-        if not isinstance(url, str) or not url.startswith(("https://", "http://")):
-            continue
-        item = Item.get_by_remote_url(url)
-        final = item.final_item if item else None
-        if isinstance(final, Place) and not final.is_deleted:
-            return final
+        if live := _live_place(Item.get_by_remote_url(url)):
+            return live
+    for url in urls:
+        if live := _place_by_lookup_id(url):
+            return live
     return None
 
 

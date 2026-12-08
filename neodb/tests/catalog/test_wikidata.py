@@ -217,7 +217,8 @@ def test_event_series_and_subclasses_are_not_exhibitions():
         with patch.object(site, "_fetch_entity_by_id", side_effect=graph.get):
             with pytest.raises(ParseError):
                 site._determine_entity_type(series)
-    # documenta fifteen is a documenta edition, a subclass of art exhibition
+    # only a direct class counts: here documenta edition, the class of
+    # documenta fifteen, is given art exhibition as its parent
     site = site_for("Q48755880")
     graph = {
         "Q124312714": v1_payload(

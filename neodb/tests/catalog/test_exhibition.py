@@ -259,6 +259,40 @@ class TestVenueReference:
             assert place_from_ref({"id": "https://peer.example/place/x"}) is None
         download.assert_not_called()
 
+    def test_ref_by_lookup_id(self):
+        # a place from OpenStreetMap keeps its Wikidata id as a lookup id only
+        louvre = _place("Louvre")
+        ExternalResource.objects.create(
+            item=louvre,
+            id_type=IdType.OpenStreetMap,
+            id_value="relation/7515426",
+            url="https://www.openstreetmap.org/relation/7515426",
+            other_lookup_ids={IdType.WikiData: "Q19675"},
+        )
+        ref = {"external_resources": [{"url": "https://www.wikidata.org/wiki/Q19675"}]}
+        assert place_from_ref(ref) == louvre
+        # and the other way round
+        moma = _place("MoMA")
+        ExternalResource.objects.create(
+            item=moma,
+            id_type=IdType.WikiData,
+            id_value="Q188740",
+            url="https://www.wikidata.org/wiki/Q188740",
+            other_lookup_ids={IdType.OpenStreetMap: "way/265726640"},
+        )
+        url = "https://www.openstreetmap.org/way/265726640"
+        assert place_from_ref({"external_resources": [{"url": url}]}) == moma
+        # an item of another type holding the id is not a venue
+        book = Edition.objects.create(title="A book")
+        ExternalResource.objects.create(
+            item=book,
+            id_type=IdType.WikiData,
+            id_value="Q1",
+            url="https://www.wikidata.org/wiki/Q1",
+        )
+        ref = {"external_resources": [{"url": "https://www.wikidata.org/wiki/Q1"}]}
+        assert place_from_ref(ref) is None
+
     def test_adopt_from_resource(self):
         moma = _place("MoMA")
         _osm(moma, "way/2")
