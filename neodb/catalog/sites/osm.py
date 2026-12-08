@@ -231,7 +231,7 @@ class OpenStreetMap(AbstractSite):
     DEFAULT_MODEL = Place
 
     @classmethod
-    def id_to_url(cls, id_value):
+    def id_to_url(cls, id_value: str) -> str:
         return OSM_URL + id_value
 
     @classmethod
@@ -250,7 +250,7 @@ class OpenStreetMap(AbstractSite):
         }
         return f"{base}/lookup?{urlencode(params)}"
 
-    def scrape(self):
+    def scrape(self) -> ResourceContent:
         base = nominatim_url()
         if not base:
             raise _download_error(self.url or "", "Nominatim URL is not configured")
