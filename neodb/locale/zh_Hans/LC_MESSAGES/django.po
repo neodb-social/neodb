@@ -12950,3 +12950,11 @@ msgstr "开幕日期"
 msgctxt "exhibition"
 msgid "closing date"
 msgstr "闭幕日期"
+
+#: catalog/templates/_exhibition_dates.html:3
+msgid "dates"
+msgstr "日期"
+
+#: catalog/models/place_events.py:61
+msgid "performance"
+msgstr "演出"

@@ -12903,3 +12903,11 @@ msgstr ""
 msgctxt "exhibition"
 msgid "closing date"
 msgstr ""
+
+#: catalog/templates/_exhibition_dates.html:3
+msgid "dates"
+msgstr ""
+
+#: catalog/models/place_events.py:61
+msgid "performance"
+msgstr ""
