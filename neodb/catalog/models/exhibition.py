@@ -247,15 +247,9 @@ class Exhibition(VenueMixin, Item):
             data["startDate"] = self.opening_date.isoformat()
         if isinstance(self.closing_date, date):
             data["endDate"] = self.closing_date.isoformat()
-        venue = self.live_venue
+        venue = self.venue_schema_org()
         if venue:
-            data["location"] = {
-                "@type": "Place",
-                "name": venue.display_title,
-                "url": venue.absolute_url,
-            }
-            if venue.display_address:
-                data["location"]["address"] = venue.display_address
+            data["location"] = venue
         elif self.location:
             data["location"] = {"@type": "Place", "name": self.location}
         if self.organizer:

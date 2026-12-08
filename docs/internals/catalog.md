@@ -30,6 +30,7 @@ classDiagram
     Item <|-- Performance
     Item <|-- Exhibition
     Exhibition --> Place : venue
+    Performance --> Place : venue
     class Exhibition {
         +Date opening_date
         +Date closing_date

@@ -209,6 +209,7 @@ Each type below includes the common fields unless stated otherwise.
 | `actor` | `CrewMember[]` |
 | `crew` | `CrewMember[]` |
 | `official_site` | string? |
+| `venue` | [`VenueRef?`](#venueref) |
 
 #### CrewMember
 
@@ -234,6 +235,7 @@ Each type below includes the common fields unless stated otherwise.
 | `actor` | `CrewMember[]` |
 | `crew` | `CrewMember[]` |
 | `official_site` | string? |
+| `venue` | [`VenueRef?`](#venueref) |
 
 ### Exhibition (`category: exhibition`)
 

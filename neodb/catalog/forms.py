@@ -256,6 +256,11 @@ def _VenueEditForm(item_model: type[Item]) -> type[forms.ModelForm]:
         if isinstance(f, models.DateField) and f.name in base.Meta.fields
     ]
 
+    venue_fields = list(base.Meta.fields)
+    # the venue goes just before the free-text location it can replace
+    at = venue_fields.index("location") if "location" in venue_fields else None
+    venue_fields.insert(len(venue_fields) if at is None else at, "venue")
+
     class VenueEditForm(base):
         venue = PlaceRefField(
             required=False,
@@ -264,7 +269,7 @@ def _VenueEditForm(item_model: type[Item]) -> type[forms.ModelForm]:
         )
 
         class Meta(base.Meta):
-            fields = base.Meta.fields + ["venue"]
+            fields = venue_fields
 
         def __init__(self, *args: Any, **kwargs: Any) -> None:
             super().__init__(*args, **kwargs)
@@ -283,7 +288,7 @@ def init_forms():
     for cls in Item.__subclasses__():
         CatalogForms[cls.__name__] = _EditForm(cls)
     CatalogForms[Place.__name__] = _PlaceEditForm()
-    for cls in (Exhibition,):
+    for cls in (Exhibition, Performance, PerformanceProduction):
         CatalogForms[cls.__name__] = _VenueEditForm(cls)
 
 

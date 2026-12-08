@@ -22,6 +22,7 @@ from .item import (
     ItemType,
 )
 from .people import PeopleRole
+from .place import Place, VenueMixin, VenueRefSchema
 
 
 class CrewMemberSchema(Schema):
@@ -72,6 +73,10 @@ class _PerformanceCreditResolverMixin(Schema):
             for c in obj.role_credits.get("crew", [])
         ]
 
+    @staticmethod
+    def resolve_venue(obj: "Performance | PerformanceProduction") -> Place | None:
+        return obj.live_venue
+
 
 class PerformanceSchema(_PerformanceCreditResolverMixin, ItemSchema):
     orig_title: str | None = None
@@ -88,6 +93,7 @@ class PerformanceSchema(_PerformanceCreditResolverMixin, ItemSchema):
     actor: list[CrewMemberSchema]
     crew: list[CrewMemberSchema]
     official_site: str | None = None
+    venue: VenueRefSchema | None = None
 
 
 class PerformanceProductionSchema(_PerformanceCreditResolverMixin, ItemSchema):
@@ -104,6 +110,7 @@ class PerformanceProductionSchema(_PerformanceCreditResolverMixin, ItemSchema):
     actor: list[CrewMemberSchema]
     crew: list[CrewMemberSchema]
     official_site: str | None = None
+    venue: VenueRefSchema | None = None
 
 
 _CREW_SCHEMA = {
@@ -141,9 +148,20 @@ _ACTOR_SCHEMA = {
 }
 
 
-class Performance(Item):
+class _ShowVenueMixin(VenueMixin):
+    """A show keeps its theater names as a list of text."""
+
+    def _set_location_name(self, name: str) -> bool:
+        if self.location:
+            return False
+        self.location = [name]
+        return True
+
+
+class Performance(_ShowVenueMixin, Item):
     if TYPE_CHECKING:
         productions: models.QuerySet["PerformanceProduction"]
+        venue_id: int | None
     schema = PerformanceSchema
     type = ItemType.Performance
     child_class = "PerformanceProduction"
@@ -173,6 +191,14 @@ class Performance(Item):
         "crew": "crew",
         "troupe": "troupe",
     }
+    venue = models.ForeignKey(
+        Place,
+        verbose_name=_("venue"),
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="performances",
+    )
     orig_title = jsondata.CharField(
         verbose_name=_("original name"), blank=True, max_length=500
     )
@@ -286,6 +312,14 @@ class Performance(Item):
         ]
         return [(i.value, i.label) for i in id_types]
 
+    def normalize_metadata(
+        self, override_resources: list[ExternalResource] | None = None
+    ) -> bool:
+        r = super().normalize_metadata(override_resources)
+        if self.venue_id is None:
+            r |= self.adopt_venue(self._resources_for_normalize(override_resources))
+        return r
+
     @cached_property
     def all_productions(self):
         return (
@@ -349,7 +383,9 @@ class Performance(Item):
         return data
 
 
-class PerformanceProduction(Item):
+class PerformanceProduction(_ShowVenueMixin, Item):
+    if TYPE_CHECKING:
+        venue_id: int | None
     schema = PerformanceProductionSchema
     category = ItemCategory.Performance
     type = ItemType.PerformanceProduction
@@ -380,6 +416,14 @@ class PerformanceProduction(Item):
     }
     show = models.ForeignKey(
         Performance, null=True, on_delete=models.SET_NULL, related_name="productions"
+    )
+    venue = models.ForeignKey(
+        Place,
+        verbose_name=_("venue"),
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="productions",
     )
     orig_title = jsondata.CharField(
         verbose_name=_("original title"), blank=True, default="", max_length=500
@@ -511,6 +555,14 @@ class PerformanceProduction(Item):
             self.show.cover_image_url if self.show else None
         )
 
+    def normalize_metadata(
+        self, override_resources: list[ExternalResource] | None = None
+    ) -> bool:
+        r = super().normalize_metadata(override_resources)
+        if self.venue_id is None:
+            r |= self.adopt_venue(self._resources_for_normalize(override_resources))
+        return r
+
     def process_fetched_item(self, fetched, link_type):
         if (
             link_type == ExternalResource.LinkType.PARENT
@@ -546,7 +598,10 @@ class PerformanceProduction(Item):
         if self.closing_date:
             data["endDate"] = self.closing_date
 
-        if self.location and len(self.location) > 0:
+        venue = self.venue_schema_org("PerformingArtsTheater")
+        if venue:
+            data["location"] = venue
+        elif self.location and len(self.location) > 0:
             data["location"] = {
                 "@type": "PerformingArtsTheater",
                 "name": self.location[0],

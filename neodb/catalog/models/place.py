@@ -28,6 +28,7 @@ from .item import (
 
 if TYPE_CHECKING:
     from .exhibition import Exhibition
+    from .performance import Performance, PerformanceProduction
 
 logger = logging.getLogger(__name__)
 
@@ -171,6 +172,8 @@ class Place(Item):
     if TYPE_CHECKING:
         contained_places: models.QuerySet["Place"]
         exhibitions: models.QuerySet["Exhibition"]
+        performances: models.QuerySet["Performance"]
+        productions: models.QuerySet["PerformanceProduction"]
         within_id: int | None
     schema = PlaceSchema
     type = ItemType.Place
@@ -310,7 +313,11 @@ class Place(Item):
 
     def _event_querysets(self) -> "list[models.QuerySet[Item]]":
         """Items held at this place, deleted and merged ones included."""
-        return [self.exhibitions.all()]
+        return [
+            self.exhibitions.all(),
+            self.performances.all(),
+            self.productions.all(),
+        ]
 
     @property
     def live_within(self) -> "Place | None":
@@ -579,6 +586,19 @@ class VenueMixin:
             return False
         self.location = name
         return True
+
+    def venue_schema_org(self, schema_type: str = "Place") -> dict[str, Any] | None:
+        venue = self.live_venue
+        if not venue:
+            return None
+        data: dict[str, Any] = {
+            "@type": schema_type,
+            "name": venue.display_title,
+            "url": venue.absolute_url,
+        }
+        if venue.display_address:
+            data["address"] = venue.display_address
+        return data
 
     def adopt_venue(self, resources: list[ExternalResource]) -> bool:
         """Link the venue a resource names, if that place is known here.
