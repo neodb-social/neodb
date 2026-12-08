@@ -732,7 +732,8 @@ class NdjsonImporter(BaseImporter):
                     owner=owner,
                     item=place,
                     **fields,
-                    **({"created_time": published_dt} if published_dt else {}),
+                    # parse_datetime has dropped a future time
+                    created_time=Checkin.visit_time(published_dt),
                 )
             elif self._is_current(checkin, updated_dt, published_dt):
                 return "skipped"

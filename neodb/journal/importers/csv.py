@@ -277,8 +277,8 @@ class CsvImporter(BaseImporter):
                 )
                 return "failed"
             owner = self.user.identity
-            created_time = (
-                self.parse_datetime(row.get("timestamp", "")) or timezone.now()
+            created_time = Checkin.visit_time(
+                self.parse_datetime(row.get("timestamp", ""))
             )
             if Checkin.objects.filter(
                 owner=owner, item=place, created_time=created_time

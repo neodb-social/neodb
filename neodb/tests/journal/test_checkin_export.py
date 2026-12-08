@@ -6,6 +6,7 @@ from io import BytesIO
 
 import pytest
 from django.core.files.base import ContentFile
+from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from PIL import Image
 
@@ -134,6 +135,64 @@ class TestCheckinExportImport:
             Attachment.objects.filter(owner=self.user2.identity).count()
             == MAX_CHECKIN_PHOTOS
         )
+
+    def _rewrite(self, path: str, name: str, change, out: str) -> str:
+        with zipfile.ZipFile(path) as zf:
+            names = zf.namelist()
+            files = {n: zf.read(n) for n in names}
+        files[name] = change(files[name].decode()).encode()
+        with zipfile.ZipFile(out, "w") as zf:
+            for n in names:
+                zf.writestr(n, files[n])
+        return out
+
+    def test_future_visit_imports_as_now(self, tmp_path):
+        future = "2999-01-01T00:00:00+00:00"
+        exporter = NdjsonExporter.create(user=self.user1)
+        exporter.run()
+
+        def to_future(text: str) -> str:
+            lines = text.splitlines()
+            for i, line in enumerate(lines):
+                r = json.loads(line)
+                if r.get("type") == "Checkin":
+                    r["content"]["published"] = future
+                    lines[i] = json.dumps(r)
+            return "\n".join(lines) + "\n"
+
+        path = self._rewrite(
+            exporter.local_path(), "journal.ndjson", to_future, str(tmp_path / "f.zip")
+        )
+        before = timezone.now()
+        NdjsonImporter.create(user=self.user2, file=path, visibility=0).run()
+        times = [c.created_time for c in self._imported()]
+        assert len(times) == 2
+        assert all(before <= t <= timezone.now() for t in times)
+
+        exporter = CsvExporter.create(user=self.user1)
+        exporter.run()
+
+        def csv_to_future(text: str) -> str:
+            rows = list(csv.DictReader(io.StringIO(text)))
+            out = io.StringIO()
+            writer = csv.DictWriter(out, fieldnames=list(rows[0].keys()))
+            writer.writeheader()
+            for r in rows:
+                writer.writerow({**r, "timestamp": future})
+            return out.getvalue()
+
+        user3 = User.register(email="cifut@test.com", username="cifut")
+        path = self._rewrite(
+            exporter.local_path(),
+            "place_checkin.csv",
+            csv_to_future,
+            str(tmp_path / "f-csv.zip"),
+        )
+        before = timezone.now()
+        CsvImporter.create(user=user3, file=path, visibility=0).run()
+        checkin = Checkin.objects.filter(owner=user3.identity).first()
+        assert checkin is not None
+        assert before <= checkin.created_time <= timezone.now()
 
     def test_csv_round_trip(self):
         exporter = CsvExporter.create(user=self.user1)
