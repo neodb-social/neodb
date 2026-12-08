@@ -47,6 +47,7 @@ from common.utils import (
     user_identity_required,
 )
 from journal.models import (
+    Checkin,
     Collection,
     Comment,
     Mark,
@@ -59,7 +60,7 @@ from journal.models import (
     q_piece_in_home_feed_of_user,
     q_piece_visible_to_user,
 )
-from journal.models.common import prefetch_pieces_for_posts
+from journal.models.common import prefetch_latest_posts, prefetch_pieces_for_posts
 from social.views import in_progress_context
 from takahe.utils import Takahe
 from users.models import APIdentity
@@ -706,6 +707,43 @@ def notes(request, item_path, item_uuid):
             "from_note": from_note,
             "notes": queryset[: NUM_COMMENTS_ON_ITEM_PAGE + 1],
         },
+    )
+
+
+CHECKINS_OWN_LIMIT = 20
+CHECKINS_OTHERS_LIMIT = 10
+
+
+def checkins(request, item_path, item_uuid):
+    """The viewer's own check-ins at a place, then recent visible ones."""
+    item = get_object_or_404(Item, uid=get_uuid_or_404(item_uuid))
+    if not isinstance(item, Place):
+        raise Http404
+    base = (
+        Checkin.objects.filter(item=item)
+        .select_related("owner")
+        .prefetch_related("attachment_records", "related_item")
+        .order_by("-created_time")
+    )
+    own: list[Checkin] = []
+    others = base.filter(q_piece_visible_to_user(request.user))
+    if request.user.is_authenticated:
+        identity = request.user.identity
+        own = list(base.filter(owner=identity)[:CHECKINS_OWN_LIMIT])
+        others = others.exclude(owner=identity)
+    other_list = list(others[:CHECKINS_OTHERS_LIMIT])
+    pieces = own + other_list
+    Takahe.prefetch_takahe_identities([c.owner for c in pieces])
+    prefetch_latest_posts(pieces)
+    if request.user.is_authenticated:
+        Takahe.prefetch_interaction_flags(
+            [c.latest_post for c in pieces if c.latest_post],
+            request.user.identity.pk,
+        )
+    return render(
+        request,
+        "_item_checkins.html",
+        {"item": item, "own_checkins": own, "checkins": other_list},
     )
 
 

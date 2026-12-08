@@ -31,6 +31,7 @@ import re
 import uuid
 from typing import TYPE_CHECKING, Any
 
+from django import forms
 from django.conf import settings
 from django.core.files.base import File
 from django.core.files.storage import Storage, default_storage, storages
@@ -45,6 +46,17 @@ from users.models import APIdentity
 from .renderers import RE_MD_IMAGE, normalize_image_src
 
 logger = logging.getLogger(__name__)
+
+# Matches the web upload endpoint (journal.views.common) so both entry points
+# accept exactly the same files.
+ALLOWED_IMAGE_TYPES = {
+    "image/jpeg",
+    "image/png",
+    "image/gif",
+    "image/webp",
+    "image/avif",
+}
+MAX_IMAGE_SIZE = 10 * 1024 * 1024  # 10MB
 
 if TYPE_CHECKING:
     from django.db.models.fields.related_descriptors import ManyRelatedManager
@@ -427,6 +439,44 @@ class Attachment(models.Model):
             height=height,
             duration=duration,
             description=description,
+        )
+
+    @classmethod
+    def register_image(
+        cls, owner: APIdentity, file: File, description: str = ""
+    ) -> "Attachment":
+        """Validate an uploaded image and register it.
+
+        Raises ValueError when the file is too large, does not decode as an
+        image, or is of a type not accepted.
+        """
+        if (file.size or 0) > MAX_IMAGE_SIZE:
+            raise ValueError("File too large")
+        # Validate by decoding rather than trusting the declared content type,
+        # and take the extension from the detected format so the stored path is
+        # meaningful even for an extension-less upload.
+        try:
+            f = forms.ImageField().to_python(file)
+        except forms.ValidationError:
+            f = None
+        if f is None:
+            raise ValueError("Invalid image file")
+        image = getattr(f, "image", None)  # set by ImageField.to_python
+        fmt = (image.format or "").lower() if image else ""
+        ext = {"jpeg": "jpg"}.get(fmt, fmt)
+        mimetype = f"image/{'jpeg' if ext == 'jpg' else ext}"
+        if not ext or mimetype not in ALLOWED_IMAGE_TYPES:
+            raise ValueError("Unsupported image type")
+        width, height = image.size if image else (None, None)
+        f.seek(0)
+        return cls.register(
+            owner,
+            f,
+            ext,
+            mimetype=mimetype,
+            description=description,
+            width=width,
+            height=height,
         )
 
     @classmethod

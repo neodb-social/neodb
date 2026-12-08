@@ -50,6 +50,31 @@
     </div>
   {% endif %}
 {% endblock %}
+{% block comments_reviews_notes %}
+  <section class="solo-hidden">
+    <h5>
+      {% trans "Check-ins" %}
+      {% if request.user.is_authenticated %}
+        <small>
+          <span class="action inline">
+            <a href="#"
+               hx-get="{% url 'journal:checkin' item.uuid %}"
+               hx-target="body"
+               hx-swap="beforeend"><i class="fa-solid fa-location-dot"></i> {% trans "Check in" %}</a>
+          </span>
+        </small>
+      {% endif %}
+    </h5>
+    <div>
+      <div hx-get="{% url 'catalog:checkins' item.url_path item.uuid %}"
+           hx-trigger="intersect once"
+           hx-swap="outerHTML">
+        <i class="fa-solid fa-compact-disc fa-spin loading"></i>
+      </div>
+    </div>
+  </section>
+  {{ block.super }}
+{% endblock %}
 {% block content %}
   {% if place_events.on_now %}
     <h5>{% trans "On now" %}</h5>

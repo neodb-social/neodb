@@ -32,6 +32,18 @@ urlpatterns = [
     path("item/<str:item_uuid>/note", note_edit, name="note"),
     path("item/<str:item_uuid>/note/<str:note_uuid>", note_edit, name="note"),
     path("note/delete/<str:piece_uuid>", piece_delete, name="note_delete"),
+    path("item/<str:item_uuid>/checkin", checkin_edit, name="checkin"),
+    path(
+        "item/<str:item_uuid>/checkin/<str:checkin_uuid>",
+        checkin_edit,
+        name="checkin",
+    ),
+    path("checkin/delete/<str:piece_uuid>", piece_delete, name="checkin_delete"),
+    re_path(
+        r"^checkin/(?P<checkin_uuid>[A-Za-z0-9]{21,22})$",
+        checkin_retrieve,
+        name="checkin_retrieve",
+    ),
     re_path(
         r"^p/(?P<piece_uuid>[A-Za-z0-9]{21,22})$", piece_retrieve, name="piece_retrieve"
     ),

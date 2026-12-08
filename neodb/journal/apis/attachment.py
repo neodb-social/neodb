@@ -10,7 +10,6 @@ upload first, embed second.
 import uuid
 from datetime import datetime
 
-from django import forms
 from ninja import File, Form, Schema, Status
 from ninja.files import UploadedFile
 from ninja.pagination import paginate
@@ -18,17 +17,6 @@ from ninja.pagination import paginate
 from common.api import NOT_FOUND, OK, PageNumberPagination, Result, api
 
 from ..models import Attachment
-
-# Matches the web upload endpoint (journal.views.common) so both entry points
-# accept exactly the same files.
-ALLOWED_IMAGE_TYPES = {
-    "image/jpeg",
-    "image/png",
-    "image/gif",
-    "image/webp",
-    "image/avif",
-}
-MAX_ATTACHMENT_SIZE = 10 * 1024 * 1024  # 10MB
 
 
 class AttachmentSchema(Schema):
@@ -73,34 +61,10 @@ def upload_attachment(request, file: File[UploadedFile], description: Form[str] 
     markdown body of an article, review or collection -- the attachment is
     linked to the piece when that body is saved.
     """
-    if (file.size or 0) > MAX_ATTACHMENT_SIZE:
-        return Status(400, {"message": "File too large"})
-    # Validate by decoding rather than trusting the declared content type, and
-    # take the extension from the detected format so the stored path is
-    # meaningful even for an extension-less upload.
     try:
-        f = forms.ImageField().to_python(file)
-    except forms.ValidationError:
-        return Status(400, {"message": "Invalid image file"})
-    if f is None:
-        return Status(400, {"message": "Invalid image file"})
-    image = getattr(f, "image", None)  # set by ImageField.to_python
-    fmt = (image.format or "").lower() if image else ""
-    ext = {"jpeg": "jpg"}.get(fmt, fmt)
-    mimetype = f"image/{'jpeg' if ext == 'jpg' else ext}"
-    if not ext or mimetype not in ALLOWED_IMAGE_TYPES:
-        return Status(400, {"message": "Unsupported image type"})
-    width, height = image.size if image else (None, None)
-    f.seek(0)
-    return Attachment.register(
-        request.user.identity,
-        f,
-        ext,
-        mimetype=mimetype,
-        description=description,
-        width=width,
-        height=height,
-    )
+        return Attachment.register_image(request.user.identity, file, description)
+    except ValueError as e:
+        return Status(400, {"message": str(e)})
 
 
 @api.delete(

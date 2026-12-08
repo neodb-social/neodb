@@ -5,6 +5,7 @@ from .article import (
     article_translate,
     user_article_list,
 )
+from .checkin import checkin_edit, checkin_retrieve
 from .collection import (
     add_to_collection,
     collection_add_featured,
@@ -99,6 +100,8 @@ __all__ = [
     "article_retrieve",
     "article_translate",
     "user_article_list",
+    "checkin_edit",
+    "checkin_retrieve",
     "add_to_collection",
     "save_as_dynamic_collection",
     "collection_add_featured",
