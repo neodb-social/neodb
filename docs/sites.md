@@ -39,7 +39,7 @@ The following external sites are supported for importing catalog items.
 | StoryGraph | Book (Edition) | Yes — upload exported archive |
 | The Movie Database | Movie · TV (Show, Season, Episode) | |
 | TheTVDB | Movie · TV (Show, Season, Episode) | |
-| Wikidata | Book · Music · Movie · TV · Game · Performance · Place | |
+| Wikidata | Book · Music · Movie · TV · Game · Performance · Exhibition · Place | |
 | WorldCat | Book (Edition) | |
 | YouTube Music | Music (Album) | |
 | ypshuo 阅评说 | Book (Edition) | |

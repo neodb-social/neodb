@@ -2,6 +2,7 @@
 Tests for the WikiData site implementation
 """
 
+from datetime import date
 from unittest.mock import patch
 from urllib.parse import urlparse
 
@@ -16,6 +17,8 @@ from catalog.common.downloaders import (
 )
 from catalog.models import (
     Album,
+    Exhibition,
+    ExternalResource,
     Game,
     IdType,
     Movie,
@@ -178,6 +181,54 @@ def test_place_types():
         [WikidataTypes.THEATRE_BUILDING, WikidataTypes.THEATER_COMPANY],
     ):
         assert_entity_type_mapping("Q999981", types, People)
+
+
+def test_exhibition_types():
+    for class_id in (
+        WikidataTypes.EXHIBITION,
+        WikidataTypes.ART_EXHIBITION,
+        WikidataTypes.TEMPORARY_EXHIBITION,
+        WikidataTypes.FILM_FESTIVAL_EDITION,
+        WikidataTypes.BOOK_FAIR_EDITION,
+        WikidataTypes.FAN_CONVENTION_EDITION,
+    ):
+        assert_entity_type_mapping("Q999990", class_id, Exhibition)
+    site = site_for("Q999990")
+    assert site._exhibition_kind([WikidataTypes.FILM_FESTIVAL_EDITION]) == "festival"
+    assert site._exhibition_kind([WikidataTypes.BOOK_FAIR_EDITION]) == "fair"
+    assert site._exhibition_kind([WikidataTypes.FAN_CONVENTION_EDITION]) == (
+        "convention"
+    )
+    # a place class and the class of another model win over it
+    assert_entity_type_mapping(
+        "Q999991", [WikidataTypes.ART_EXHIBITION, WikidataTypes.MUSEUM], Place
+    )
+    assert_entity_type_mapping(
+        "Q999992", [WikidataTypes.EXHIBITION, WikidataTypes.FILM], Movie
+    )
+
+
+def test_event_series_and_subclasses_are_not_exhibitions():
+    # the yearly series: film festival, book fair, fan convention
+    for class_id in ("Q220505", "Q998672", "Q1129398"):
+        site = site_for("Q999993")
+        graph = {class_id: v1_payload(class_id)}
+        series = entity("Q999993", instance_of=[class_id])
+        with patch.object(site, "_fetch_entity_by_id", side_effect=graph.get):
+            with pytest.raises(ParseError):
+                site._determine_entity_type(series)
+    # documenta fifteen is a documenta edition, a subclass of art exhibition
+    site = site_for("Q48755880")
+    graph = {
+        "Q124312714": v1_payload(
+            "Q124312714", subclass_of=[WikidataTypes.ART_EXHIBITION]
+        ),
+        WikidataTypes.ART_EXHIBITION: v1_payload(WikidataTypes.ART_EXHIBITION),
+    }
+    documenta = entity("Q48755880", instance_of=["Q124312714"])
+    with patch.object(site, "_fetch_entity_by_id", side_effect=graph.get):
+        with pytest.raises(ParseError):
+            site._determine_entity_type(documenta)
 
 
 def test_art_museum_and_publishing_house_stays_people():
@@ -863,6 +914,67 @@ class TestWikiDataPlace:
         assert m["preferred_model"] == "Place"
         assert m["place_type"] == "cinema"
         assert content.lookup_ids[IdType.OpenStreetMap] == "node/690982176"
+
+
+class TestWikiDataExhibition:
+    @use_local_response
+    def test_scrape_art_exhibition(self):
+        # the Armory Show of 1913
+        content = WikiData(url="https://www.wikidata.org/wiki/Q688909").scrape()
+        m = content.metadata
+        assert m["preferred_model"] == "Exhibition"
+        assert m["kind"] == "exhibition"
+        assert m["opening_date"] == "1913-02-17"
+        assert m["closing_date"] == "1913-05-19"
+        urls = [r["url"] for r in m["venue"]["external_resources"]]
+        assert urls[0] == "https://www.wikidata.org/wiki/Q5168633"
+        assert all(u.startswith("https://www.wikidata.org/wiki/Q") for u in urls)
+
+    @use_local_response
+    def test_scrape_film_festival_edition(self):
+        content = WikiData(url="https://www.wikidata.org/wiki/Q119141934").scrape()
+        m = content.metadata
+        assert m["preferred_model"] == "Exhibition"
+        assert m["kind"] == "festival"
+        # an edition dated only by its year (P585) has no opening date
+        assert m["opening_date"] is None
+        assert m["venue"] == {
+            "external_resources": [{"url": "https://www.wikidata.org/wiki/Q39984"}]
+        }
+
+
+@pytest.mark.django_db(databases="__all__")
+class TestWikiDataExhibitionVenue:
+    @use_local_response
+    def test_known_place_is_linked(self):
+        armory = Place.objects.create(
+            localized_title=[{"lang": "en", "text": "69th Regiment Armory"}]
+        )
+        ExternalResource.objects.create(
+            item=armory,
+            id_type=IdType.WikiData,
+            id_value="Q5168633",
+            url="https://www.wikidata.org/wiki/Q5168633",
+        )
+        site = WikiData(url="https://www.wikidata.org/wiki/Q688909")
+        resource = site.get_resource_ready()
+        assert resource is not None
+        show = resource.item
+        assert isinstance(show, Exhibition)
+        assert show.venue_id == armory.pk
+        assert show.opening_date == date(1913, 2, 17)
+        assert show.closing_date == date(1913, 5, 19)
+
+    @use_local_response
+    def test_unknown_place_is_not_fetched(self):
+        site = WikiData(url="https://www.wikidata.org/wiki/Q119141934")
+        resource = site.get_resource_ready()
+        assert resource is not None
+        festival = resource.item
+        assert isinstance(festival, Exhibition)
+        assert festival.venue_id is None
+        assert festival.opening_date is None
+        assert not ExternalResource.objects.filter(id_value="Q39984").exists()
 
 
 class TestWikiDataPerson:

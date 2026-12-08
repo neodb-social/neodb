@@ -14,13 +14,15 @@ Wikidata does not have a fixed type system. An entity declares its types with
 `subclass of` (P279) statements. NeoDB maps a small set of well-known class QIDs
 to its own models in `WikiData.TYPE_TO_MODEL_MAP`.
 
-The classification runs in three steps:
+The classification runs in four steps:
 
 1. Match the entity's direct P31 values against the map. A priority type
    (see below) wins over statement order; otherwise the first mapped value wins.
 2. If no direct value matches, a direct P31 value that is a place class (see
    Places below) makes the entity a Place.
-3. Otherwise walk up the subclass graph level by level,
+3. If there is no place class, a direct P31 value that is an exhibition class
+   (see Exhibitions below) makes the entity an Exhibition.
+4. Otherwise walk up the subclass graph level by level,
    starting from the entity's direct P279 values and the parents of its P31
    classes. At each level, match all classes on that level against the map.
    The walk stops at the first level with a match, so the nearest mapped
@@ -32,7 +34,9 @@ flowchart TD
     B -- yes --> M[model]
     B -- no --> P{direct P31 a place class?}
     P -- yes --> PL[Place]
-    P -- no --> C[level 1: direct P279 + parents of P31 classes]
+    P -- no --> X{direct P31 an exhibition class?}
+    X -- yes --> EX[Exhibition]
+    X -- no --> C[level 1: direct P279 + parents of P31 classes]
     C --> D{any class in map?}
     D -- yes --> M
     D -- no --> E[next level: parents of previous level]
@@ -171,6 +175,35 @@ a Place; Paris carries no direct city statement at its best rank.
 Coordinates come from P625, only when the globe is Earth (Q2). The
 OpenStreetMap id comes from P402 (relation), P10689 (way) or P11693 (node), in
 that order, as `relation/7444` and the like.
+
+Exhibitions
+-----------
+
+`WikiData.EXHIBITION_CLASSES` maps exhibition classes to an exhibition kind. A
+class in it counts only as a direct P31 value, after the place classes, by the
+same rules as for places.
+
+| Wikidata class | Label | Kind |
+|---|---|---|
+| Q464980 | exhibition | exhibition |
+| Q667276 | art exhibition | exhibition |
+| Q29023906 | temporary exhibition | exhibition |
+| Q27787439 | film festival edition | festival |
+| Q107474077 | book fair edition | fair |
+| Q135656546 | fan convention edition | convention |
+
+Q220505 (film festival), Q998672 (book fair) and Q1129398 (fan convention) are
+left out. Their instances are mostly the yearly series, such as the Torino Film
+Festival (Q1441481), the Frankfurt Book Fair (Q57293) and San Diego Comic-Con
+(Q279385), and NeoDB has no model for a series. One edition of such a series
+uses the edition class instead. An edition typed with the generic Q27968055
+(recurring event edition), as San Diego Comic-Con 2013 is, is not imported.
+
+The opening date comes from P580 (start time) and the closing date from P582
+(end time), only when the day is known. Many editions carry only P585 (point
+in time) with the year, so they get no dates. P276 (location) links the venue
+only when that Wikidata item is already a place on this site; the place is
+never fetched with the exhibition.
 
 Ambiguous ancestor classes
 --------------------------
