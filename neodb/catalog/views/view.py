@@ -238,6 +238,10 @@ def retrieve(request, item_path, item_uuid):
         )
         reviews = mark.reviews
         prefetch_latest_posts(reviews)
+        Takahe.prefetch_interaction_flags(
+            [r.latest_post for r in reviews if r.latest_post],
+            request.user.identity.pk,
+        )
         my_collections = item.collections.all().filter(owner=request.user.identity)
         collection_list = (
             item.collections.all()

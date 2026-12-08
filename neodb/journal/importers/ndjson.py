@@ -688,7 +688,12 @@ class NdjsonImporter(BaseImporter):
                     .order_by("-standalone", "pk")
                     .first()
                 )
-                if existing_comment and not existing_comment.standalone:
+                if (
+                    existing_comment
+                    and not existing_comment.standalone
+                    # an archive older than the row says nothing about it now
+                    and not (updated_dt and existing_comment.edited_time > updated_dt)
+                ):
                     # the source released it from its mark since the last import
                     Comment.objects.filter(pk=existing_comment.pk).update(
                         standalone=True
