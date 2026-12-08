@@ -5,7 +5,9 @@ from typing import Any
 
 import pytest
 from django.core.files.base import ContentFile
+from django.db import connections
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from PIL import Image
 
@@ -114,6 +116,37 @@ class TestCheckinApi:
         assert response.status_code == 200
         assert not Checkin.objects.filter(pk=checkin.pk).exists()
         assert Mark(self.user.identity, self.place).shelf_type == ShelfType.COMPLETE
+
+    def test_list_query_count(self):
+        path = f"/api/me/checkin/item/{self.place.uuid}/"
+
+        def add(n: int) -> None:
+            for _ in range(n):
+                Checkin.check_in(
+                    self.user.identity,
+                    self.place,
+                    "visit",
+                    related_item=self.movie,
+                    attachments=[_photo(self.user.identity)],
+                )
+
+        def count(expected: int) -> int:
+            with (
+                CaptureQueriesContext(connections["default"]) as d,
+                CaptureQueriesContext(connections["takahe"]) as t,
+            ):
+                r = self._call("get", path)
+            assert r.status_code == 200
+            data = r.json()["data"]
+            assert len(data) == expected
+            assert all(c["post_id"] for c in data)
+            return len(d.captured_queries) + len(t.captured_queries)
+
+        add(1)
+        self._call("get", path)
+        few = count(1)
+        add(4)
+        assert count(5) == few
 
     def test_time_without_offset(self):
         response = self._call(

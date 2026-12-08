@@ -26,6 +26,7 @@ from users.models import APIdentity
 
 from ..models import MAX_CHECKIN_PHOTOS, Attachment, Checkin, Mark, Rating
 from ..models.checkin import SHOWN_CHECKIN_ATTR, UNCHANGED, PlaceChange
+from ..models.common import prefetch_latest_posts
 from .attachment import AttachmentSchema
 
 
@@ -68,8 +69,20 @@ class CheckinInSchema(Schema):
     post_to_fediverse: bool = False
 
 
+def prefetch_for_item_schema(items: list[Item]) -> None:
+    """What ItemSchema reads of items, in a fixed number of queries."""
+    if not items:
+        return
+    prefetch_related_objects(
+        items, Item.external_resources_prefetch(), Item.credits_prefetch()
+    )
+    Item.prefetch_parent_items(items)
+    Item.prefetch_edition_works(items)
+    Rating.attach_to_items(items)
+
+
 class CheckinPageNumberPagination(PageNumberPagination):
-    """Pagination that batch-loads takahe identities after slicing."""
+    """Pagination that batch-loads what CheckinSchema reads after slicing."""
 
     def paginate_queryset(
         self,
@@ -82,6 +95,11 @@ class CheckinPageNumberPagination(PageNumberPagination):
         data = val.get("data")
         if data:
             Takahe.prefetch_takahe_identities([c.owner for c in data])
+            prefetch_latest_posts(data)
+            items = [c.item for c in data] + [
+                c.related_item for c in data if c.related_item
+            ]
+            prefetch_for_item_schema(items)
         return val
 
 
@@ -104,12 +122,7 @@ def attach_places(sources: list[Any], viewer: Any) -> None:
     reads of them, in a fixed number of queries."""
     Checkin.attach_shown(sources, viewer)
     places = [c.item for s in sources if (c := getattr(s, SHOWN_CHECKIN_ATTR, None))]
-    if places:
-        prefetch_related_objects(
-            places, Item.external_resources_prefetch(), Item.credits_prefetch()
-        )
-        Item.prefetch_parent_items(places)
-        Rating.attach_to_items(places)
+    prefetch_for_item_schema(places)
 
 
 def shown_checkin(obj: Any, context: dict[str, Any] | None) -> Checkin | None:
