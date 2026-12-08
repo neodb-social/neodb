@@ -51,6 +51,32 @@
   {% endif %}
 {% endblock %}
 {% block content %}
+  {% if place_events.on_now %}
+    <h5>{% trans "On now" %}</h5>
+    {% include "_place_events.html" with events=place_events.on_now %}
+  {% endif %}
+  {% if place_events.upcoming %}
+    <h5>{% trans "Upcoming" %}</h5>
+    {% include "_place_events.html" with events=place_events.upcoming %}
+  {% endif %}
+  {% if place_events.past %}
+    <h5>{% trans "Past" %}</h5>
+    {% include "_place_events.html" with events=place_events.past %}
+    {% if place_events.past_more %}
+      <p>
+        <small>{% blocktranslate count counter=place_events.past_shown %}Only the most recent {{ counter }} is shown.{% plural %}Only the most recent {{ counter }} are shown.{% endblocktranslate %}</small>
+      </p>
+    {% endif %}
+  {% endif %}
+  {% if place_events.also_here %}
+    <h5>{% trans "Also here" %}</h5>
+    {% include "_place_events.html" with events=place_events.also_here %}
+    {% if place_events.also_here_more %}
+      <p>
+        <small>{% blocktranslate with shown=place_events.also_here_shown count counter=place_events.also_here_count %}{{ shown }} of {{ counter }} item shown.{% plural %}{{ shown }} of {{ counter }} items shown.{% endblocktranslate %}</small>
+      </p>
+    {% endif %}
+  {% endif %}
   {% with item.contained_place_list as places %}
     {% if places %}
       <h5>{% trans "Places here" %}</h5>

@@ -71,6 +71,8 @@ from ..models import (
     Item,
     ItemCategory,
     ItemCredit,
+    Place,
+    PlaceEvents,
     Podcast,
     TVEpisode,
     item_categories,
@@ -265,6 +267,9 @@ def retrieve(request, item_path, item_uuid):
             "collection_list": collection_list,
             "shelf_actions": shelf_actions,
             "shelf_statuses": shelf_statuses,
+            "place_events": (
+                PlaceEvents.for_place(item) if isinstance(item, Place) else None
+            ),
         },
     )
 

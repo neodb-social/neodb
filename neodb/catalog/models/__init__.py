@@ -55,6 +55,7 @@ from .place import (
     PlaceType,
     VenueRefSchema,
 )
+from .place_events import PlaceEvents
 from .podcast import (
     Podcast,
     PodcastEpisode,
@@ -158,6 +159,7 @@ __all__ = [
     "PlaceRefSchema",
     "PlaceSchema",
     "PlaceType",
+    "PlaceEvents",
     "VenueRefSchema",
     "Podcast",
     "PodcastEpisode",
