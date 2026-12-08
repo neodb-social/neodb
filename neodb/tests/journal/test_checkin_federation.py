@@ -247,6 +247,23 @@ class TestCheckinInbound:
         assert checkin.item_id == self.place.pk
         assert checkin.related_item_id == self.movie.pk
 
+    def test_item_seen_is_never_a_place(self):
+        other = Place.objects.create(
+            localized_title=[{"lang": "en", "text": "Another place"}]
+        )
+        # tagged with one place, at another
+        self._fetch(other, [self._piece("Checkin", self.place)])
+        # an item seen that is the place itself, or another place
+        for related in (self.place, other):
+            self._fetch(
+                self.place,
+                [self._piece("Checkin", self.place, relatedItem=related.absolute_url)],
+            )
+        checkins = list(Checkin.objects.filter(owner=self.identity))
+        assert len(checkins) == 3
+        assert all(c.item_id == self.place.pk for c in checkins)
+        assert all(c.related_item_id is None for c in checkins)
+
     def test_unreachable_place_keeps_mark(self):
         resolve = Item.get_by_ap_object
 

@@ -306,15 +306,16 @@ class Checkin(PostMediaMixin, Content):
         """The place of an inbound check-in and the item seen there.
 
         ``item`` is the item the post is tagged with. A ``withRegardTo`` place
-        other than that item makes the tagged item the one seen there.
+        other than that item makes the tagged item the one seen there. The
+        item seen is never the place, nor any other place.
         """
         place = cls._resolve_ap_item(obj.get("withRegardTo"), "Place")
         if isinstance(place, Place) and place.pk != item.pk:
-            return place, item
+            return place, None if isinstance(item, Place) else item
         if not isinstance(item, Place):
             return None, None
         related = cls._resolve_ap_item(obj.get("relatedItem"))
-        if related and related.pk == item.pk:
+        if related and (related.pk == item.pk or isinstance(related, Place)):
             related = None
         return item, related
 
