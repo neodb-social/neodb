@@ -744,6 +744,10 @@ class NdjsonImporter(BaseImporter):
             checkin.settle_import()
             # posted by the last save, when the photos are in
             checkin.save(post_when_save=False, index_when_save=False)
+            if not created and checkin.embedded:
+                # a visit posted on its own before; the post of its source
+                # tells it now
+                checkin.delete_own_posts()
             restored = self._restore_attachments(owner, data, MAX_CHECKIN_PHOTOS)
             if restored or checkin.attachment_records.exists():
                 checkin.attachment_records.set(restored)

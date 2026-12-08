@@ -341,6 +341,41 @@ class TestLinkedCheckinExportImport:
         old_member = Mark(user3.identity, self.movie).shelfmember
         assert old_member and old_member.latest_post is not None
 
+    def test_ndjson_reimport_links_a_standalone_visit(self):
+        exporter = NdjsonExporter.create(user=self.user1)
+        exporter.run()
+        path = exporter.local_path()
+        with zipfile.ZipFile(path) as zf:
+            names = zf.namelist()
+            files = {n: zf.read(n).decode() for n in names}
+        lines = files["journal.ndjson"].splitlines()
+        old = []
+        for line in lines:
+            r = json.loads(line)
+            if r.get("type") == "Checkin":
+                r.pop("source")
+            old.append(json.dumps(r))
+        old_path = str(self.tmp_path / "standalone.zip")
+        with zipfile.ZipFile(old_path, "w") as zf:
+            for n in names:
+                zf.writestr(n, files[n])
+            zf.writestr("journal.ndjson", "\n".join(old) + "\n")
+        user = User.register(email="lnre@test.com", username="lnre")
+        NdjsonImporter.create(user=user, file=old_path, visibility=0).run()
+        standalone = self._linked(user)
+        own_post = standalone.latest_post
+        assert standalone.source_id is None and own_post is not None
+        # the newer archive links the visit to the mark
+        Checkin.objects.filter(pk=standalone.pk).update(edited_time=self.dt)
+        importer = NdjsonImporter.create(user=user, file=path, visibility=0)
+        importer.run()
+        assert importer.metadata["failed"] == 0
+        checkin = self._linked(user)
+        member = Mark(user.identity, self.movie).shelfmember
+        assert member and checkin.source_piece == member and checkin.embedded
+        assert own_post.pk not in checkin.all_post_ids
+        assert checkin.latest_post == member.latest_post
+
     def _two_current(self, fmt: str) -> str:
         """An archive with a second current visit of the mark, a month later."""
         later = "2021-04-01T10:00:00+00:00"
