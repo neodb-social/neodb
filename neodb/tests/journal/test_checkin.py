@@ -1,5 +1,6 @@
 from datetime import timedelta
 from io import BytesIO
+from types import SimpleNamespace
 
 import pytest
 from django.core.files.base import ContentFile
@@ -17,6 +18,8 @@ from journal.models import (
     update_journal_for_merged_item,
 )
 from journal.models.utils import cleanup_deleted_post, remove_data_by_identity
+import mastodon.models.mastodon as mastodon_module
+from mastodon.models import BlueskyAccount, MastodonAccount, ThreadsAccount
 from takahe.models import Post
 from users.models import User
 
@@ -202,6 +205,53 @@ class TestCheckin:
         assert doc["item_id"] == [self.place.pk, self.movie.pk]
         assert doc["item_class"] == ["Place", "Movie"]
         assert doc["content"] == ["Front row"]
+
+    def test_crosspost(self, monkeypatch):
+        self.user.preference.mastodon_repost_mode = 1
+        self.user.preference.save(update_fields=["mastodon_repost_mode"])
+        MastodonAccount.objects.create(
+            handle="checkin@mast.social", user=self.user, domain="mast.social", uid="1"
+        )
+        ThreadsAccount.objects.create(
+            handle="checkin", user=self.user, domain="threads.net", uid="2"
+        )
+        BlueskyAccount.objects.create(
+            handle="checkin.bsky.social", user=self.user, domain="bsky.social", uid="3"
+        )
+        toots: list[str] = []
+        calls: dict[str, dict] = {}
+
+        def toot(domain, token, content, *args, **kwargs):
+            toots.append(content)
+            return SimpleNamespace(
+                status_code=200, json=lambda: {"id": "9", "url": "u"}
+            )
+
+        def recorder(platform: str):
+            def post(account, **kwargs):
+                calls[platform] = kwargs
+                return {"id": platform}
+
+            return post
+
+        monkeypatch.setattr(mastodon_module, "post_toot2", toot)
+        monkeypatch.setattr(ThreadsAccount, "post", recorder("threads"))
+        monkeypatch.setattr(BlueskyAccount, "post", recorder("bluesky"))
+        checkin = Checkin.check_in(
+            self.identity, self.place, "Front row", attachments=[_photo(self.identity)]
+        )
+        checkin._sync_to_social_accounts(0)
+        assert toots and toots[0].startswith("checked in at Le Grand Rex\n")
+        assert self.place.absolute_url in toots[0]
+        assert "Front row" in toots[0]
+        for platform in ("threads", "bluesky"):
+            params = calls[platform]
+            assert params["content"].startswith("checked in at ##obj##")
+            assert params["obj"] == self.place
+            assert len(params["attachments"]) == 1
+        checkin = Checkin.objects.get(pk=checkin.pk)
+        assert checkin.metadata["mastodon_id"] == "9"
+        assert checkin.metadata["threads_id"] == "threads"
 
     def test_merge(self):
         checkin = Checkin.check_in(
