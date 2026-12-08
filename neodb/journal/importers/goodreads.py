@@ -179,12 +179,23 @@ class GoodreadsImporter(Task):
                 if is_downgrade:
                     self.progress(0)
                     continue
+                review_title = _("a review of {item_title}").format(
+                    item_title=item.title or row["Title"]
+                )
+                existing_review = (
+                    Review.find_imported(
+                        item, self.user.identity, review_title, long_review
+                    )
+                    if long_review
+                    else None
+                )
                 if mark.shelf_type == shelf_type:
-                    existing_review = Review.objects.filter(
-                        owner=self.user.identity, item=item
-                    ).first()
                     review_body = existing_review.body if existing_review else None
-                    if comment == mark.comment_text and long_review == review_body:
+                    if (
+                        comment == mark.comment_text
+                        and long_review == review_body
+                        and rating in (None, mark.rating_grade)
+                    ):
                         self.progress(0)
                         continue
 
@@ -196,15 +207,15 @@ class GoodreadsImporter(Task):
                     created_time=dt or timezone.now(),
                 )
                 if long_review:
-                    item_title = item.title or row["Title"]
-                    title = _("a review of {item_title}").format(item_title=item_title)
                     Review.update_item_review(
                         item,
                         self.user.identity,
-                        title,
+                        review_title,
                         long_review,
                         visibility,
                         dt or timezone.now(),
+                        review=existing_review,
+                        create=existing_review is None,
                     )
                 self.progress(1)
 

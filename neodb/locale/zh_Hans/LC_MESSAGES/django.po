@@ -1403,8 +1403,12 @@ msgstr "添加笔记"
 msgid "Edit"
 msgstr "编辑"
 
-#: catalog/templates/_item_user_pieces.html:136
+#: journal/wrapped/text.py:492
 msgid "My review"
+msgstr "我的评论"
+
+#: catalog/templates/_item_user_pieces.html:136
+msgid "My reviews"
 msgstr "我的评论"
 
 #: catalog/templates/_item_user_pieces.html:170
@@ -12609,3 +12613,7 @@ msgstr "将过去的帖文设为私密"
 #: users/templates/users/data.html:98
 msgid "Posts are deleted from other servers and removed from the timelines of your followers; you can still see them. Marks, reviews, collections and notes become private too, unless they have a newer post. Copies posted to your linked accounts are not deleted. You cannot undo this: if you make something public again, it is published as a new post."
 msgstr "帖文将从其他服务器删除，并从你的关注者的时间线中移除，你自己仍可看到。标记、评论、收藏单和笔记也会设为私密，除非它们有更新的帖文。发布到关联账号的副本不会被删除。此操作不可撤销：如果再次设为公开，将作为新帖文发布。"
+
+#: journal/templates/review_edit.html:48
+msgid "You already reviewed this item. This will be a new review. To change an earlier one, open it:"
+msgstr "你已经评论过这个条目。这将是一篇新的评论。要修改之前的评论，请打开："

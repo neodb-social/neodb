@@ -49,7 +49,6 @@ class Review(Content):
     post_when_save = True
     index_when_save = True
     webhook_event = "review"
-    dedupe_content_fields = ("title", "body")
     title = models.CharField(max_length=500, blank=False, null=False)
     body = models.TextField()
 
@@ -133,12 +132,19 @@ class Review(Content):
     def update_by_ap_object(cls, owner, item, obj, post, crosspost=None):
         if post.local:  # ignore local user updating their post via Mastodon API
             return
-        p = cls.dedupe_newest(owner, item)
+        p = cls.match_ap_object(owner, item, obj, post.id)
         updated = obj.get("updated") or obj["published"]
         if p and p.edited_time >= datetime.fromisoformat(updated):
             # incoming ap object is not newer than what we have; still
             # link the post in case it replaces a pruned one
             p.relink_post_id(post.id)
+            if p.remote_id is None:
+                # adopt a legacy row, so that another review of the item
+                # from this peer does not match it again
+                cls.objects.filter(pk=p.pk, remote_id__isnull=True).update(
+                    remote_id=obj["id"]
+                )
+                p.remote_id = obj["id"]
             return p
         content = (
             obj["content"]
@@ -270,6 +276,33 @@ class Review(Content):
         return Rating.get_item_rating(self.item, self.owner)
 
     @classmethod
+    def newest_for_item(cls, item: Item, owner: APIdentity) -> "Review | None":
+        """The review that item-keyed callers act on when there are several."""
+        return (
+            cls.objects.filter(owner=owner, item=item)
+            .order_by("-created_time", "-pk")
+            .first()
+        )
+
+    @classmethod
+    def find_imported(
+        cls, item: Item, owner: APIdentity, title: str, body: str | None
+    ) -> "Review | None":
+        """The review an earlier import wrote: same body, else same title.
+
+        An importer updates this one and leaves the owner's other reviews
+        of the item alone; with no match it adds a review. The body goes
+        first: importers give every review of an item one generated title,
+        so the title alone may be a review written here later.
+        """
+        reviews = cls.objects.filter(owner=owner, item=item).order_by(
+            "-created_time", "-pk"
+        )
+        return (reviews.filter(body=body).first() if body else None) or (
+            reviews.filter(title=title).first()
+        )
+
+    @classmethod
     def update_item_review(
         cls,
         item: Item,
@@ -281,8 +314,18 @@ class Review(Content):
         share_to_mastodon: bool = False,
         application_id: int | None = None,
         language: str | None = None,
+        review: "Review | None" = None,
+        create: bool = False,
     ):
-        review = Review.objects.filter(owner=owner, item=item).first()
+        """Write one review of ``item`` by ``owner``.
+
+        An owner may hold several reviews of an item. ``review`` names the
+        one to change and ``create`` always adds a new one; with neither,
+        the newest is changed and the first is created, so importers and
+        item-keyed API clients stay idempotent.
+        """
+        if review is None and not create:
+            review = cls.newest_for_item(item, owner)
         if title is None:
             # title=None signals deletion: drop the existing review if any,
             # otherwise no-op (e.g. deleting an item that was never reviewed,

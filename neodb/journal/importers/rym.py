@@ -441,14 +441,21 @@ class RymImporter(Task):
         )
         if long_review:
             item_title = item.display_title or title
+            review_title = (row.get("Review Title") or "").strip() or _(
+                "a review of {item_title}"
+            ).format(item_title=item_title)
+            existing_review = Review.find_imported(
+                item, owner, review_title, long_review
+            )
             Review.update_item_review(
                 item,
                 owner,
-                (row.get("Review Title") or "").strip()
-                or _("a review of {item_title}").format(item_title=item_title),
+                review_title,
                 long_review,
                 visibility,
                 collect_dt,
+                review=existing_review,
+                create=existing_review is None,
             )
         self.progress(processed=1, imported=1)
 

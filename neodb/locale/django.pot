@@ -1406,8 +1406,12 @@ msgstr ""
 msgid "Edit"
 msgstr ""
 
-#: catalog/templates/_item_user_pieces.html:136
+#: journal/wrapped/text.py:492
 msgid "My review"
+msgstr ""
+
+#: catalog/templates/_item_user_pieces.html:136
+msgid "My reviews"
 msgstr ""
 
 #: catalog/templates/_item_user_pieces.html:170
@@ -12556,4 +12560,8 @@ msgstr ""
 
 #: users/templates/users/data.html:98
 msgid "Posts are deleted from other servers and removed from the timelines of your followers; you can still see them. Marks, reviews, collections and notes become private too, unless they have a newer post. Copies posted to your linked accounts are not deleted. You cannot undo this: if you make something public again, it is published as a new post."
+msgstr ""
+
+#: journal/templates/review_edit.html:48
+msgid "You already reviewed this item. This will be a new review. To change an earlier one, open it:"
 msgstr ""

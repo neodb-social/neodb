@@ -263,3 +263,68 @@ def test_review_edit_saves_to_the_reviews_own_item(writer):
     review.refresh_from_db()
     assert (review.item_id, review.title) == (book.pk, "Revised")
     assert not Review.objects.filter(item=other_book).exists()
+    # the post is about the review's own item too
+    post = review.latest_post
+    assert post is not None and post.type_data is not None
+    assert post.type_data["object"]["relatedWith"][0]["withRegardTo"] == (
+        book.absolute_url
+    )
+
+
+def test_second_review_keeps_the_first(writer):
+    user, book, client = writer
+    first = Review.update_item_review(book, user.identity, "First", "One")
+    assert first is not None
+    url = reverse("journal:review_create", args=[book.uuid])
+    response = client.get(url)
+    document = html.fromstring(response.content)
+    # the page says a new review is added and links the earlier one
+    assert document.xpath(f'//a[@href="{first.edit_url}"][.="First"]')
+    data = {"item": book.pk, "title": "Second", "body": "Two", "visibility": "0"}
+    assert client.post(url, data).status_code == 302
+    reviews = Review.objects.filter(owner=user.identity, item=book)
+    assert {(r.title, r.body) for r in reviews} == {("First", "One"), ("Second", "Two")}
+    assert [r.title for r in Mark(user.identity, book).reviews] == ["Second", "First"]
+    assert Mark(user.identity, book).review == Mark(user.identity, book).reviews[0]
+
+
+def test_review_edit_changes_only_the_named_review(writer):
+    user, book, client = writer
+    first = Review.update_item_review(book, user.identity, "First", "One")
+    second = Review.update_item_review(
+        book, user.identity, "Second", "Two", create=True
+    )
+    assert first is not None and second is not None
+    # the edit page of a review does not offer the others as "earlier"
+    assert not client.get(first.edit_url).context["other_reviews"]
+    data = {"item": book.pk, "title": "First again", "body": "x", "visibility": "0"}
+    assert client.post(first.edit_url, data).status_code == 302
+    first.refresh_from_db()
+    second.refresh_from_db()
+    assert (first.title, first.body) == ("First again", "x")
+    assert (second.title, second.body) == ("Second", "Two")
+    assert client.post(first.delete_url).status_code == 302
+    assert list(Review.objects.filter(owner=user.identity, item=book)) == [second]
+
+
+def test_item_page_and_review_list_show_every_review(writer):
+    user, book, client = writer
+    first = Review.update_item_review(book, user.identity, "First", "One")
+    second = Review.update_item_review(
+        book, user.identity, "Second", "Two", create=True
+    )
+    assert first is not None and second is not None
+    document = html.fromstring(client.get(book.url).content)
+    for review in (first, second):
+        assert document.xpath(f'//a[@href="{review.edit_url}"]')
+        assert document.xpath(f'//a[@href="{review.url}"][.="{review.title}"]')
+    # adding one more stays possible
+    create_url = reverse("journal:review_create", args=[book.uuid])
+    assert document.xpath(f'//a[@href="{create_url}"]')
+    listing = html.fromstring(
+        client.get(
+            reverse("journal:user_review_list", args=[user.username, "book"])
+        ).content
+    )
+    for review in (first, second):
+        assert len(listing.xpath(f'//a[@href="{review.url}"]')) == 1
