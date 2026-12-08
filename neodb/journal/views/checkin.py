@@ -1,7 +1,12 @@
+import json
+import logging
+from typing import Any
+
+from asgiref.sync import async_to_sync
 from django import forms
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import BadRequest
-from django.http import Http404, HttpResponse, HttpResponseRedirect
+from django.http import Http404, HttpResponse, HttpResponseRedirect, QueryDict
 from django.shortcuts import get_object_or_404, render
 from django.utils import timezone
 from django.utils.translation import gettext as _
@@ -10,7 +15,10 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_http_methods
 from django.views.decorators.vary import vary_on_headers
 
-from catalog.models import Item, Place
+from catalog.common.sites import SiteManager
+from catalog.models import Item, ItemCategory, Place
+from catalog.search import get_fetch_lock, suggest_items
+from catalog.sites.osm import OpenStreetMap, nominatim_url, photon_url
 from common.activitypub import activitypub_media_type, journal_ap_response
 from common.sentry import record_activity
 from common.utils import AuthedHttpRequest, get_uuid_or_404
@@ -18,8 +26,14 @@ from common.validators import get_safe_referer_url
 from takahe.auth import resolve_signed_viewer
 
 from ..forms import VISIBILITY_WIDGET_ATTRS, PostLanguageField, post_language_initial
-from ..models import MAX_CHECKIN_PHOTOS, Attachment, Checkin
+from ..models import MAX_CHECKIN_PHOTOS, Attachment, Checkin, Piece
+from ..models.checkin import UNCHANGED, PlaceChange
 from ..models.common import VisibilityType
+
+logger = logging.getLogger(__name__)
+
+PLACE_QUERY_MAX = 100
+PLACE_SEARCH_OSM_SIZE = 8
 
 
 class CheckinForm(forms.Form):
@@ -160,3 +174,101 @@ def checkin_retrieve(request, checkin_uuid: str) -> HttpResponse:
     if request.method == "HEAD":
         return HttpResponse()
     return render(request, "checkin.html", {"checkin": checkin, "item": checkin.item})
+
+
+def place_from_post(data: QueryDict) -> tuple[PlaceChange, bool | None]:
+    """The "Where" of a mark or review form. A form without the field, as a
+    quick mark from a card, keeps the place."""
+    if not data.get("place_shown"):
+        return UNCHANGED, None
+    uuid = data.get("place", "").strip()
+    if not uuid:
+        return None, None
+    place = Item.get_by_url(uuid, resolve_merge=True)
+    if not isinstance(place, Place) or place.is_deleted:
+        raise BadRequest(_("Invalid parameter"))
+    return place, bool(data.get("place_private"))
+
+
+def place_picker_context(source: Piece | None, item: Item) -> dict[str, Any]:
+    """What the "Where" field of a mark or review shows; nothing for a place."""
+    if isinstance(item, Place):
+        return {"place_picker": False}
+    checkin = Checkin.current_for(source) if source and source.pk else None
+    return {
+        "place_picker": True,
+        "place": checkin.place if checkin else None,
+        "place_private": bool(
+            checkin and source and checkin.visibility > source.visibility
+        ),
+    }
+
+
+def _can_search_osm() -> bool:
+    # a pick reads the place from Nominatim
+    return bool(photon_url() and nominatim_url())
+
+
+@login_required
+@require_http_methods(["GET"])
+def place_search(request: AuthedHttpRequest) -> HttpResponse:
+    """Places for the "Where" field: local ones as the user types, and
+    OpenStreetMap ones only when asked for."""
+    q = request.GET.get("q", "").strip()[:PLACE_QUERY_MAX]
+    if not q:
+        return HttpResponse("")
+    osm = bool(request.GET.get("osm")) and _can_search_osm()
+    places: list[dict[str, str]] = []
+    osm_results = []
+    if osm:
+        osm_results = async_to_sync(OpenStreetMap.search_task)(
+            q, 1, ItemCategory.Place.value, PLACE_SEARCH_OSM_SIZE
+        )
+    else:
+        places = [
+            {"uuid": s.url.rsplit("/", 1)[-1], "title": s.title, "alt": s.alt_title}
+            for s in suggest_items(q, [ItemCategory.Place])
+        ]
+    return render(
+        request,
+        "_place_search.html",
+        {
+            "q": q,
+            "places": places,
+            "osm": osm,
+            "osm_results": osm_results,
+            "can_search_osm": _can_search_osm() and not osm,
+        },
+    )
+
+
+@login_required
+@require_http_methods(["POST"])
+def place_pick(request: AuthedHttpRequest) -> HttpResponse:
+    """Import an OpenStreetMap place for the "Where" field, then tell the
+    field which place it is."""
+    site = SiteManager.get_site_by_url(request.POST.get("url", ""))
+    if not isinstance(site, OpenStreetMap):
+        raise BadRequest(_("Invalid parameter"))
+    item = site.get_item()
+    if item is None:
+        if not get_fetch_lock(request.user, site.url):
+            return _place_pick_error(request, _("Please try again later."))
+        try:
+            site.get_resource_ready()
+        except Exception as e:
+            logger.warning(f"unable to import place {site.url}: {e}")
+        item = site.get_item()
+    if item and item.merged_to_item:
+        item = item.merged_to_item
+    if not isinstance(item, Place) or item.is_deleted:
+        return _place_pick_error(request, _("Unable to import the place."))
+    response = HttpResponse("")
+    response["HX-Trigger"] = json.dumps(
+        {"placePicked": {"uuid": item.uuid, "title": item.display_title}}
+    )
+    return response
+
+
+def _place_pick_error(request: AuthedHttpRequest, msg: str) -> HttpResponse:
+    return render(request, "_place_search.html", {"error": msg})

@@ -1,5 +1,9 @@
 from django import template
+from django.utils.html import format_html
+from django.utils.safestring import SafeString
+from django.utils.translation import gettext as _
 
+from journal.models import Checkin, Piece
 from journal.models.mark import Mark
 from takahe.utils import Takahe
 
@@ -70,3 +74,21 @@ def post_vote_info(context, post):
     user = context["request"].user
     identity_pk = user.identity.pk if user and user.is_authenticated else None
     return Takahe.get_poll_info(post, identity_pk)
+
+
+@register.simple_tag(takes_context=True)
+def shown_place(context, source: Piece | None) -> Checkin | None:
+    """The visit of a mark or review, if the viewer may see it."""
+    request = context.get("request")
+    return Checkin.shown_for(source, request.user if request else None)
+
+
+@register.simple_tag
+def place_phrase(checkin: Checkin) -> SafeString:
+    """ "at <place>", with a link to the place."""
+    link = format_html(
+        '<a href="{}">{}</a>', checkin.item.url, checkin.item.display_title
+    )
+    return format_html(
+        '<span class="mark-place">{}</span>', format_html(_("at {place}"), place=link)
+    )

@@ -9,6 +9,10 @@
         <span class="mark-status">{{ mark.status_label|capfirst }}</span>
         {% if mark.rating_grade %}{{ mark.rating_grade|rating_star }}{% endif %}
         <span class="mark-date">{{ mark.created_time|date }}</span>
+        {% shown_place mark.shelfmember as visit %}
+        {% if visit %}
+          {% place_phrase visit %}
+        {% endif %}
         <div class="action">{% include "action_open_post.html" with post=mark.shelfmember.latest_post %}</div>
       </div>
       {% if mark.comment.html %}<div class="mark-comment">{{ mark.comment.html|safe }}</div>{% endif %}

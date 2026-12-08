@@ -434,11 +434,12 @@ def _prefetch_mark_list(members: list["ShelfMember"], user) -> None:
     """Batch-prefetch latest_post, comments, and interaction flags for mark_list."""
     if not members:
         return
-    from journal.models import Comment, Mark, Rating
+    from journal.models import Checkin, Comment, Mark, Rating
     from journal.models.common import prefetch_latest_posts
 
     # Prefetch latest_post for ShelfMembers
     prefetch_latest_posts(members)
+    Checkin.attach_shown(members, user)
     # Batch-fetch Comments for all (owner, item) pairs
     pairs = [(m.owner_id, m.item_id) for m in members]
 

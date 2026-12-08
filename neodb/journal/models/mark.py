@@ -299,6 +299,12 @@ class Mark:
             if m.review:
                 pieces_to_prefetch.append(m.review)
         prefetch_latest_posts(pieces_to_prefetch)
+        # each of these passed the visibility filter, so with no viewer a
+        # place its post tells about is as visible as it
+        Checkin.attach_shown(
+            [p for p in pieces_to_prefetch if not isinstance(p, Comment)],
+            viewing_user,
+        )
         return marks
 
     @classmethod

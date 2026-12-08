@@ -225,6 +225,9 @@ class Checkin(PostMediaMixin, Content):
         r = super().delete(*args, **kwargs)
         if source is not None:
             source.update_index()
+            # the page of a review tells where; its conditional GET must not
+            # keep the place
+            type(source).objects.filter(pk=source.pk).update(edited_time=timezone.now())
         return r
 
     @property
