@@ -263,6 +263,12 @@ def test_review_edit_saves_to_the_reviews_own_item(writer):
     review.refresh_from_db()
     assert (review.item_id, review.title) == (book.pk, "Revised")
     assert not Review.objects.filter(item=other_book).exists()
+    # the post is about the review's own item too
+    post = review.latest_post
+    assert post is not None and post.type_data is not None
+    assert post.type_data["object"]["relatedWith"][0]["withRegardTo"] == (
+        book.absolute_url
+    )
 
 
 def test_second_review_keeps_the_first(writer):

@@ -1406,6 +1406,10 @@ msgstr ""
 msgid "Edit"
 msgstr ""
 
+#: journal/wrapped/text.py:492
+msgid "My review"
+msgstr ""
+
 #: catalog/templates/_item_user_pieces.html:136
 msgid "My reviews"
 msgstr ""
@@ -12467,6 +12471,95 @@ msgstr[1] ""
 
 #: journal/templates/search_results_collections.html:29
 msgid "No collections matching your search query."
+msgstr ""
+
+#: journal/jobs/make_private.py:101
+msgid "Starting."
+msgstr ""
+
+#: journal/jobs/make_private.py:137
+msgid "Failed. Try again later."
+msgstr ""
+
+#: journal/jobs/make_private.py:170
+msgid "Waiting for other servers to receive earlier changes."
+msgstr ""
+
+#: journal/jobs/make_private.py:190
+#, python-brace-format
+msgid "Done. Posts made private: {posts}. Marks, reviews, collections and notes made private: {pieces}."
+msgstr ""
+
+#: journal/jobs/make_private.py:194
+#, python-brace-format
+msgid "Posts still being sent at that time and left as they are: {skipped}. Try again later."
+msgstr ""
+
+#: journal/jobs/make_private.py:199
+#, python-brace-format
+msgid "Checked {processed} of {total} marks, reviews, collections and notes. Posts made private: {posts}."
+msgstr ""
+
+#: journal/jobs/make_private.py:203
+#, python-brace-format
+msgid "Checked {processed} of {total} posts. Posts made private: {posts}."
+msgstr ""
+
+#: journal/templates/action_make_private_post.html:4
+msgid "Made private"
+msgstr ""
+
+#: journal/templates/action_make_private_post.html:9
+msgid "This post is still being sent to other servers. Try again in a minute."
+msgstr ""
+
+#: journal/templates/action_make_private_post.html:12
+msgid "Make this post private, together with the mark, review or collection it belongs to? Its posts are removed from other servers and from the timelines of your followers, and copies posted to your linked accounts are deleted, except those on Threads. You cannot undo this: if you make it public again, it is published as a new post."
+msgstr ""
+
+#: journal/templates/action_make_private_post.html:12
+msgid "Make this post private? It is removed from other servers and from the timelines of your followers, and boosts of it are undone. You cannot undo this."
+msgstr ""
+
+#: journal/templates/action_make_private_post.html:13
+#: users/templates/users/_make_private_section.html:22
+msgid "Make private"
+msgstr ""
+
+#: users/templates/users/_make_private_section.html:8
+msgid "Stop making posts private? Posts already made private stay private."
+msgstr ""
+
+#: users/templates/users/_make_private_section.html:9
+msgid "Stop"
+msgstr ""
+
+#: users/templates/users/_make_private_section.html:14
+msgid "Make these posts private? You cannot undo this."
+msgstr ""
+
+#: users/templates/users/_make_private_section.html:17
+msgid "Posts to make private"
+msgstr ""
+
+#: users/templates/users/_make_private_section.html:18
+msgid "Posts older than 3 months"
+msgstr ""
+
+#: users/templates/users/_make_private_section.html:19
+msgid "Posts older than 1 year"
+msgstr ""
+
+#: users/templates/users/_make_private_section.html:20
+msgid "All posts"
+msgstr ""
+
+#: users/templates/users/data.html:96
+msgid "Make past posts private"
+msgstr ""
+
+#: users/templates/users/data.html:98
+msgid "Posts are deleted from other servers and removed from the timelines of your followers; you can still see them. Marks, reviews, collections and notes become private too, unless they have a newer post. Copies posted to your linked accounts are not deleted. You cannot undo this: if you make something public again, it is published as a new post."
 msgstr ""
 
 #: journal/templates/review_edit.html:48

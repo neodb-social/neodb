@@ -1,3 +1,4 @@
+import csv
 import os
 
 import pytest
@@ -84,6 +85,34 @@ class TestGoodreadsImporter:
         assert {r.pk for r in reviews} == {imported.pk, own.pk}
         own.refresh_from_db()
         assert (own.title, own.body) == ("My second take", "written here")
+
+    def test_reimport_applies_a_changed_rating_when_the_row_has_no_review(
+        self, tmp_path
+    ):
+        mark = Mark(self.identity, self.book_1001)
+        mark.update(ShelfType.COMPLETE, None, 4, [], 0)
+        Review.update_item_review(
+            self.book_1001, self.identity, "Written here", "body", create=True
+        )
+        row = {
+            "Book Id": "1001",
+            "Title": "Book 1001",
+            "ISBN": "",
+            "ISBN13": "",
+            "My Rating": "5",
+            "Exclusive Shelf": "read",
+            "Bookshelves": "",
+            "My Review": "",
+            "Date Read": "",
+            "Date Added": "2024/01/01",
+        }
+        path = str(tmp_path / "rating.csv")
+        with open(path, "w", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=list(row))
+            writer.writeheader()
+            writer.writerow(row)
+        GoodreadsImporter.create(self.user, visibility=0, file=path).run()
+        assert Mark(self.identity, self.book_1001).rating_grade == 10
 
     @use_local_response
     def test_import_csv(self):

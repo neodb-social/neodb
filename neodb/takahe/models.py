@@ -1689,7 +1689,18 @@ class Post(models.Model):
         post_type: str | None = None,
         content_is_html: bool = False,
     ):
-        with transaction.atomic():
+        with transaction.atomic(using="takahe"):
+            # a narrowing committed since this post was loaded must survive
+            self.refresh_from_db(
+                fields=[
+                    "visibility",
+                    "state",
+                    "state_changed",
+                    "state_next_attempt",
+                    "state_locked_until",
+                ],
+                from_queryset=Post.objects.select_for_update(),
+            )
             # Strip all HTML and apply linebreaks filter to plain text
             parser = FediverseHtmlParser(
                 content if content_is_html else linebreaks_filter(content),
@@ -1735,6 +1746,9 @@ class Post(models.Model):
                 attachment.name = attrs.description
                 attachment.save()
 
+            # the pending retraction must still send its Delete
+            if self.state == "made_private":
+                return
             self.state = "edited"
             self.state_changed = timezone.now()
             self.state_next_attempt = None
@@ -1789,7 +1803,8 @@ class Post(models.Model):
             .count(),
         }
         if save:
-            self.save()
+            # a copy loaded before a concurrent narrowing must not undo it
+            self.save(update_fields=["stats", "updated"])
 
     def calculate_type_data(self, save=True):
         """
@@ -1814,7 +1829,7 @@ class Post(models.Model):
                     value=option["name"][:50],
                 ).count()
         if save:
-            self.save()
+            self.save(update_fields=["type_data", "updated"])
 
     @cached_property
     def converted_preview_card(self):
@@ -2220,6 +2235,7 @@ class FanOut(models.Model):
 
     state = models.CharField(max_length=100, default="outdated")
     state_changed = models.DateTimeField(auto_now_add=True)
+    state_next_attempt = models.DateTimeField(blank=True, null=True)
 
     # The target user; shared-inbox delivery deduplicates other users there.
     identity = models.ForeignKey(

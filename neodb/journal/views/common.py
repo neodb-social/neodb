@@ -295,7 +295,7 @@ def render_list(
             if isinstance(m, Review):
                 # an item may be reviewed several times; each row shows its own
                 mark = copy(mark)
-                mark.review = m
+                mark.review = next((r for r in mark.reviews if r.pk == m.pk), m)
             m.__dict__["mark"] = mark
     shelf_labels = (
         ShelfManager.get_labels_for_category(item_category) if item_category else []

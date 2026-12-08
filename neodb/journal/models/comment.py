@@ -12,7 +12,7 @@ from catalog.models import Item
 from takahe.utils import Takahe
 from users.models import APIdentity
 
-from .common import Content
+from .common import Content, Piece
 from .rating import Rating
 from .renderers import (
     render_post_with_macro,
@@ -286,6 +286,9 @@ class Comment(Content):
         if self.standalone:
             return None
         return ShelfMember.objects.filter(owner=self.owner, item=self.item).first()
+
+    def private_root(self) -> Piece:
+        return self.sibling_shelfmember or self
 
     def update_index(self):
         # a comment with a sibling mark indexes within the mark's doc;

@@ -191,7 +191,11 @@ class GoodreadsImporter(Task):
                 )
                 if mark.shelf_type == shelf_type:
                     review_body = existing_review.body if existing_review else None
-                    if comment == mark.comment_text and long_review == review_body:
+                    if (
+                        comment == mark.comment_text
+                        and long_review == review_body
+                        and rating in (None, mark.rating_grade)
+                    ):
                         self.progress(0)
                         continue
 

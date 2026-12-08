@@ -157,6 +157,9 @@ def review_edit(request: AuthedHttpRequest, item_uuid, review_uuid=None):
             if form.cleaned_data.get("leading_space"):
                 body = convert_leading_space_in_md(body)
             body = sanitize_md_images(body)
+            if review:
+                # the posted item must not move the review, nor its post
+                review.item = item
             review = Review.update_item_review(
                 item,
                 request.user.identity,

@@ -138,6 +138,13 @@ class Review(Content):
             # incoming ap object is not newer than what we have; still
             # link the post in case it replaces a pruned one
             p.relink_post_id(post.id)
+            if p.remote_id is None:
+                # adopt a legacy row, so that another review of the item
+                # from this peer does not match it again
+                cls.objects.filter(pk=p.pk, remote_id__isnull=True).update(
+                    remote_id=obj["id"]
+                )
+                p.remote_id = obj["id"]
             return p
         content = (
             obj["content"]

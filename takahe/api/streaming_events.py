@@ -66,18 +66,22 @@ def publish(name: str, message: dict) -> None:
     publish_many([(name, message)])
 
 
-def publish_post(post: "Post", event: str) -> None:
+def publish_post(post: "Post", event: str, retracted: bool = False) -> None:
+    """``retracted`` sends a delete for a post narrowed to its author: it is
+    routed as if still public, and the author's own streams keep it."""
     if not streaming_enabled():
         return
     message = {"kind": "post", "id": post.pk, "event": event}
     messages = [("posts", message)]
     if event == "delete":
+        from activities.models import Post
+
         parent = post.in_reply_to_post() if post.in_reply_to else None
         message.update(
             author=post.author_id,
             domain=post.author.domain_id,
             local=post.local,
-            visibility=post.visibility,
+            visibility=Post.Visibilities.public if retracted else post.visibility,
             tags=post.hashtags or [],
             media=post.attachments.exists(),
             reply=bool(post.in_reply_to),
@@ -93,10 +97,12 @@ def publish_post(post: "Post", event: str) -> None:
             .values_list("identity_id", "subject_post_interaction_id")
             .iterator()
         ):
+            if retracted and identity_id == post.author_id:
+                continue
             ids = recipients.setdefault(identity_id, {str(post.pk)})
             if boost_id:
                 ids.add(str(boost_id))
-        if post.local:
+        if post.local and not retracted:
             recipients.setdefault(post.author_id, {str(post.pk)})
         for identity_id, ids in recipients.items():
             payload = (

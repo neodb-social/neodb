@@ -191,6 +191,16 @@ class TimelineService:
                 interactions__type=PostInteraction.Types.like,
                 interactions__state__in=PostInteractionStates.group_active(),
             )
+            # a post made private after the like
+            .exclude(
+                models.Q(visibility=Post.Visibilities.mentioned)
+                & ~models.Q(author=self.identity)
+                & ~models.Exists(
+                    Post.mentions.through.objects.filter(
+                        post_id=models.OuterRef("id"), identity=self.identity
+                    )
+                )
+            )
             .order_by("-id")
         )
 
