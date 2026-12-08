@@ -360,6 +360,9 @@ _SHELF_LABELS = [
 # grammatically problematic, for translation only
 
 
+_REFUSE_DISABLED_SHELVES = frozenset({ItemCategory.Place})
+
+
 class ShelfMemberManager(PolymorphicManager):
     def get_queryset(self):
         from .comment import Comment
@@ -431,6 +434,9 @@ class ShelfMember(ListMember):
         cls, owner: APIdentity, item: Item, obj: dict, post, crosspost=None
     ):
         if post.local:  # ignore local user updating their post via Mastodon API
+            return
+        if not ShelfManager.accepts_shelf(obj.get("status", ""), item.category):
+            logger.warning(f"ignored {obj.get('status')} status of {item} from {owner}")
             return
         p = cls.objects.filter(owner=owner, item=item).first()
         updated = obj.get("updated") or obj["published"]
@@ -930,7 +936,9 @@ class Shelf(List[ShelfMember]):
             existing_members = {m.item_id: m for m in shelf.members.all()}
             kept: set[int] = set()
             for pos, it in enumerate(resolved, start=1):
-                if it.pk in kept:
+                if it.pk in kept or not ShelfManager.accepts_shelf(
+                    shelf.shelf_type, getattr(it, "category", None)
+                ):
                     continue
                 kept.add(it.pk)
                 m = existing_members.get(it.pk)
@@ -1113,6 +1121,21 @@ class ShelfManager:
             for n in _SHELF_LABELS
             if n[0] == item_category and n[1] != _REVIEWED
         ]
+
+    @classmethod
+    def accepts_shelf(
+        cls, shelf_type: ShelfType | str, item_category: ItemCategory | None
+    ) -> bool:
+        """Whether a mark of the category may be put on the shelf.
+
+        A shelf with an empty label above is disabled for its category. Only
+        the categories in _REFUSE_DISABLED_SHELVES refuse it: Performance hides
+        its progress shelf but keeps accepting it, as shipped clients set it.
+        """
+        if item_category not in _REFUSE_DISABLED_SHELVES:
+            return True
+        st = str(shelf_type)
+        return any(n[2] for n in _SHELF_LABELS if n[0] == item_category and n[1] == st)
 
     @classmethod
     def get_label(cls, shelf_type: ShelfType | str, item_category: ItemCategory) -> str:

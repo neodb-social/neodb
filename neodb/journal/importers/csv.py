@@ -8,7 +8,7 @@ from typing import Dict
 from django.utils import timezone
 
 from catalog.models import ItemCategory
-from journal.models import Mark, Note, Review
+from journal.models import Mark, Note, Review, ShelfManager
 
 from .base import (
     BaseImporter,
@@ -87,6 +87,9 @@ class CsvImporter(BaseImporter):
             mark = Mark(owner, item)
 
             shelf_type = self.parse_shelf_type(row.get("status", ""))
+            if not ShelfManager.accepts_shelf(shelf_type, item.category):
+                logger.warning(f"Skipped {shelf_type} mark of {item}")
+                return "skipped"
             rating_grade = None
             if "rating" in row and row["rating"]:
                 try:

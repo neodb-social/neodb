@@ -1,21 +1,33 @@
+import json
 from unittest.mock import MagicMock, patch
 
 import pytest
 from django.test import Client
 from django.urls import reverse
 
-from catalog.models import Item, ItemCategory, Place, PlaceKind, PlaceType
+from catalog.models import (
+    Edition,
+    Item,
+    ItemCategory,
+    Performance,
+    Place,
+    PlaceKind,
+    PlaceType,
+)
 from catalog.sites.fedi import FediverseInstance
+from journal.importers import CsvImporter, NdjsonImporter
 from journal.models import (
     Mark,
     Rating,
     Review,
+    Shelf,
     ShelfManager,
     ShelfMember,
     ShelfType,
 )
 from takahe.ap_handlers import _parse_items
 from takahe.utils import Takahe
+from tests.journal.test_shelf_federation import _make_remote_identity
 from users.models import User
 
 
@@ -47,6 +59,18 @@ class TestPlaceShelfLabels:
         assert ShelfManager.get_status_label(ShelfType.COMPLETE, cat) == "been there"
         assert ShelfManager.get_label(ShelfType.PROGRESS, cat) == ""
         assert ShelfManager.get_label(ShelfType.DROPPED, cat) == ""
+
+    def test_accepts_shelf(self):
+        place = ItemCategory.Place
+        assert ShelfManager.accepts_shelf(ShelfType.WISHLIST, place)
+        assert ShelfManager.accepts_shelf("complete", place)
+        assert not ShelfManager.accepts_shelf(ShelfType.PROGRESS, place)
+        assert not ShelfManager.accepts_shelf("dropped", place)
+        # Performance hides its progress shelf but keeps accepting it
+        performance = ItemCategory.Performance
+        assert ShelfManager.get_label(ShelfType.PROGRESS, performance) == ""
+        assert ShelfManager.accepts_shelf(ShelfType.PROGRESS, performance)
+        assert ShelfManager.accepts_shelf(ShelfType.DROPPED, ItemCategory.Book)
 
 
 @pytest.mark.django_db(databases="__all__")
@@ -172,3 +196,121 @@ class TestPlaceFromPeer:
         assert place.address == {"locality": "Paris", "country": "FR"}
         # a peer's within points at its own catalog, so it is not copied
         assert place.within_id is None
+
+
+@pytest.mark.django_db(databases="__all__")
+class TestPlaceDisabledShelves:
+    @pytest.fixture(autouse=True)
+    def setup_data(self):
+        self.place = Place.objects.create(
+            localized_title=[{"lang": "en", "text": "Le Grand Rex"}]
+        )
+        self.user = User.register(email="placeshelf@test.com", username="placeshelf")
+        self.identity = self.user.identity
+
+    def _api_mark(self, item: Item, shelf_type: str):
+        app = Takahe.get_or_create_app(
+            "Place shelf tests",
+            "https://example.org",
+            "https://example.org/callback",
+            owner_pk=self.identity.pk,
+        )
+        token = Takahe.refresh_token(app, self.identity.pk, self.user.pk)
+        return Client().post(
+            f"/api/me/shelf/item/{item.uuid}",
+            data=json.dumps({"shelf_type": shelf_type, "visibility": 0}),
+            content_type="application/json",
+            HTTP_AUTHORIZATION=f"Bearer {token}",
+        )
+
+    def test_api(self):
+        for shelf_type in ("progress", "dropped"):
+            r = self._api_mark(self.place, shelf_type)
+            assert r.status_code == 400
+            assert r.json()["message"] == (
+                f"shelf_type {shelf_type} is not available for place"
+            )
+        assert Mark(self.identity, self.place).shelf_type is None
+        assert self._api_mark(self.place, "complete").status_code == 200
+        assert Mark(self.identity, self.place).shelf_type == ShelfType.COMPLETE
+        show = Performance.objects.create(
+            localized_title=[{"lang": "en", "text": "A show"}]
+        )
+        assert self._api_mark(show, "progress").status_code == 200
+
+    def test_web(self):
+        client = Client()
+        client.force_login(self.user, backend="mastodon.auth.OAuth2Backend")
+        data = {"status": "progress", "visibility": 0, "rating_grade": 0}
+        r = client.post(reverse("journal:mark", args=[self.place.uuid]), data)
+        assert r.status_code == 400
+        r = client.post(reverse("journal:follow", args=[self.place.uuid]))
+        assert r.status_code == 400
+        assert Mark(self.identity, self.place).shelf_type is None
+        # the same form with an enabled shelf is valid and saves
+        data["status"] = "complete"
+        r = client.post(reverse("journal:mark", args=[self.place.uuid]), data)
+        assert r.status_code < 400
+        assert Mark(self.identity, self.place).shelf_type == ShelfType.COMPLETE
+
+    def test_csv_import(self):
+        importer = CsvImporter.create(user=self.user, file="x.zip", visibility=0)
+        row = {"title": "Le Grand Rex", "links": self.place.absolute_url}
+        assert importer.import_mark({**row, "status": "progress"}) == "skipped"
+        assert importer.import_mark({**row, "status": "dropped"}) == "skipped"
+        assert Mark(self.identity, self.place).shelf_type is None
+        assert importer.import_mark({**row, "status": "wishlist"}) == "imported"
+        assert Mark(self.identity, self.place).shelf_type == ShelfType.WISHLIST
+
+    def test_ndjson_import(self):
+        importer = NdjsonImporter.create(user=self.user, file="x.zip", visibility=0)
+        importer.items = {self.place.absolute_url: self.place}
+
+        def member(status: str) -> dict:
+            return {
+                "visibility": 0,
+                "content": {
+                    "status": status,
+                    "withRegardTo": self.place.absolute_url,
+                    "published": "2024-01-01T00:00:00+00:00",
+                    "updated": "2024-01-01T00:00:00+00:00",
+                },
+            }
+
+        assert importer.import_shelf_member(member("progress")) == "skipped"
+        assert Mark(self.identity, self.place).shelf_type is None
+        assert importer.import_shelf_member(member("complete")) == "imported"
+        assert Mark(self.identity, self.place).shelf_type == ShelfType.COMPLETE
+
+    def test_inbound_status(self):
+        remote = _make_remote_identity("placeremote")
+        obj = {
+            "status": "progress",
+            "published": "2024-01-01T00:00:00+00:00",
+            "updated": "2024-01-01T00:00:00+00:00",
+        }
+        post = _remote_post(remote.pk, 3)
+        assert ShelfMember.update_by_ap_object(remote, self.place, obj, post) is None
+        assert not ShelfMember.objects.filter(owner=remote, item=self.place).exists()
+        obj["status"] = "complete"
+        result = ShelfMember.update_by_ap_object(remote, self.place, obj, post)
+        assert result is not None
+        assert result.parent.shelf_type == ShelfType.COMPLETE
+
+    def test_inbound_shelf_mirror(self):
+        remote = _make_remote_identity("placemirror")
+        book = Edition.objects.create(title="A book")
+        shelf = Shelf(
+            owner=remote,
+            shelf_type=ShelfType.PROGRESS.value,
+            local=False,
+            remote_id="https://remote.example/users/placemirror/shelf/progress",
+            visibility=0,
+        )
+        shelf.save(post_when_save=False, index_when_save=False)
+        entries = [
+            {"type": "ShelfItem", "withRegardTo": self.place.absolute_url},
+            {"type": "ShelfItem", "withRegardTo": book.absolute_url},
+        ]
+        assert Shelf._sync_members_from_ap(shelf, entries) == 0
+        assert [m.item_id for m in shelf.members.all()] == [book.pk]
