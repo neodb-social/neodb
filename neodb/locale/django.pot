@@ -12969,3 +12969,34 @@ msgstr ""
 #, python-brace-format
 msgid "{name} is not a usable image."
 msgstr ""
+
+#: journal/models/checkin.py:510 journal/views/checkin.py:91
+msgid "Change this place in its mark or review."
+msgstr ""
+
+#: journal/templates/_place_search.html:33
+msgid "No place found."
+msgstr ""
+
+#: journal/templates/_place_picker.html:32
+msgid "Only me can see the place"
+msgstr ""
+
+#: journal/templates/_place_search.html:42
+msgid "Search OpenStreetMap"
+msgstr ""
+
+#: journal/views/checkin.py:265
+msgid "Unable to import the place."
+msgstr ""
+
+#: journal/templates/_place_picker.html:5
+#: journal/templates/_place_picker.html:18
+#: journal/templates/_place_picker.html:19
+msgid "Where"
+msgstr ""
+
+#: journal/models/checkin.py:153 journal/templatetags/user_actions.py:93
+#, python-brace-format
+msgid "at {place}"
+msgstr ""

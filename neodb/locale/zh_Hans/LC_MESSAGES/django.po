@@ -13015,3 +13015,34 @@ msgstr "在 {item} 签到"
 #, python-brace-format
 msgid "{name} is not a usable image."
 msgstr "{name} 不是可用的图片。"
+
+#: journal/models/checkin.py:510 journal/views/checkin.py:91
+msgid "Change this place in its mark or review."
+msgstr "请在对应的标记或评论中修改此地点。"
+
+#: journal/templates/_place_search.html:33
+msgid "No place found."
+msgstr "未找到地点。"
+
+#: journal/templates/_place_picker.html:32
+msgid "Only me can see the place"
+msgstr "地点仅自己可见"
+
+#: journal/templates/_place_search.html:42
+msgid "Search OpenStreetMap"
+msgstr "搜索 OpenStreetMap"
+
+#: journal/views/checkin.py:265
+msgid "Unable to import the place."
+msgstr "无法导入该地点。"
+
+#: journal/templates/_place_picker.html:5
+#: journal/templates/_place_picker.html:18
+#: journal/templates/_place_picker.html:19
+msgid "Where"
+msgstr "地点"
+
+#: journal/models/checkin.py:153 journal/templatetags/user_actions.py:93
+#, python-brace-format
+msgid "at {place}"
+msgstr "于 {place}"
