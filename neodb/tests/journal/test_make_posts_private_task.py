@@ -5,9 +5,17 @@ from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
 
-from catalog.models import Edition
+from catalog.models import Edition, Place
 from journal.jobs.make_private import MakePostsPrivate
-from journal.models import Collection, Comment, Mark, PiecePost, Review, ShelfType
+from journal.models import (
+    Checkin,
+    Collection,
+    Comment,
+    Mark,
+    PiecePost,
+    Review,
+    ShelfType,
+)
 from journal.search import JournalIndex
 from takahe.models import Post
 from takahe.utils import Takahe
@@ -103,6 +111,25 @@ def test_older_posts_go_private_and_newer_pieces_keep_theirs(user, book, fake_qu
     assert task.metadata["posts"] == 3
     assert task.metadata["pieces"] == 2
     assert "3" in task.message
+
+
+def test_an_old_checkin_goes_private(user, fake_queue):
+    place = Place.objects.create(localized_title=[{"lang": "en", "text": "Old Cafe"}])
+    old = Checkin.check_in(
+        user.identity, place, "long ago", created_time=timezone.now() - OLD
+    )
+    new = Checkin.check_in(user.identity, place, "today")
+    settle_posts(user.identity.pk)
+
+    task = _run(MakePostsPrivate.start(user, "1y"))
+
+    assert task.state == MakePostsPrivate.States.complete
+    assert task.metadata["skipped"] == 0
+    assert Checkin.objects.get(pk=old.pk).visibility == 2
+    assert Checkin.objects.get(pk=new.pk).visibility == 0
+    private = Takahe.Visibilities.mentioned
+    assert Post.objects.get(pk=old.latest_post_id).visibility == private
+    assert Post.objects.get(pk=new.latest_post_id).visibility != private
 
 
 def test_an_unchanged_comment_does_not_keep_an_old_post(user, book, fake_queue):
