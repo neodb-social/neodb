@@ -54,6 +54,18 @@ class TestCheckinViews:
         assert r.status_code == 400
         assert Client().get(self.url).status_code == 302
 
+    def test_dialog_refuses_merged_or_deleted_place(self):
+        merged = Place.objects.create(localized_title=[{"lang": "en", "text": "Old"}])
+        merged.merge_to(self.place)
+        url = reverse("journal:checkin", args=[merged.uuid])
+        assert self.client.get(url).status_code == 404
+        assert self.client.post(url, {"visibility": 0}).status_code == 404
+        deleted = Place.objects.create(localized_title=[{"lang": "en", "text": "Gone"}])
+        deleted.delete()
+        url = reverse("journal:checkin", args=[deleted.uuid])
+        assert self.client.post(url, {"visibility": 0}).status_code == 404
+        assert not Checkin.objects.exists()
+
     def test_dialog_defaults_from_preference(self):
         preference = self.user.preference
         preference.default_visibility = 2

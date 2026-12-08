@@ -86,6 +86,9 @@ def checkin_edit(
     request: AuthedHttpRequest, item_uuid: str, checkin_uuid: str = ""
 ) -> HttpResponse:
     item = get_object_or_404(Item, uid=get_uuid_or_404(item_uuid))
+    # as the mark dialog, this does not follow a merge
+    if item.is_deleted or item.merged_to_item_id:
+        raise Http404
     if not isinstance(item, Place):
         raise BadRequest(_("Only a place can have check-ins."))
     owner = request.user.identity
