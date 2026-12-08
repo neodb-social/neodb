@@ -74,6 +74,15 @@
           {% endif %}
         </li>
       {% endif %}
+      {% if "exhibition" in cats %}
+        <li>
+          {% if request.GET.c == "exhibition" %}
+            <a class="on" aria-current="page">{% trans "Exhibitions" %}{% if by_category.exhibition %} <small>({{ by_category.exhibition }})</small>{% endif %}</a>
+          {% else %}
+            <a href="?q={{ request.GET.q|urlencode }}&amp;c=exhibition">{% trans "Exhibitions" %}{% if by_category.exhibition %} <small>({{ by_category.exhibition }})</small>{% endif %}</a>
+          {% endif %}
+        </li>
+      {% endif %}
       {% if "place" in cats %}
         <li>
           {% if request.GET.c == "place" %}

@@ -43,6 +43,7 @@ from users.models import APIdentity, Preference, User
 
 from .models import (
     Edition,
+    Exhibition,
     Item,
     ItemSimilarity,
     PerformanceProduction,
@@ -65,12 +66,14 @@ logger = logging.getLogger(__name__)
 # - PerformanceProduction: container under Performance
 # - PodcastEpisode: too granular vs the podcast
 # - Place: bound to a location; a venue others marked may be far from the member
+# - Exhibition: bound to a place and a time, as a place is
 EXCLUDED_RECO_TARGET_CLASSES: tuple[type[Item], ...] = (
     TVShow,
     TVEpisode,
     PerformanceProduction,
     PodcastEpisode,
     Place,
+    Exhibition,
 )
 
 

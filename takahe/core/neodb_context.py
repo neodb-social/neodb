@@ -54,6 +54,7 @@ POST_TERMS = {
         for term in (
             "Album",
             "Edition",
+            "Exhibition",
             "Game",
             "Movie",
             "People",

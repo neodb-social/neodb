@@ -373,6 +373,7 @@ class DiscoverGenerator(BaseJob):
             ItemCategory.Music,
             ItemCategory.Podcast,
             ItemCategory.Performance,
+            ItemCategory.Exhibition,
             ItemCategory.Place,
         ]
         gallery_list = []

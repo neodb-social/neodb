@@ -432,8 +432,8 @@ def mark_item(request, item_uuid: str, mark: MarkInSchema, response: HttpRespons
 
     updating mark without `rating_grade`, `comment_text` or `tags` field will clear them.
 
-    A place can only be on the wishlist or complete shelf; other shelf types
-    return HTTP 400.
+    A place or an exhibition can only be on the wishlist or complete shelf;
+    other shelf types return HTTP 400.
 
     If the item was merged into another one, HTTP 307 is returned; repeat the
     request against the returned url.

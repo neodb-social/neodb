@@ -192,6 +192,29 @@ def test_place_tag_is_activitystreams_place(identity: Identity, config_system):
 
 
 @pytest.mark.django_db
+def test_exhibition_tag_survives_canonicalise(identity: Identity, config_system):
+    item_url = "https://neodb.example.com/exhibition/01ABC"
+    post = Post.create_local(author=identity, content="<p>Saw it</p>")
+    post.type_data = {
+        "object": {
+            "tag": [{"type": "Exhibition", "href": item_url, "name": "Matisse"}],
+            "relatedWith": [{**_STATUS_AP, "withRegardTo": item_url}],
+        }
+    }
+    ns = "https://neodb.net/ns#"
+    as_ns = "https://www.w3.org/ns/activitystreams#"
+    wire = canonicalise(post.to_create_ap(), include_security=True)
+    tag = jsonld.expand(wire)[0][as_ns + "object"][0][as_ns + "tag"][0]
+    assert tag["@type"] == [ns + "Exhibition"]
+    assert wire["object"]["tag"]["type"] == "Exhibition"
+    for trusted in (False, True):
+        received = canonicalise(copy.deepcopy(wire), outbound=False, trusted=trusted)
+        tag = received["object"]["tag"]
+        assert tag["type"] == "Exhibition"
+        assert tag["href"] == item_url
+
+
+@pytest.mark.django_db
 def test_to_ap_includes_multiple_related_with(identity: Identity, config_system):
     """All objects (Status + Comment + Rating) appear in the relatedWith list."""
     post = Post.create_local(author=identity, content="<p>marked a book</p>")

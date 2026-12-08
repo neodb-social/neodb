@@ -28,6 +28,7 @@ _CSV_CATEGORIES = [
     ItemCategory.Game,
     ItemCategory.Podcast,
     ItemCategory.Performance,
+    ItemCategory.Exhibition,
     ItemCategory.Place,
 ]
 _CSV_FILE_TYPES = ["mark", "review", "note"]

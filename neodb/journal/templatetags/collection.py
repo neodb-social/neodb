@@ -86,6 +86,14 @@ def prural_items(count: int, category: str):
             ) % {
                 "count": count,
             }
+        case "exhibition":
+            return ngettext(
+                "%(count)d exhibition",
+                "%(count)d exhibitions",
+                count,
+            ) % {
+                "count": count,
+            }
         case "place":
             return ngettext(
                 "%(count)d place",

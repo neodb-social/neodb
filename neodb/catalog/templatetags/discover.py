@@ -16,6 +16,7 @@ PRIMARY_CREDIT_ROLES: dict[ItemCategory, tuple[str, ...]] = {
     ItemCategory.Music: ("artist",),
     ItemCategory.Podcast: ("host",),
     ItemCategory.Performance: ("playwright", "director", "composer"),
+    ItemCategory.Exhibition: ("artist", "curator"),
 }
 
 # a place picture is usually a landscape photo, which crops better to a square

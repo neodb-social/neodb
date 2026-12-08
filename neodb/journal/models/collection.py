@@ -711,6 +711,11 @@ class Collection(List[CollectionMember]):
                         )
                         % {"count": count}
                     )
+                case "exhibition":
+                    parts.append(
+                        ngettext("%(count)d exhibition", "%(count)d exhibitions", count)
+                        % {"count": count}
+                    )
                 case "place":
                     parts.append(
                         ngettext("%(count)d place", "%(count)d places", count)

@@ -97,6 +97,7 @@ class CsvExporter(Task):
             ItemCategory.Game,
             ItemCategory.Podcast,
             ItemCategory.Performance,
+            ItemCategory.Exhibition,
             ItemCategory.Place,
         ]:
             q = q_item_in_category(category)

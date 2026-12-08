@@ -96,8 +96,11 @@ EXCLUDED_CAPTCHA_CLASSES: tuple[type[Item], ...] = (
 
 # Performances are excluded: too few instances carry cover art distinct enough
 # to sort against another category. Places too: most show the default pin, and
-# a building photo does not tell a museum from a cinema.
-EXCLUDED_CAPTCHA_CATEGORIES = frozenset({ItemCategory.Performance, ItemCategory.Place})
+# a building photo does not tell a museum from a cinema. Exhibitions, like
+# performances, seldom have a cover of their own.
+EXCLUDED_CAPTCHA_CATEGORIES = frozenset(
+    {ItemCategory.Performance, ItemCategory.Place, ItemCategory.Exhibition}
+)
 
 
 class Tile(TypedDict):

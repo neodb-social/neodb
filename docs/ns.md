@@ -95,6 +95,7 @@ to as `tag` entries of these types, with `href`, `name` and `image`.
 | `PodcastEpisode`{#PodcastEpisode} | An episode of a podcast |
 | `Performance`{#Performance} | A performance, for example a play |
 | `PerformanceProduction`{#PerformanceProduction} | A production of a performance |
+| `Exhibition`{#Exhibition} | An exhibition, convention, festival or fair, held at a place for a time |
 | `People`{#People} | A person or an organization |
 
 A place item uses the ActivityStreams core type

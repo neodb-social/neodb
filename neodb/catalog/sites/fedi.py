@@ -20,6 +20,7 @@ from catalog.common.scrapers import ParseError
 from catalog.models import (
     Album,
     Edition,
+    Exhibition,
     ExternalResource,
     Game,
     Item,
@@ -69,6 +70,7 @@ class FediverseInstance(AbstractSite):
         "podcast": Podcast,
         "performance": Performance,
         "performanceproduction": PerformanceProduction,
+        "exhibition": Exhibition,
         "place": Place,
     }
     request_header = {

@@ -28,6 +28,8 @@ from catalog.models import (
 )
 from catalog.models.place import place_from_ref
 from common.models import date_range, full_date, partial_date_span
+from journal.models import Mark, ShelfType
+from users.models import User
 
 
 def _place(title: str, **kwargs) -> Place:
@@ -407,3 +409,81 @@ class TestExhibitionForm:
         Place.objects.filter(pk=moma.pk).update(is_deleted=True)
         form = CatalogForms["Exhibition"](instance=Exhibition.objects.get(pk=e.pk))
         assert form.initial["venue"] is None
+
+
+@pytest.mark.django_db(databases="__all__")
+class TestExhibitionPages:
+    def _login(self, client: Client, username: str) -> User:
+        user = User.register(email=f"{username}@example.com", username=username)
+        client.force_login(user, backend="mastodon.auth.OAuth2Backend")
+        return user
+
+    def test_exhibition_page(self):
+        moma = _place(
+            "MoMA",
+            address={"street": "11 W 53rd St", "locality": "New York", "country": "US"},
+        )
+        e = _exhibition(
+            "Matisse",
+            kind=ExhibitionKind.EXHIBITION,
+            venue=moma,
+            opening_date=date(2024, 5, 1),
+            closing_date=date(2024, 9, 1),
+            location="Floor 6",
+            official_site="https://example.org/matisse",
+            artist=["Henri Matisse"],
+        )
+        e.sync_credits_from_metadata()
+        r = Client().get(e.url)
+        assert r.status_code == 200
+        html = r.content.decode()
+        assert f'href="{moma.url}"' in html
+        assert "11 W 53rd St, New York" in html
+        assert "<span>2024-05-01</span>" in html
+        assert "<span>2024-09-01</span>" in html
+        assert "Floor 6" in html
+        assert "Henri Matisse" in html
+        assert "ExhibitionEvent" in html
+
+    def test_edit_page(self):
+        client = Client()
+        self._login(client, "exhibitioneditor")
+        e = _exhibition("Show")
+        r = client.get(f"{e.url}/edit")
+        assert r.status_code == 200
+        html = r.content.decode()
+        assert 'name="venue"' in html
+        assert 'type="date"' in html
+        moma = _place("MoMA")
+        data = _form_data(venue=moma.absolute_url, opening_date="2024-05-01", sure="1")
+        assert client.post(f"{e.url}/edit", data).status_code == 302
+        e = Exhibition.objects.get(pk=e.pk)
+        assert e.venue_id == moma.pk
+        assert e.opening_date == date(2024, 5, 1)
+
+    def test_card_on_mark_list(self):
+        client = Client()
+        user = self._login(client, "exhibitioncard")
+        moma = _place("MoMA")
+        e = _exhibition(
+            "Matisse",
+            venue=moma,
+            opening_date=date(2024, 5, 1),
+            closing_date=date(2024, 9, 1),
+        )
+        other = _exhibition("Comic Con", location="Javits Center")
+        Mark(user.identity, e).update(ShelfType.WISHLIST, visibility=0)
+        Mark(user.identity, other).update(ShelfType.WISHLIST, visibility=0)
+        r = client.get(f"/users/{user.username}/wishlist/exhibition/")
+        assert r.status_code == 200
+        html = r.content.decode()
+        assert "<span>2024-05-01 ~ 2024-09-01</span>" in html
+        assert "<span>MoMA</span>" in html
+        assert "<span>Javits Center</span>" in html
+
+    def test_search_tab(self):
+        client = Client()
+        self._login(client, "exhibitionsearcher")
+        r = client.get("/search", {"q": "zzqqxx", "c": "exhibition"})
+        assert r.status_code == 200
+        assert 'aria-current="page">Exhibitions' in r.content.decode()

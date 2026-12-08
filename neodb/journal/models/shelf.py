@@ -349,6 +349,33 @@ _SHELF_LABELS = [
         "",
     ],
     [
+        ItemCategory.Exhibition,
+        ShelfType.WISHLIST,
+        _("Exhibitions to see"),
+        _("want to see"),
+        _("wants to see {item}"),
+        _("to see"),
+    ],
+    # an exhibition, like a place, has no progress and is not dropped
+    [ItemCategory.Exhibition, ShelfType.PROGRESS, "", "", "", ""],
+    [
+        ItemCategory.Exhibition,
+        ShelfType.COMPLETE,
+        _("Exhibitions seen"),
+        _("seen"),
+        _("saw {item}"),
+        _("seen"),
+    ],
+    [ItemCategory.Exhibition, ShelfType.DROPPED, "", "", "", ""],
+    [
+        ItemCategory.Exhibition,
+        _REVIEWED,
+        _("Exhibitions reviewed"),
+        _("review"),
+        _("wrote a review of {item}"),
+        "",
+    ],
+    [
         ItemCategory.People,
         ShelfType.PROGRESS,
         _("People following"),
@@ -360,7 +387,7 @@ _SHELF_LABELS = [
 # grammatically problematic, for translation only
 
 
-_REFUSE_DISABLED_SHELVES = frozenset({ItemCategory.Place})
+_REFUSE_DISABLED_SHELVES = frozenset({ItemCategory.Place, ItemCategory.Exhibition})
 
 
 class ShelfMemberManager(PolymorphicManager):
@@ -1250,6 +1277,7 @@ class ShelfManager:
                         "game",
                         "podcast",
                         "performance",
+                        "exhibition",
                         "place",
                     ]:
                         typ = "other"

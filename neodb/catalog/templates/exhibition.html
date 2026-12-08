@@ -1,0 +1,33 @@
+{% extends "item_base.html" %}
+{% load i18n %}
+{% block details %}
+  <div>
+    {% if item.display_kind %}
+      {% trans "type" %}: <span>{{ item.display_kind }}</span>
+    {% endif %}
+  </div>
+  <div>
+    {% if item.opening_date %}
+      {% trans "opening date" %}:
+      <span>{{ item.opening_date|date:"Y-m-d" }}</span>
+      {% if item.closing_date %}~ <span>{{ item.closing_date|date:"Y-m-d" }}</span>{% endif %}
+    {% elif item.closing_date %}
+      {% trans "closing date" %}: <span>{{ item.closing_date|date:"Y-m-d" }}</span>
+    {% endif %}
+  </div>
+  {% include "_venue.html" with venue=item.live_venue %}
+  <div>
+    {% if item.location %}
+      {% trans "location" %}: <span>{{ item.location }}</span>
+    {% endif %}
+  </div>
+  <div>{% include "_people.html" with people=item.organizer role="organizer" max=5 %}</div>
+  <div>{% include "_credits.html" with credits=item.role_credits.artist role_label="artist" max=20 %}</div>
+  <div>{% include "_credits.html" with credits=item.role_credits.curator role_label="curator" max=5 %}</div>
+  <div>{% include "_credits.html" with credits=item.role_credits.performer role_label="performer" max=20 %}</div>
+  <div>
+    {% if item.official_site %}
+      {% trans "website" %}: <span>{{ item.official_site|urlizetrunc:24 }}</span>
+    {% endif %}
+  </div>
+{% endblock %}

@@ -64,7 +64,7 @@ referenced with a `com.atproto.repo.strongRef`. Instead every record embeds a
 
 - `uri` is the item's permalink on the originating instance.
 - `category` is the broad media category (`book`, `movie`, `tv`, `music`,
-  `game`, `podcast`, `performance`, `place`, `people`) -- declared as an open set
+  `game`, `podcast`, `performance`, `exhibition`, `place`, `people`) -- declared as an open set
   (`knownValues`) so future categories do not break validation.
 - `type` is the specific NeoDB item class (same vocabulary as the NeoDB API
   schema), so entities that share a category stay distinguishable —

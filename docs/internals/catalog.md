@@ -28,6 +28,12 @@ classDiagram
         +String Apple_ID
     }
     Item <|-- Performance
+    Item <|-- Exhibition
+    Exhibition --> Place : venue
+    class Exhibition {
+        +Date opening_date
+        +Date closing_date
+    }
     Item <|-- Place
     Place *-- Place : within
     class Place {
