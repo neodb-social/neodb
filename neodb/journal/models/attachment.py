@@ -47,8 +47,10 @@ from .renderers import RE_MD_IMAGE, normalize_image_src
 
 logger = logging.getLogger(__name__)
 
-# Matches the web upload endpoint (journal.views.common) so both entry points
-# accept exactly the same files.
+# The images that every upload endpoint accepts. Mirrored by the editor's
+# imageAccept / imageMaxSize in markdown_editor.html: that list is the file
+# picker's accept filter, so anything missing there cannot be uploaded from
+# the toolbar however permissive this set is.
 ALLOWED_IMAGE_TYPES = {
     "image/jpeg",
     "image/png",
