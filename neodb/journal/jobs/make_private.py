@@ -66,6 +66,8 @@ class MakePostsPrivate(Task):
     SCOPES = {"3m": timedelta(days=90), "1y": timedelta(days=365), "all": None}
     ROOT_MODELS = (ShelfMember, Review, Collection, Note, Article, Comment, Rating)
     PIECES_PER_STEP = 25
+    # comments and ratings of marks are fetched, then left to their mark
+    ROWS_PER_STEP = 500
     POSTS_PER_STEP = 50
     STEP_DELAY = timedelta(seconds=10)
     # records sync sends one PDS delete per collection of each piece, which
@@ -153,7 +155,14 @@ class MakePostsPrivate(Task):
             task.state = cls.States.complete
         task.metadata["step"] += 1
         if task._save_progress() and delay is not None:
-            task._schedule(delay)
+            try:
+                task._schedule(delay)
+            except Exception:
+                # else the page shows it running until it goes stale
+                cls.objects.filter(pk=task.pk, state__in=cls.ACTIVE).update(
+                    state=cls.States.failed, message=_("Failed. Try again later.")
+                )
+                raise
 
     def _save_progress(self) -> bool:
         """Returns False when the task was stopped meanwhile."""
@@ -247,8 +256,11 @@ class MakePostsPrivate(Task):
         """Returns whether any piece went private."""
         meta = self.metadata
         roots: list[Piece] = []
-        while len(roots) < self.PIECES_PER_STEP and meta["model"] < len(
-            self.ROOT_MODELS
+        scanned = 0
+        while (
+            len(roots) < self.PIECES_PER_STEP
+            and scanned < self.ROWS_PER_STEP
+            and meta["model"] < len(self.ROOT_MODELS)
         ):
             model = self.ROOT_MODELS[meta["model"]]
             batch = list(
@@ -261,6 +273,7 @@ class MakePostsPrivate(Task):
                 continue
             meta["cursor"] = batch[-1].pk
             meta["processed"] += len(batch)
+            scanned += len(batch)
             # a comment or rating of a mark follows the mark
             roots += [p for p in batch if p.private_root() is p]
         changed: list[Piece] = []

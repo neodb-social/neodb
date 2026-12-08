@@ -14,7 +14,7 @@ from activities.models import (
     TimelineEvent,
 )
 from activities.models.fan_out import FanOutStates
-from activities.services import PostService
+from activities.services import PostService, TimelineService
 from core.signatures import LDSignature
 from users.models import Bookmark, Follow, FollowStates
 
@@ -189,6 +189,42 @@ def test_retraction_clears_other_people_and_keeps_author(
     like.refresh_from_db()
     assert like.state == "fanned_out"
     assert not QuoteAuthorization.objects.filter(target_post=post).exists()
+
+
+@pytest.mark.django_db
+def test_likes_leave_out_a_narrowed_post(identity, other_identity, config_system):
+    post = _public_post(identity)
+    direct = _public_post(identity)
+    Post.objects.filter(pk=direct.pk).update(visibility=Post.Visibilities.mentioned)
+    direct.mentions.add(other_identity)
+    for liker in (identity, other_identity):
+        for liked in (post, direct):
+            PostInteraction.objects.create(
+                identity=liker, post=liked, type="like", state="fanned_out"
+            )
+
+    _narrow(post)
+
+    assert list(TimelineService(other_identity).likes()) == [direct]
+    assert list(TimelineService(identity).likes()) == [direct, post]
+
+
+@pytest.mark.django_db
+def test_stats_of_a_copy_loaded_before_narrowing_keep_it(
+    identity, other_identity, config_system
+):
+    stale = _public_post(identity)
+    _narrow(stale)
+    PostInteraction.objects.create(
+        identity=other_identity, post=stale, type="like", state="fanned_out"
+    )
+
+    stale.calculate_stats()
+
+    post = Post.objects.get(pk=stale.pk)
+    assert post.visibility == Post.Visibilities.mentioned
+    assert post.state == str(PostStates.made_private)
+    assert post.stats["likes"] == 1
 
 
 @pytest.mark.django_db

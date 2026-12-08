@@ -1470,16 +1470,20 @@ def narrow_posts(
 def reindex_loose_posts(post_ids: list[int]) -> bool:
     """Refresh the search docs of posts that no piece indexes. Returns False
     when the index refused them."""
-    linked = set(
-        PiecePost.objects.filter(post_id__in=post_ids).values_list("post_id", flat=True)
-    )
-    loose = [pk for pk in post_ids if pk not in linked]
-    if not loose:
+    if not post_ids:
         return True
     try:
-        return JournalIndex.instance().replace_posts(Takahe.get_posts(loose))
+        # A post that a piece indexes gives that piece's doc, which the piece
+        # refreshes. An old mark post keeps its comment link after a shelf
+        # change, yet has a doc of its own.
+        docs = [
+            doc
+            for doc in JournalIndex.posts_to_docs(Takahe.get_posts(post_ids))
+            if doc.get("piece_class") == ["Post"]
+        ]
+        return not docs or JournalIndex.instance().replace_docs(docs) == len(docs)
     except Exception as e:
-        logger.error(f"Indexing posts {loose} error {e}")
+        logger.error(f"Indexing posts {post_ids} error {e}")
         return False
 
 

@@ -1803,7 +1803,8 @@ class Post(models.Model):
             .count(),
         }
         if save:
-            self.save()
+            # a copy loaded before a concurrent narrowing must not undo it
+            self.save(update_fields=["stats", "updated"])
 
     def calculate_type_data(self, save=True):
         """

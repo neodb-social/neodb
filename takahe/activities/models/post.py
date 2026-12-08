@@ -1462,7 +1462,8 @@ class Post(StatorModel):
             .count(),
         }
         if save:
-            self.save()
+            # a copy loaded before a concurrent narrowing must not undo it
+            self.save(update_fields=["stats", "updated"])
 
     def recalculate_parent_stats(self) -> None:
         """If this is a reply, refresh the parent's cached stats (replies_count)."""

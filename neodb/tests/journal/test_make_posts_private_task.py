@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from catalog.models import Edition
 from journal.jobs.make_private import MakePostsPrivate
-from journal.models import Collection, Mark, PiecePost, Review, ShelfType
+from journal.models import Collection, Comment, Mark, PiecePost, Review, ShelfType
 from journal.search import JournalIndex
 from takahe.models import Post
 from takahe.utils import Takahe
@@ -118,6 +118,29 @@ def test_an_unchanged_comment_does_not_keep_an_old_post(user, book, fake_queue):
 
     assert Post.objects.get(pk=wished.pk).visibility == Takahe.Visibilities.mentioned
     assert Post.objects.get(pk=completed.pk).visibility == Takahe.Visibilities.public
+
+
+def test_an_old_mark_post_with_a_comment_link_is_reindexed(
+    user, book, fake_queue, monkeypatch
+):
+    Mark(user.identity, book).update(ShelfType.WISHLIST, "same words", 6, [], 0)
+    wished = latest_post(mark_member(user, book))
+    _age(wished)
+    Mark(user.identity, book).update(ShelfType.COMPLETE, "same words", 6, [], 0)
+    assert PiecePost.objects.filter(post_id=wished.pk).exists()
+    docs: dict[str, dict] = {}
+
+    def record(self, batch):
+        docs.update({doc["id"]: doc for doc in batch})
+        return len(batch)
+
+    monkeypatch.setattr(JournalIndex, "replace_docs", record)
+
+    _run(MakePostsPrivate.start(user, "1y"))
+
+    doc = docs[str(wished.pk)]
+    assert doc["piece_class"] == ["Post"]
+    assert doc["visibility"] == 2
 
 
 def test_refused_index_writes_are_retried(user, fake_queue, monkeypatch):
@@ -264,6 +287,42 @@ def test_a_task_that_cannot_be_queued_is_not_left_running(
     task = MakePostsPrivate.objects.get(user=user)
     assert task.state == MakePostsPrivate.States.failed
     assert MakePostsPrivate.running(user) is None
+
+
+def test_a_task_that_cannot_queue_its_next_step_fails(user, fake_queue, monkeypatch):
+    task = MakePostsPrivate.start(user, "1y")
+
+    def refuse(*args, **kwargs):
+        raise ConnectionError("redis is down")
+
+    monkeypatch.setattr(fake_queue, "enqueue_in", refuse)
+
+    with pytest.raises(ConnectionError):
+        MakePostsPrivate._step(task.pk)
+
+    task.refresh_from_db()
+    assert task.state == MakePostsPrivate.States.failed
+    assert MakePostsPrivate.running(user) is None
+
+
+def test_a_step_stops_after_its_row_budget(user, fake_queue, monkeypatch):
+    for n in range(3):
+        Mark(user.identity, Edition.objects.create(title=f"Book {n}")).update(
+            ShelfType.COMPLETE, "fine", 6, [], 0
+        )
+    monkeypatch.setattr(MakePostsPrivate, "PIECES_PER_STEP", 1)
+    monkeypatch.setattr(MakePostsPrivate, "ROWS_PER_STEP", 2)
+    comments = MakePostsPrivate.ROOT_MODELS.index(Comment)
+    task = MakePostsPrivate.start(user, "1y")
+    task.metadata.update(model=comments, total=6)
+    task.save(update_fields=["metadata"])
+
+    MakePostsPrivate._step(task.pk)
+
+    task.refresh_from_db()
+    assert task.metadata["model"] == comments
+    assert task.metadata["processed"] == 2
+    assert task.state == MakePostsPrivate.States.started
 
 
 def test_views_start_stop_and_report(user, fake_queue):
