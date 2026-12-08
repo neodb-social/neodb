@@ -18,6 +18,7 @@ from catalog.models import (
     PlaceType,
 )
 from catalog.models.place import coerce_coordinates, normalize_address
+from journal.models import Mark, ShelfType
 from users.models import User
 
 
@@ -31,6 +32,34 @@ def _login(client: Client, username: str = "placeeditor") -> User:
     user = User.register(email=f"{username}@example.com", username=username)
     client.force_login(user, backend="mastodon.auth.OAuth2Backend")
     return user
+
+
+def _address(**kwargs) -> str:
+    # the form widget always posts every key of the address schema
+    address = dict.fromkeys(
+        ["street", "locality", "region", "postal_code", "country"], ""
+    )
+    address.update(kwargs)
+    return json.dumps(address)
+
+
+def _form_data(**kwargs) -> dict:
+    data = {
+        "localized_title": json.dumps([{"lang": "en", "text": "Venue"}]),
+        "localized_description": "[]",
+        "kind": "venue",
+        "place_type": "",
+        "latitude": "",
+        "longitude": "",
+        "address": _address(),
+        "official_site": "",
+        "opening_hours": "",
+        "within": "",
+        "primary_lookup_id_type": "",
+        "primary_lookup_id_value": "",
+    }
+    data.update(kwargs)
+    return data
 
 
 class TestPlaceValues:
@@ -240,37 +269,11 @@ class TestPlaceApi:
 
 @pytest.mark.django_db(databases="__all__")
 class TestPlaceForm:
-    def _address(self, **kwargs) -> str:
-        # the form widget always posts every key of the address schema
-        address = dict.fromkeys(
-            ["street", "locality", "region", "postal_code", "country"], ""
-        )
-        address.update(kwargs)
-        return json.dumps(address)
-
-    def _data(self, **kwargs) -> dict:
-        data = {
-            "localized_title": json.dumps([{"lang": "en", "text": "Venue"}]),
-            "localized_description": "[]",
-            "kind": "venue",
-            "place_type": "",
-            "latitude": "",
-            "longitude": "",
-            "address": self._address(),
-            "official_site": "",
-            "opening_hours": "",
-            "within": "",
-            "primary_lookup_id_type": "",
-            "primary_lookup_id_value": "",
-        }
-        data.update(kwargs)
-        return data
-
     def test_within_by_url(self):
         city = _place("City", kind=PlaceKind.CITY)
         venue = _place("Venue")
         form = CatalogForms["Place"](
-            self._data(within=city.absolute_url), instance=venue
+            _form_data(within=city.absolute_url), instance=venue
         )
         assert form.is_valid(), form.errors
         assert form.cleaned_data["within"] == city
@@ -279,12 +282,12 @@ class TestPlaceForm:
         city = _place("City", kind=PlaceKind.CITY)
         venue = _place("Venue", within=city)
         form = CatalogForms["Place"](
-            self._data(within="https://example.com/nowhere"), instance=city
+            _form_data(within="https://example.com/nowhere"), instance=city
         )
         assert not form.is_valid()
         assert "within" in form.errors
         form = CatalogForms["Place"](
-            self._data(within=venue.absolute_url), instance=city
+            _form_data(within=venue.absolute_url), instance=city
         )
         assert not form.is_valid()
         assert "within" in form.errors
@@ -292,13 +295,13 @@ class TestPlaceForm:
     def test_address_country(self):
         venue = _place("Venue")
         form = CatalogForms["Place"](
-            self._data(address=self._address(country="fr", locality="Paris")),
+            _form_data(address=_address(country="fr", locality="Paris")),
             instance=venue,
         )
         assert form.is_valid(), form.errors
         assert form.cleaned_data["address"] == {"locality": "Paris", "country": "FR"}
         form = CatalogForms["Place"](
-            self._data(address=self._address(country="Atlantis")), instance=venue
+            _form_data(address=_address(country="Atlantis")), instance=venue
         )
         assert not form.is_valid()
         assert "address" in form.errors
@@ -343,6 +346,45 @@ class TestPlacePages:
         r = client.get(f"{venue.url}/edit")
         assert r.status_code == 200
         assert 'name="within"' in r.content.decode()
+
+    def test_edit_post_sets_and_keeps_within(self):
+        client = Client()
+        _login(client, "placewithin")
+        city = _place("City", kind=PlaceKind.CITY)
+        venue = _place("Venue")
+        data = _form_data(within=city.absolute_url, sure="1")
+        assert client.post(f"{venue.url}/edit", data).status_code == 302
+        venue.refresh_from_db()
+        assert venue.within_id == city.pk
+        r = client.get(f"{venue.url}/edit")
+        assert f'value="{city.absolute_url}"' in r.content.decode()
+        data = _form_data(within=city.absolute_url, opening_hours="Mo 10:00-18:00")
+        data["sure"] = "1"
+        assert client.post(f"{venue.url}/edit", data).status_code == 302
+        venue.refresh_from_db()
+        assert venue.within_id == city.pk
+        assert venue.opening_hours == "Mo 10:00-18:00"
+
+    def test_card_on_mark_list(self):
+        client = Client()
+        user = _login(client, "placecard")
+        venue = _place(
+            "Le Grand Rex",
+            place_type=PlaceType.CINEMA,
+            address={
+                "street": "1 Bd Poissonnière",
+                "locality": "Paris",
+                "country": "FR",
+            },
+        )
+        Mark(user.identity, venue).update(ShelfType.WISHLIST, visibility=0)
+        r = client.get(f"/users/{user.username}/wishlist/place/")
+        assert r.status_code == 200
+        html = r.content.decode()
+        assert "<span>cinema</span>" in html
+        assert "<span>Paris</span>" in html
+        assert "<span>France</span>" in html
+        assert "1 Bd Poissonnière, Paris, France" in html
 
     def test_search_tab(self):
         client = Client()
