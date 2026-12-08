@@ -12958,3 +12958,60 @@ msgstr "日期"
 #: catalog/models/place_events.py:61
 msgid "performance"
 msgstr "演出"
+
+#: journal/views/checkin.py:102
+#, python-brace-format
+msgid "A check-in can have up to {count} photos."
+msgstr "每次签到最多可以有 {count} 张照片。"
+
+#: journal/templates/checkin_edit.html:61
+msgid "Are you sure to delete this check-in?"
+msgstr "确认删除这次签到吗？"
+
+#: catalog/templates/place.html:63 journal/templates/checkin_edit.html:11
+msgid "Check in"
+msgstr "签到"
+
+#: journal/templates/checkin.html:20 journal/templates/checkin.html:28
+msgid "Check-in"
+msgstr "签到"
+
+#: catalog/templates/place.html:56
+msgid "Check-ins"
+msgstr "签到"
+
+#: journal/views/checkin.py:29
+msgid "How was it? (optional)"
+msgstr "感觉如何？（选填）"
+
+#: catalog/templates/_item_checkins.html:9
+msgid "No check-ins yet."
+msgstr "还没有签到。"
+
+#: journal/models/checkin.py:267 journal/views/checkin.py:69
+msgid "Only a place can have check-ins."
+msgstr "只能在地点签到。"
+
+#: journal/templates/checkin_edit.html:40
+msgid "Photos"
+msgstr "照片"
+
+#: journal/templates/checkin_edit.html:43
+#, python-format
+msgid "Up to %(counter)s photo."
+msgid_plural "Up to %(counter)s photos."
+msgstr[0] "最多 %(counter)s 张照片。"
+
+#: journal/views/checkin.py:33
+msgid "Visit time"
+msgstr "到访时间"
+
+#: journal/models/checkin.py:175
+#, python-brace-format
+msgid "checked in at {item}"
+msgstr "在 {item} 签到"
+
+#: journal/views/checkin.py:112
+#, python-brace-format
+msgid "{name} is not a usable image."
+msgstr "{name} 不是可用的图片。"
