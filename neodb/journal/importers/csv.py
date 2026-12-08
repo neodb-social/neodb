@@ -298,7 +298,7 @@ class CsvImporter(BaseImporter):
                     source = model.objects.filter(
                         owner=owner, item=related_item
                     ).first()
-            checkin = Checkin.objects.create(
+            checkin = Checkin(
                 owner=owner,
                 item=place,
                 content=row.get("content", ""),
@@ -308,6 +308,8 @@ class CsvImporter(BaseImporter):
                 source=source,
                 past_visit=bool(source and kind[1:] == ["past"]),
             )
+            checkin.settle_import()
+            checkin.save()
             checkin.tell_in_source_post()
             return "imported"
         except Exception as e:

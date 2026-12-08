@@ -26,4 +26,12 @@ class Migration(migrations.Migration):
                 to="journal.piece",
             ),
         ),
+        migrations.AddConstraint(
+            model_name="checkin",
+            constraint=models.UniqueConstraint(
+                condition=models.Q(("past_visit", False)),
+                fields=("source",),
+                name="checkin_one_current_visit",
+            ),
+        ),
     ]

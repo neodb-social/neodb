@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, Literal, override
 
 from django.conf import settings
-from django.db import models, transaction
+from django.db import IntegrityError, models, transaction
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import escape
@@ -107,6 +107,14 @@ class Checkin(PostMediaMixin, Content):
             models.Index(fields=["item", "created_time"], name="checkin_item_time_idx"),
             models.Index(fields=["remote_id"], name="checkin_remote_id_idx"),
             models.Index(fields=["edited_time"], name="checkin_edited_time_idx"),
+        ]
+        constraints = [
+            # a mark or review tells of one current visit at most
+            models.UniqueConstraint(
+                fields=["source"],
+                condition=models.Q(past_visit=False),
+                name="checkin_one_current_visit",
+            ),
         ]
 
     @property
@@ -389,16 +397,58 @@ class Checkin(PostMediaMixin, Content):
             related_id = related.pk if related else None
             source = cls._source_in_post(owner, related, post)
             source_id = source.pk if source else None
-            if (checkin.related_item_id, checkin.source_id) != (related_id, source_id):
+            # the visit told by an older post of the source is a past one
+            past = source is not None and source.latest_post_id != post.pk
+            if source is not None and not past:
+                cls.demote_current(source.pk, keep=checkin)
+            linked = (related_id, source_id, past)
+            if (
+                checkin.related_item_id,
+                checkin.source_id,
+                checkin.past_visit,
+            ) != linked:
                 cls.objects.filter(pk=checkin.pk).update(
-                    related_item_id=related_id, source_id=source_id
+                    related_item_id=related_id, source_id=source_id, past_visit=past
                 )
                 checkin.related_item_id = related_id
                 checkin.source_id = source_id
+                checkin.past_visit = past
                 checkin.__dict__.pop("source_piece", None)
                 # the save indexed the check-in before it was linked
                 checkin.update_index()
         return checkin
+
+    @classmethod
+    def demote_current(cls, source_id: int, keep: "Checkin | None" = None) -> None:
+        """Make the current visit of a source, other than ``keep``, a past one
+        before another visit becomes the current one."""
+        qs = cls.objects.filter(source_id=source_id, past_visit=False)
+        if keep is not None and keep.pk:
+            qs = qs.exclude(pk=keep.pk)
+        for checkin in qs:
+            cls.objects.filter(pk=checkin.pk).update(past_visit=True)
+            checkin.past_visit = True
+            checkin.update_index()
+
+    def settle_import(self) -> None:
+        """Before an imported visit of a mark or review is saved: a wish has
+        no current visit, and of two current visits the later one stays."""
+        source = self.source_piece
+        if source is None or self.past_visit:
+            return
+        if isinstance(source, ShelfMember) and source.shelf_type == ShelfType.WISHLIST:
+            self.past_visit = True
+            return
+        other = Checkin.objects.filter(source_id=source.pk, past_visit=False)
+        if self.pk:
+            other = other.exclude(pk=self.pk)
+        current = other.first()
+        if current is None:
+            return
+        if current.created_time > self.created_time:
+            self.past_visit = True
+        else:
+            Checkin.demote_current(source.pk, keep=self)
 
     @classmethod
     def forget_untold(cls, post: Post) -> None:
@@ -729,13 +779,22 @@ class Checkin(PostMediaMixin, Content):
                 metadata=chosen,
             )
             checkin.__dict__["source_piece"] = source
-            checkin.save(post_when_save=False, index_when_save=False)
-            checkin.mark_been_there()
-            if embedded:
-                checkin.sync_to_webhooks("create")
+            try:
+                with transaction.atomic():
+                    checkin.save(post_when_save=False, index_when_save=False)
+            except IntegrityError:
+                # a concurrent save of the source, as a double submit of a
+                # review, made the current visit first: change that one
+                current = cls.current_for(source)
+                if current is None:
+                    raise
             else:
-                checkin.save(created=True)
-            return checkin
+                checkin.mark_been_there()
+                if embedded:
+                    checkin.sync_to_webhooks("create")
+                else:
+                    checkin.save(created=True)
+                return checkin
         current.__dict__["source_piece"] = source
         moved = current.item_id != place.pk
         if moved or not embedded:

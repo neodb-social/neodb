@@ -740,6 +740,8 @@ class NdjsonImporter(BaseImporter):
             else:
                 for k, v in fields.items():
                     setattr(checkin, k, v)
+                checkin.__dict__.pop("source_piece", None)
+            checkin.settle_import()
             # posted by the last save, when the photos are in
             checkin.save(post_when_save=False, index_when_save=False)
             restored = self._restore_attachments(owner, data, MAX_CHECKIN_PHOTOS)

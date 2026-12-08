@@ -341,6 +341,50 @@ class TestLinkedCheckinExportImport:
         old_member = Mark(user3.identity, self.movie).shelfmember
         assert old_member and old_member.latest_post is not None
 
+    def _two_current(self, fmt: str) -> str:
+        """An archive with a second current visit of the mark, a month later."""
+        later = "2021-04-01T10:00:00+00:00"
+        exporter = (NdjsonExporter if fmt == "ndjson" else CsvExporter).create(
+            user=self.user1
+        )
+        exporter.run()
+        path = exporter.local_path()
+        with zipfile.ZipFile(path) as zf:
+            names = zf.namelist()
+            files = {n: zf.read(n).decode() for n in names}
+        if fmt == "ndjson":
+            lines = files["journal.ndjson"].splitlines()
+            (r,) = [r for r in map(json.loads, lines[1:]) if r.get("type") == "Checkin"]
+            r["content"]["published"] = later
+            files["journal.ndjson"] = "\n".join([*lines, json.dumps(r)]) + "\n"
+        else:
+            rows = list(csv.DictReader(io.StringIO(files["place_checkin.csv"])))
+            out = io.StringIO()
+            writer = csv.DictWriter(out, fieldnames=list(rows[0].keys()))
+            writer.writeheader()
+            writer.writerows([*rows, {**rows[0], "timestamp": later}])
+            files["place_checkin.csv"] = out.getvalue()
+        out_path = str(self.tmp_path / f"two-{fmt}.zip")
+        with zipfile.ZipFile(out_path, "w") as zf:
+            for n in names:
+                zf.writestr(n, files[n])
+        return out_path
+
+    @pytest.mark.parametrize("fmt", ["ndjson", "csv"])
+    def test_one_current_visit_per_mark(self, fmt):
+        path = self._two_current(fmt)
+        importer = (NdjsonImporter if fmt == "ndjson" else CsvImporter).create(
+            user=self.user2, file=path, visibility=0
+        )
+        importer.run()
+        assert importer.metadata["failed"] == 0
+        member = Mark(self.user2.identity, self.movie).shelfmember
+        visits = list(
+            Checkin.objects.filter(source_id=member.pk).order_by("created_time")  # type: ignore
+        )
+        assert [c.past_visit for c in visits] == [True, False]
+        assert Checkin.current_for(member) == visits[1]  # type: ignore
+
     def test_csv(self):
         exporter = CsvExporter.create(user=self.user1)
         exporter.run()

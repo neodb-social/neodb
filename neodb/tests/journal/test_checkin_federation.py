@@ -149,6 +149,32 @@ class TestCheckinInbound:
         assert checkin.latest_post_id == old.pk
         assert Checkin.current_for(member) is None
 
+    def test_mark_again_at_another_place(self):
+        status = self._status(self.movie)
+        first = self._piece("Checkin", self.place, relatedItem=self.movie.absolute_url)
+        old = self._fetch(self.movie, [status, first])
+        earlier = Checkin.objects.get(owner=self.identity)
+        later = "2025-04-01T20:00:00+00:00"
+        second = self._piece(
+            "Checkin",
+            self.place,
+            relatedItem=self.movie.absolute_url,
+            published=later,
+            updated=later,
+        )
+        self._fetch(
+            self.movie, [{**status, "published": later, "updated": later}, second]
+        )
+        member = ShelfMember.objects.get(owner=self.identity)
+        current = Checkin.current_for(member)
+        assert current and current.pk != earlier.pk
+        earlier.refresh_from_db()
+        assert earlier.past_visit and earlier.source_id == member.pk
+        # a refetch of the older post keeps the later visit current
+        self._refetch(old, [status, first])
+        assert Checkin.current_for(member) == current
+        assert Checkin.objects.get(pk=earlier.pk).past_visit
+
     def test_review_post_with_place(self):
         review = self._piece(
             "Review",

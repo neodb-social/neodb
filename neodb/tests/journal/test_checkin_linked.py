@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 import pytest
+from django.db import IntegrityError, transaction
 from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
@@ -487,6 +488,32 @@ def test_review_with_place(user, amc):
     assert Checkin.objects.filter(source_id=review.pk).count() == 1
     Review.update_item_review(show, user.identity, None, None)
     assert not Checkin.objects.filter(source_id=review.pk).exists()
+
+
+def test_one_current_visit_per_source(user, movie, amc, rex):
+    Mark(user.identity, movie).update(ShelfType.COMPLETE, "", None, [], 0, place=amc)
+    member = mark_member(user, movie)
+    with pytest.raises(IntegrityError), transaction.atomic():
+        Checkin.objects.create(owner=user.identity, item=rex, source=member)
+    # an imported visit of a wish is a past one
+    wish = Movie.objects.create(localized_title=[{"lang": "en", "text": "Wish"}])
+    Mark(user.identity, wish).update(ShelfType.WISHLIST, "", None, [], 0)
+    visit = Checkin(owner=user.identity, item=rex, source=mark_member(user, wish))
+    visit.settle_import()
+    assert visit.past_visit
+
+
+def test_concurrent_review_save_changes_the_visit(user, amc, rex, monkeypatch):
+    show = Exhibition.objects.create(localized_title=[{"lang": "en", "text": "Show"}])
+    Review.update_item_review(show, user.identity, "T", "B", 0, place=amc)
+    review = Review.objects.get(owner=user.identity)
+    # as a second submit that read no visit before the first one saved it
+    monkeypatch.setattr(Checkin, "_settle_past_visits", lambda source, new: None)
+    Review.update_item_review(show, user.identity, "T", "B2", 0, place=rex)
+    visit = Checkin.objects.get(source_id=review.pk)
+    assert visit.item == rex and not visit.past_visit
+    review.refresh_from_db()
+    assert review.body == "B2"
 
 
 def test_review_place_unchanged_value(user, amc):
