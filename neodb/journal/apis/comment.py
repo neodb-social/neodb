@@ -80,7 +80,7 @@ def _save_standalone(request, comment: Comment, c_in: CommentInSchema) -> Commen
     comment.standalone = True
     comment.text = c_in.content
     comment.visibility = c_in.visibility
-    if c_in.position:
+    if c_in.position is not None:
         comment.metadata = {**(comment.metadata or {}), "position": c_in.position}
     comment.crosspost_when_save = c_in.post_to_fediverse
     comment.application_id_when_save = getattr(request, "application_id", None)

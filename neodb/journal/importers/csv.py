@@ -154,9 +154,16 @@ class CsvImporter(BaseImporter):
             created_time = self.parse_datetime(row.get("timestamp", ""))
 
             # Check if there's an existing review with the same or newer timestamp
-            existing_review = Review.objects.filter(
+            same_title = Review.objects.filter(
                 owner=owner, item=item, title=review_title
-            ).first()
+            )
+            # two reviews of one item may share a title; the time tells them
+            # apart, and an archive with no time falls back to the title
+            existing_review = (
+                same_title.filter(created_time=created_time).first()
+                if created_time
+                else same_title.first()
+            )
             # Skip if existing review is newer or same age
             if (
                 existing_review

@@ -603,7 +603,7 @@
       else if (saved_status && !same) text = note.dataset.status;
       note.textContent = text;
       let comment_note = form.querySelector('.mark-comment-note');
-      if (comment_note) comment_note.hidden = !((saved_status && !same) || again);
+      if (comment_note) comment_note.hidden = !((saved_status && !same) || (again && pick === 'now'));
     }
 
     function set(new_mode, new_pick, date) {

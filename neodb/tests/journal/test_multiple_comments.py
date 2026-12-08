@@ -6,7 +6,7 @@ from importlib import import_module
 import pytest
 from django.apps import apps
 from django.test import Client
-from django.urls import reverse
+from django.urls import resolve, reverse
 from lxml import html
 
 from catalog.models import Edition
@@ -398,3 +398,30 @@ def test_item_page_shows_each_comment_with_its_own_entry(reader):
     assert str(by_text["on the first"].action_label) == "want to read"
     assert by_text["on the first"].rating_grade is None
     assert by_text["on the second"].rating_grade == 9
+
+
+def test_translate_route_is_not_taken_by_the_comment_route(reader):
+    user, book, _ = reader
+    c = Comment.objects.create(owner=user.identity, item=book, text="bonjour")
+    match = resolve(reverse("journal:comment_translate", args=[c.uuid]))
+    assert match.url_name == "comment_translate"
+    match = resolve(reverse("journal:comment", args=[book.uuid, c.uuid]))
+    assert match.url_name == "comment"
+
+
+def test_changing_visibility_keeps_the_comment_with_its_entry(reader):
+    user, book, client = reader
+    Mark(user.identity, book).update(ShelfType.WISHLIST, "on the first", None, [], 0)
+    Mark(user.identity, book).update(ShelfType.COMPLETE, "on the second", 9, [], 0)
+    (earlier,) = Mark(user.identity, book).other_comments
+    first_post = earlier.latest_post_id
+    edit_url = reverse("journal:comment", args=[book.uuid, earlier.uuid])
+    assert (
+        client.post(edit_url, {"text": "on the first", "visibility": "1"}).status_code
+        == 302
+    )
+    (earlier,) = Mark(user.identity, book).other_comments
+    # the post was replaced, and the new one still leads to the entry
+    assert earlier.latest_post_id != first_post
+    assert earlier.mark_entry is not None
+    assert str(earlier.action_label) == "want to read"

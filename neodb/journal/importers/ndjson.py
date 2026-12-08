@@ -681,9 +681,19 @@ class NdjsonImporter(BaseImporter):
             if standalone:
                 # an owner may hold several of these on one item, so
                 # created_time is what identifies this one
-                existing_comment = Comment.objects.filter(
-                    owner=owner, item=item, standalone=True, created_time=published_dt
-                ).first()
+                existing_comment = (
+                    Comment.objects.filter(
+                        owner=owner, item=item, created_time=published_dt
+                    )
+                    .order_by("-standalone", "pk")
+                    .first()
+                )
+                if existing_comment and not existing_comment.standalone:
+                    # the source released it from its mark since the last import
+                    Comment.objects.filter(pk=existing_comment.pk).update(
+                        standalone=True
+                    )
+                    existing_comment.standalone = True
             else:
                 existing_comment = Comment.objects.filter(
                     owner=owner, item=item, standalone=False

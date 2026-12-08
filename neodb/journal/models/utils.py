@@ -199,7 +199,12 @@ def update_journal_for_merged_item(
                         # one keeps its own posts
                         p.standalone = True
                         fields.append("standalone")
-                    p.save(update_fields=fields)
+                    if isinstance(p, Comment):
+                        # its post is rewritten by the next real edit, when
+                        # the mark history has moved too
+                        p.save(update_fields=fields, post_when_save=False)
+                    else:
+                        p.save(update_fields=fields)
                     if isinstance(p, (Content, ListMember)):
                         p.update_index()
                 except IntegrityError:

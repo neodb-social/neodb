@@ -20,7 +20,7 @@ from .renderers import (
     render_spoiler_text,
     render_text,
 )
-from .shelf import ShelfLogEntry, ShelfManager, ShelfType
+from .shelf import ShelfLogEntry, ShelfLogEntryPost, ShelfManager, ShelfType
 
 
 class Comment(Content):
@@ -71,6 +71,13 @@ class Comment(Content):
             # incoming ap object is not newer than what we have; still
             # link the post in case it replaces a pruned one
             p.relink_post_id(post.id)
+            if p.remote_id is None:
+                # adopt a legacy row, so that another comment on the item
+                # from this peer does not match it again
+                cls.objects.filter(pk=p.pk, remote_id__isnull=True).update(
+                    remote_id=obj["id"]
+                )
+                p.remote_id = obj["id"]
             return p
         content = obj.get("content", "").strip() if obj else ""
         if not content:
@@ -171,9 +178,16 @@ class Comment(Content):
     def save(self, *args, **kwargs):
         # a standalone comment posts by itself; the mark posts its own
         kwargs.setdefault("post_when_save", self.local and self.standalone)
+        # found by the post, which a change of visibility replaces
+        entry = self.mark_entry if self.local and not self._state.adding else None
         super().save(*args, **kwargs)
-        entry = self.mark_entry if self.local else None
-        if entry and entry.comment_text != self.text:
+        if not entry:
+            return
+        if self.latest_post_id:
+            ShelfLogEntryPost.objects.get_or_create(
+                log_entry=entry, post_id=self.latest_post_id
+            )
+        if entry.comment_text != self.text:
             # the mark history shows the comment of each entry
             entry.comment_text = self.text
             entry.save(update_fields=["metadata"])
