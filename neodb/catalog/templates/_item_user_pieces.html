@@ -35,15 +35,46 @@
     </span>
     <p>{{ mark.comment.html|safe }}</p>
   {% endif %}
+  {% for comment in mark.other_comments %}
+    <span class="action">
+      <span>
+        <a href="#"
+           hx-get="{% url 'journal:comment' comment.item.uuid comment.uuid %}"
+           hx-target="body"
+           hx-swap="beforeend"
+           title="{% trans 'Edit' %}"><i class="fa-regular fa-pen-to-square"></i></a>
+      </span>
+      {% if comment.latest_post %}
+        {% include "action_like_post.html" with post=comment.latest_post %}
+        {% include "action_boost_post.html" with post=comment.latest_post %}
+        {% include "action_open_post.html" with post=comment.latest_post %}
+      {% endif %}
+    </span>
+    <p>
+      <small class="timestamp">{{ comment.created_time|date }}</small>
+      {{ comment.html|safe }}
+    </p>
+  {% endfor %}
+  {% if mark.comment or mark.other_comments %}
+    <p>
+      <small>
+        <a href="#"
+           hx-get="{% url 'journal:comment' item.uuid %}"
+           hx-target="body"
+           hx-swap="beforeend"><i class="fa-regular fa-square-plus"></i> {% trans "Add another comment" %}</a>
+      </small>
+    </p>
+  {% endif %}
   <script>window.cil=[];</script>
   {% for comment in child_item_comments %}
     <script>window.cil.push('{{ comment.item.uuid }}');</script>
     <span class="action">
       <span>
         <a href="#"
-           hx-get="{% url 'journal:comment' comment.item.uuid %}"
+           hx-get="{% url 'journal:comment' comment.item.uuid comment.uuid %}"
            hx-target="body"
-           hx-swap="beforeend"><i class="fa-regular fa-pen-to-square"></i></a>
+           hx-swap="beforeend"
+           title="{% trans 'Edit' %}"><i class="fa-regular fa-pen-to-square"></i></a>
       </span>
       {% if comment.latest_post %}
         {% include "action_like_post.html" with post=comment.latest_post %}

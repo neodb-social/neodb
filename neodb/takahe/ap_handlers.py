@@ -395,12 +395,17 @@ def _post_fetched(pk, local, post_data, create: bool | None = None):
         logger.warning(f"Post {post} has no local item matched or created")
         return
     remote_marks = []
+    # a comment sent with a Status is the mark's; one sent alone is standalone
+    in_mark = any(p["type"] == "Status" for p in pieces)
     for p in pieces:
         cls = _supported_ap_journal_types.get(p["type"])
         if not cls:
             logger.warning(f"Unknown link type {p['type']}")
             continue
-        pc = cls.update_by_ap_object(owner, item, p, post)
+        if cls is Comment:
+            pc = Comment.update_by_ap_object(owner, item, p, post, in_mark=in_mark)
+        else:
+            pc = cls.update_by_ap_object(owner, item, p, post)
         if pc and cls in [ShelfMember] and not local:
             remote_marks.append(pc)
     for mark in remote_marks:

@@ -12472,3 +12472,31 @@ msgstr ""
 #: journal/templates/review_edit.html:48
 msgid "You already reviewed this item. This will be a new review. To change an earlier one, open it:"
 msgstr ""
+
+#: journal/templates/comment.html
+msgid "Your earlier comments"
+msgstr ""
+
+#: journal/templates/comment.html
+msgid "A comment with no text will be deleted, sure to continue?"
+msgstr ""
+
+#: journal/templates/comment.html
+msgid "This adds one more comment, with its own post. Earlier comments stay as they are."
+msgstr ""
+
+#: journal/templates/comment.html
+msgid "This adds a comment with its own post. The comment of your mark does not change."
+msgstr ""
+
+#: journal/templates/comment.html
+msgid "Are you sure to delete this comment and its post?"
+msgstr ""
+
+#: journal/templates/mark.html
+msgid "If you change the comment, it is saved as a new comment. The current one stays with its entry."
+msgstr ""
+
+#: catalog/templates/_item_user_pieces.html
+msgid "Add another comment"
+msgstr ""

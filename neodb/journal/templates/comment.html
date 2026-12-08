@@ -13,14 +13,43 @@
             aria-label="Close"
             class="close"
             _="on click trigger close_dialog" />
-      <strong>{% trans "Comment" %} - {{ item.parent_item.display_title }}: {{ item.display_title }}</strong>
+      <strong>{% trans "Comment" %} -
+        {% if item.parent_item %}{{ item.parent_item.display_title }}:{% endif %}
+      {{ item.display_title }}</strong>
     </header>
     <div>
-      <form action="{% url 'journal:comment' item.uuid %}"
+      {% if earlier_comments %}
+        <details class="comment-earlier">
+          <summary>{% trans "Your earlier comments" %}</summary>
+          {% for c in earlier_comments %}
+            <p>
+              <a href="#"
+                 hx-get="{% url 'journal:comment' item.uuid c.uuid %}"
+                 hx-target="body"
+                 hx-swap="beforeend"
+                 title="{% trans 'Edit' %}"
+                 _="on click trigger close_dialog on closest <dialog/>"><i class="fa-regular fa-pen-to-square"></i></a>
+              <small class="timestamp">{{ c.created_time|date }}</small>
+              {{ c.text|truncatechars:80 }}
+            </p>
+          {% endfor %}
+        </details>
+      {% endif %}
+      <form action="{% if comment %}{% url 'journal:comment' item.uuid comment.uuid %}{% else %}{% url 'journal:comment' item.uuid %}{% endif %}"
             method="post"
-            data-submit-once>
+            data-submit-once
+            {% if comment %}onsubmit="return !!this.elements.text.value.trim() || confirm('{% trans "A comment with no text will be deleted, sure to continue?" %}');"{% endif %}>
         {% csrf_token %}
         {{ form.text }}
+        {% if not comment %}
+          <small>
+            {% if earlier_comments %}
+              {% trans "This adds one more comment, with its own post. Earlier comments stay as they are." %}
+            {% elif not is_episode %}
+              {% trans "This adds a comment with its own post. The comment of your mark does not change." %}
+            {% endif %}
+          </small>
+        {% endif %}
         <div class="post-options">
           <div role="group">
             {{ form.visibility }}
@@ -36,6 +65,12 @@
         </div>
         <div>
           <input type="submit" class="button float-right" value="{% trans "Save" %}">
+          {% if comment %}
+            <a href="#"
+               hx-post="{% url 'journal:comment' item.uuid comment.uuid %}"
+               hx-vals='{"delete": "1"}'
+               hx-confirm="{% trans 'Are you sure to delete this comment and its post?' %}">{% trans "Delete" %}</a>
+          {% endif %}
         </div>
         <div {% if item.class_name != "podcastepisode" %}style="display:none;"{% endif %}>
           <div role="group">

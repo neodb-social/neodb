@@ -300,11 +300,13 @@ class Command(SiteCommand):
         for cls in INDEXABLE_PIECE_CLASSES:
             pieces = cls.objects.filter(owner_id=identity_id, local=not remote)
             if cls is Comment:
-                # comment with a sibling mark is indexed within its ShelfMember doc
+                # the mark's comment is indexed within its ShelfMember doc;
+                # a standalone one has a doc of its own
                 pieces = pieces.exclude(
+                    standalone=False,
                     item_id__in=ShelfMember.objects.filter(owner_id=identity_id)
                     .values("item_id")
-                    .order_by()
+                    .order_by(),
                 )
             # left join keeps pieces without any post
             rows = pieces.values_list(

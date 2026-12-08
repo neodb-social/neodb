@@ -1443,7 +1443,7 @@ def build_payload(
     comment = {
         item_id: plain_excerpt(text, 2000)
         for item_id, text in Comment.objects.filter(
-            owner=owner, item_id__in=ids, visibility__lte=level
+            owner=owner, item_id__in=ids, visibility__lte=level, standalone=False
         ).values_list("item_id", "text")
     }
     tags: dict[int, list[str]] = defaultdict(list)

@@ -805,10 +805,13 @@ class TestUpdateByApObjectDuplicateRows:
         assert remaining.count() == 1
         assert not Comment.objects.filter(pk=older.pk).exists()
 
-    def test_comment_divergent_duplicate_is_kept(self):
-        """A duplicate whose content differs from the newest row must not be
-        deleted; the update still lands on the newest row without crashing."""
+    def test_comment_with_another_ap_id_is_kept(self):
+        """Rows are duplicates only when they share an AP id; a comment with
+        another id is another comment, and stays."""
         older, newer = self._make_duplicate_comments(older_text="different text")
+        Comment.objects.filter(pk=older.pk).update(
+            remote_id="https://example.com/comment/2"
+        )
         post = _make_remote_post(self.identity.pk, post_id=66664)
         result = Comment.update_by_ap_object(
             self.identity,

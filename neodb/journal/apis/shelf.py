@@ -32,7 +32,7 @@ from journal.models.common import (
 )
 from journal.models.comment import Comment
 from journal.models.rating import Rating
-from journal.models.shelf import ShelfMember
+from journal.models.shelf import ShelfLogEntry, ShelfLogEntryPost, ShelfMember
 from takahe.utils import Takahe
 from users.apis import UserIdentitySchema
 from users.models import User
@@ -89,9 +89,9 @@ def _prefetch_shelf_members(
         viewer if isinstance(viewer, User) else None, owner
     )
     comments = dict(
-        Comment.objects.filter(visible, item_id__in=item_ids).values_list(
-            "item_id", "text"
-        )
+        Comment.objects.filter(
+            visible, item_id__in=item_ids, standalone=False
+        ).values_list("item_id", "text")
     )
     ratings = dict(
         Rating.objects.filter(visible, item_id__in=item_ids).values_list(
@@ -149,9 +149,29 @@ class MarkLogSchema(Schema):
     # item: ItemSchema
     timestamp: datetime.datetime
     comment_text: str | None
+    # the comment this entry was written with, when it still exists; edit
+    # or delete it through /api/me/comment/{uuid}
+    comment_uuid: str | None = None
     rating_grade: int | None = Field(ge=1, le=10)
     progress_type: Note.ProgressType | None
     progress_value: str | None
+
+    @staticmethod
+    def resolve_comment_uuid(obj: ShelfLogEntry) -> str | None:
+        if not obj.comment_text:
+            return None
+        # a comment written before entries had their own is linked to the
+        # posts of every entry, so the text has to match as well
+        comment = Comment.objects.filter(
+            owner_id=obj.owner_id,
+            item_id=obj.item_id,
+            text=obj.comment_text,
+            # through rows only: the posts themselves are in another database
+            post_relations__post_id__in=ShelfLogEntryPost.objects.filter(
+                log_entry=obj
+            ).values("post_id"),
+        ).first()
+        return comment.uuid if comment else None
 
 
 class CalendarDaySchema(Schema):

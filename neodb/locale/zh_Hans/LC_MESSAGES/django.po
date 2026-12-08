@@ -12524,3 +12524,31 @@ msgstr "没有匹配的收藏单。"
 #: journal/templates/review_edit.html:48
 msgid "You already reviewed this item. This will be a new review. To change an earlier one, open it:"
 msgstr "你已经评论过这个条目。这将是一篇新的评论。要修改之前的评论，请打开："
+
+#: journal/templates/comment.html
+msgid "Your earlier comments"
+msgstr "你之前的短评"
+
+#: journal/templates/comment.html
+msgid "A comment with no text will be deleted, sure to continue?"
+msgstr "没有内容的短评将被删除，确定继续吗？"
+
+#: journal/templates/comment.html
+msgid "This adds one more comment, with its own post. Earlier comments stay as they are."
+msgstr "这将新增一条短评，并单独发布一条帖文。之前的短评保持不变。"
+
+#: journal/templates/comment.html
+msgid "This adds a comment with its own post. The comment of your mark does not change."
+msgstr "这将新增一条短评，并单独发布一条帖文。标记中的短评不会改变。"
+
+#: journal/templates/comment.html
+msgid "Are you sure to delete this comment and its post?"
+msgstr "确定删除这条短评及其帖文吗？"
+
+#: journal/templates/mark.html
+msgid "If you change the comment, it is saved as a new comment. The current one stays with its entry."
+msgstr "如果修改短评，将保存为一条新的短评。当前的短评会保留在原来的记录中。"
+
+#: catalog/templates/_item_user_pieces.html
+msgid "Add another comment"
+msgstr "再写一条短评"

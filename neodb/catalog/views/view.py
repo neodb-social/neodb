@@ -444,7 +444,7 @@ def _prefetch_mark_list(members: list["ShelfMember"], user) -> None:
     owner_map = {m.owner_id: m.owner for m in members}
     item_map = {m.item_id: m.item for m in members}
     if q:
-        for c in Comment.objects.filter(q):
+        for c in Comment.objects.filter(q, standalone=False):
             c.owner = owner_map[c.owner_id]
             c.item = item_map[c.item_id]
             comments_by_key[(c.owner_id, c.item_id)] = c

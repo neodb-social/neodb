@@ -342,7 +342,9 @@ class ShelfMemberManager(PolymorphicManager):
             owner_id=models.OuterRef("owner_id"), item_id=models.OuterRef("item_id")
         ).values("grade")[:1]
         comment_subquery = Comment.objects.filter(
-            owner_id=models.OuterRef("owner_id"), item_id=models.OuterRef("item_id")
+            owner_id=models.OuterRef("owner_id"),
+            item_id=models.OuterRef("item_id"),
+            standalone=False,
         ).values("text")[:1]
         return (
             super()
@@ -567,7 +569,9 @@ class ShelfMember(ListMember):
     def sibling_comment(self) -> "Comment | None":
         from .comment import Comment
 
-        return Comment.objects.filter(owner=self.owner, item=self.item).first()
+        return Comment.objects.filter(
+            owner=self.owner, item=self.item, standalone=False
+        ).first()
 
     @cached_property
     def sibling_rating(self) -> "Rating | None":

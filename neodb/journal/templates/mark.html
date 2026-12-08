@@ -118,6 +118,9 @@
           <fieldset>
             {{ form.text }}
           </fieldset>
+          {% if mark.comment %}
+            <small class="mark-comment-note" role="status" hidden>{% trans "If you change the comment, it is saved as a new comment. The current one stays with its entry." %}</small>
+          {% endif %}
         </div>
         <div>
           <div class="tag-input">
@@ -599,6 +602,8 @@
       else if (again) text = pick === 'now' ? note.dataset.again : note.dataset.againEarlier;
       else if (saved_status && !same) text = note.dataset.status;
       note.textContent = text;
+      let comment_note = form.querySelector('.mark-comment-note');
+      if (comment_note) comment_note.hidden = !((saved_status && !same) || again);
     }
 
     function set(new_mode, new_pick, date) {

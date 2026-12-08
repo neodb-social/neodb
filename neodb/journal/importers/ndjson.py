@@ -677,12 +677,21 @@ class NdjsonImporter(BaseImporter):
             if not item:
                 raise KeyError(f"Could not find item: {item_url}")
             content = content_data.get("content", "")
-            existing_comment = Comment.objects.filter(owner=owner, item=item).first()
+            standalone = bool(data.get("standalone"))
+            if standalone:
+                # an owner may hold several of these on one item, so
+                # created_time is what identifies this one
+                existing_comment = Comment.objects.filter(
+                    owner=owner, item=item, standalone=True, created_time=published_dt
+                ).first()
+            else:
+                existing_comment = Comment.objects.filter(
+                    owner=owner, item=item, standalone=False
+                ).first()
             if existing_comment:
                 if self._is_current(existing_comment, updated_dt, published_dt):
                     return "skipped"
-                # a newer export updates the existing comment in place;
-                # creating another row would duplicate (owner, item).
+                # a newer export updates the existing comment in place
                 existing_comment.text = content
                 if published_dt:
                     existing_comment.created_time = published_dt
@@ -692,7 +701,7 @@ class NdjsonImporter(BaseImporter):
                 # the mark import covers commented marks, idx-sync covers
                 # lone comments (e.g. on episodes), same as before import
                 # hooks existed
-                existing_comment.save(index_when_save=False)
+                existing_comment.save(index_when_save=False, post_when_save=False)
                 self._restore_edited_time(existing_comment, updated_dt)
                 return "imported"
             comment = Comment(
@@ -701,9 +710,10 @@ class NdjsonImporter(BaseImporter):
                 text=content,
                 visibility=visibility,
                 metadata=metadata,
+                standalone=standalone,
                 **({"created_time": published_dt} if published_dt else {}),
             )
-            comment.save(index_when_save=False)
+            comment.save(index_when_save=False, post_when_save=False)
             self._restore_edited_time(comment, updated_dt)
             return "imported"
         except Exception:

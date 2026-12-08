@@ -12,6 +12,7 @@ from django.utils import timezone
 
 from catalog.models import Edition
 from journal.models import Comment, Note, Rating, Review, ShelfMember
+from takahe.ap_handlers import post_fetched
 from takahe.models import Domain, Post
 from takahe.models import Identity as TakaheIdentity
 from takahe.utils import Takahe
@@ -77,11 +78,11 @@ CASES: list[tuple[Any, Callable[..., dict], Any, Any, Callable[[Any], Any]]] = [
 def _version_ids(cls: Any) -> tuple[int, int]:
     """AP ids of an older and a newer version of one piece.
 
-    An owner may hold several reviews of an item, so a review is matched by
-    its AP id and two ids are two reviews. The other pieces are one per
-    owner and item, whatever their id.
+    An owner may hold several reviews of and comments on an item, so these
+    are matched by AP id and two ids are two pieces. A rating and a status
+    are one per owner and item, whatever their id.
     """
-    return (1, 1) if cls is Review else (1, 2)
+    return (1, 1) if cls in (Review, Comment) else (1, 2)
 
 
 @pytest.mark.django_db(databases="__all__")
@@ -169,3 +170,81 @@ class TestRemoteEditOrder:
         note.refresh_from_db()
         assert note.content == "second"
         assert note.edited_time == datetime.fromisoformat(T2)
+
+    def test_comment_sent_with_a_mark_replaces_the_marks_comment(self):
+        first = Comment.update_by_ap_object(
+            self.owner,
+            self.book,
+            _comment(1, "first read", T1),
+            self._post(_comment(1, "first read", T1)),
+            in_mark=True,
+        )
+        second = Comment.update_by_ap_object(
+            self.owner,
+            self.book,
+            _comment(2, "second read", T2),
+            self._post(_comment(2, "second read", T2)),
+            in_mark=True,
+        )
+        assert first is not None and second is not None
+        first.refresh_from_db()
+        assert first.standalone is True
+        assert first.text == "first read"
+        assert second.standalone is False
+        assert list(
+            Comment.objects.filter(
+                owner=self.owner, item=self.book, standalone=False
+            ).values_list("pk", flat=True)
+        ) == [second.pk]
+
+    def test_comment_sent_alone_is_standalone(self):
+        mine = Comment.update_by_ap_object(
+            self.owner,
+            self.book,
+            _comment(1, "with the mark", T1),
+            self._post(_comment(1, "with the mark", T1)),
+            in_mark=True,
+        )
+        free = Comment.update_by_ap_object(
+            self.owner,
+            self.book,
+            _comment(2, "a later thought", T2),
+            self._post(_comment(2, "a later thought", T2)),
+            in_mark=False,
+        )
+        assert mine is not None and free is not None
+        mine.refresh_from_db()
+        assert mine.standalone is False
+        assert free.standalone is True
+        assert Comment.objects.filter(owner=self.owner, item=self.book).count() == 2
+
+    def test_earlier_marks_comment_arriving_late_does_not_take_the_mark(self):
+        newer = {**_comment(2, "second read", T2), "published": T1}
+        older = _comment(1, "first read", T1)
+        current = Comment.update_by_ap_object(
+            self.owner, self.book, newer, self._post(newer), in_mark=True
+        )
+        late = Comment.update_by_ap_object(
+            self.owner, self.book, older, self._post(older), in_mark=True
+        )
+        assert current is not None and late is not None
+        current.refresh_from_db()
+        assert current.standalone is False
+        assert late.standalone is True
+
+    def test_fetched_mark_post_carries_the_marks_comment(self):
+        tag = [{"type": "Edition", "href": self.book.absolute_url}]
+        status = _status(1, "complete", T1)
+        comment = _comment(1, "with the mark", T1)
+        obj = {"tag": tag, "relatedWith": [status, comment]}
+        post = self._post(status)
+        post_fetched(post.pk, obj)
+        mine = Comment.objects.get(owner=self.owner, item=self.book)
+        assert mine.standalone is False
+        assert mine.sibling_shelfmember is not None
+
+        free = _comment(2, "a later thought", T2)
+        post_fetched(self._post(free).pk, {"tag": tag, "relatedWith": [free]})
+        mine.refresh_from_db()
+        assert mine.standalone is False
+        assert Comment.objects.get(remote_id=free["id"]).standalone is True

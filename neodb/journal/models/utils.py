@@ -173,7 +173,19 @@ def update_journal_for_merged_item(
             with transaction.atomic():
                 try:
                     p.item = new_item
-                    p.save(update_fields=["item_id"])
+                    fields = ["item_id"]
+                    if (
+                        isinstance(p, Comment)
+                        and not p.standalone
+                        and Comment.objects.filter(
+                            owner_id=p.owner_id, item=new_item, standalone=False
+                        ).exists()
+                    ):
+                        # the target has the mark's comment already; this
+                        # one keeps its own posts
+                        p.standalone = True
+                        fields.append("standalone")
+                    p.save(update_fields=fields)
                     if isinstance(p, (Content, ListMember)):
                         p.update_index()
                 except IntegrityError:

@@ -24,6 +24,7 @@ urlpatterns = [
     path("cover_marks", cover_marks, name="cover_marks"),
     path("item/<str:item_uuid>/progress", book_progress, name="book_progress"),
     path("comment/<str:item_uuid>", comment, name="comment"),
+    path("comment/<str:item_uuid>/<str:comment_uuid>", comment, name="comment"),
     path(
         "comment/translate/<str:comment_uuid>",
         comment_translate,

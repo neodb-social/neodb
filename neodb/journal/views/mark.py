@@ -7,7 +7,8 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import BadRequest, PermissionDenied
 from django.core.signing import b62_decode
 from django.http import Http404, HttpResponse, HttpResponseBase, HttpResponseRedirect
-from django.shortcuts import get_object_or_404, render
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext as _
 from django.views.decorators.http import require_http_methods
@@ -357,18 +358,40 @@ def mark_log(request: AuthedHttpRequest, item_uuid, log_id):
 
 @login_required
 @require_http_methods(["GET", "POST"])
-def comment(request: AuthedHttpRequest, item_uuid):
+def comment(request: AuthedHttpRequest, item_uuid, comment_uuid=None):
+    """Add a standalone comment on an item, or edit one by its uuid.
+
+    The mark's own comment is edited in the mark dialog.
+    """
     item = get_object_or_404(Item, uid=get_uuid_or_404(item_uuid))
-    if item.class_name not in ["podcastepisode", "tvepisode"]:
-        raise BadRequest("Commenting this type of items is not supported yet.")
-    comment = Comment.objects.filter(owner=request.user.identity, item=item).first()
+    owner = request.user.identity
+    comment = None
+    if comment_uuid:
+        comment = get_object_or_404(
+            Comment, owner=owner, item=item, uid=get_uuid_or_404(comment_uuid)
+        )
+        if comment.sibling_shelfmember:
+            return redirect(reverse("journal:mark", args=[item.uuid]))
     if request.method == "GET":
+        earlier = (
+            []
+            if comment
+            else [
+                c
+                for c in Comment.objects.filter(owner=owner, item=item).order_by(
+                    "-created_time", "-pk"
+                )
+                if not c.sibling_shelfmember
+            ]
+        )
         return render(
             request,
             "comment.html",
             {
                 "item": item,
                 "comment": comment,
+                "earlier_comments": earlier,
+                "is_episode": item.class_name in ("podcastepisode", "tvepisode"),
                 "form": CommentForm(
                     initial={
                         "text": comment.text if comment else "",
@@ -385,6 +408,10 @@ def comment(request: AuthedHttpRequest, item_uuid):
                 raise Http404(_("Content not found"))
             comment.delete()
             referer = get_safe_referer_url(request)
+            if request.headers.get("HX-Request"):
+                response = HttpResponse(status=204)
+                response["HX-Redirect"] = referer
+                return response
             return HttpResponseRedirect(referer)
         form = CommentForm(request.POST)
         if not form.is_valid():
@@ -392,6 +419,11 @@ def comment(request: AuthedHttpRequest, item_uuid):
             raise BadRequest(_("Invalid input"))
         visibility = form.cleaned_data["visibility"]
         text = form.cleaned_data["text"]
+        if not text.strip():
+            if not comment:
+                raise BadRequest(_("Invalid input"))
+            comment.delete()
+            return HttpResponseRedirect(get_safe_referer_url(request))
         position = None
         if item.class_name == "podcastepisode":
             position = form.cleaned_data["position"] or "0:0:0"
@@ -402,20 +434,17 @@ def comment(request: AuthedHttpRequest, item_uuid):
                 if settings.DEBUG:
                     raise
                 position = None
-        d: dict[str, object] = {"text": text, "visibility": visibility}
+        if comment is None:
+            comment = Comment(owner=owner, item=item)
+        # a comment with no mark was standalone before the flag existed
+        comment.standalone = True
+        comment.text = text
+        comment.visibility = visibility
         if position:
-            d["metadata"] = {"position": position}
-        delete_existing_post = comment is not None and comment.visibility != visibility
-        share_to_mastodon = form.cleaned_data["share_to_mastodon"]
-        comment = Comment.objects.update_or_create(
-            owner=request.user.identity, item=item, defaults=d
-        )[0]
-        update_mode = 1 if delete_existing_post else 0
+            comment.metadata = {**(comment.metadata or {}), "position": position}
+        comment.crosspost_when_save = form.cleaned_data["share_to_mastodon"]
         comment.language_when_save = form.cleaned_data["language"]
-        comment.sync_to_timeline(update_mode)
-        if share_to_mastodon:
-            comment.sync_to_social_accounts(update_mode)
-        comment.update_index()
+        comment.save()
         referer = get_safe_referer_url(request)
         return HttpResponseRedirect(referer)
 

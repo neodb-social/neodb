@@ -379,7 +379,9 @@ class Collection(List[CollectionMember]):
                     )
                     comments = {
                         c.item_id: c.text
-                        for c in Comment.objects.filter(item__in=items).filter(q)
+                        for c in Comment.objects.filter(
+                            item__in=items, standalone=False
+                        ).filter(q)
                     }
                     for m in members:
                         m["note"] = comments.get(m["item"].pk, "")

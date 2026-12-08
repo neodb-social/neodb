@@ -145,17 +145,21 @@ and a `User-Agent` like `NeoDB/1.0 (+https://neodb.social)`:
 - `changes` is a list. Today each delivery carries one entry; consumers
   should nonetheless loop over it. A ping from the developer console sends
   the same document with an empty list.
-- `type` is one of `mark`, `review`, `note`, `collection`, `article`;
+- `type` is one of `mark`, `comment`, `review`, `note`, `collection`,
+  `article`;
   `action` is `create`, `update` or `delete`.
 - On `create` and `update`, `object` is exactly what the API returns for the
   piece (as in `GET /api/me/shelf/item/{uuid}`, `/api/me/note/item/{uuid}/`,
+  `/api/me/comment/item/{uuid}/`,
   `/api/review/{uuid}`, `/api/collection/{uuid}`, `/api/article/{uuid}`),
   minus fields the API documents as deprecated.
 - On `delete`, `object` only identifies the piece: `{"uuid": "..."}`, or
   `{"item": {"uuid": "..."}}` for a mark, since marks are addressed by item.
 
 One delivery is sent per change: editing a mark's shelf, comment, rating and
-tags together yields one `mark` `update`. Delivery is one attempt, without
+tags together yields one `mark` `update`. A `comment` change is sent only for
+a standalone comment, which has its own post; the comment of a mark is part
+of the `mark` change. Delivery is one attempt, without
 retry or signature. After 100 consecutive failures (counted over a week) the
 webhook is disabled until it is set again.
 

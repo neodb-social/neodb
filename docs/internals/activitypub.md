@@ -78,8 +78,8 @@ reviews):
   `type` is one of:
     - `Status` — `status` is one of `complete`, `progress`, `wishlist`, `dropped`
     - `Rating` — `value` is the grade (integer 1-10); `worst` is always 1, `best` always 10
-    - `Comment` — `content` is the comment text
-    - `Review` — `name` is the title, `content` the body, `mediaType` is `text/markdown` (see [Review](#review))
+    - `Comment` — `content` is the comment text. A `Comment` in the same post as a `Status` is the comment of that mark; a `Comment` alone in a post is a standalone comment. A user may have several comments on one item, each with its own `id`
+    - `Review` — `name` is the title, `content` the body, `mediaType` is `text/markdown` (see [Review](#review)). A user may have several reviews of one item, each with its own `id`
     - `Note` — `name` is the title, `content` the note text (older instances sent the title as `title`; it is still emitted alongside `name`, and readers accept either)
     - `Shelf` — the lightweight envelope of a Collection or Shelf (see [Collections and shelves](#collections-and-shelves))
 - `tag` carries the catalog items referenced by the activity. Each item's `type`
