@@ -12,7 +12,7 @@ from django.utils import timezone
 from PIL import Image
 
 from catalog.models import Movie, Place
-from journal.models import Checkin, Mark, ShelfType
+from journal.models import Attachment, Checkin, Mark, ShelfType
 from users.models import User
 
 
@@ -134,7 +134,12 @@ class TestCheckinViews:
         bad = SimpleUploadedFile("x.png", b"not an image", content_type="image/png")
         r = self.client.post(self.url, {"visibility": 0, "photos": [bad]})
         assert r.status_code == 400
+        bad.seek(0)
+        r = self.client.post(self.url, {"visibility": 0, "photos": [_upload(), bad]})
+        assert r.status_code == 400
         assert not Checkin.objects.exists()
+        # the valid photo of a refused form is not stored
+        assert not Attachment.objects.filter(owner=self.identity).exists()
 
     def test_page_and_visibility(self):
         public = Checkin.check_in(self.identity, self.place, "hello", visibility=0)

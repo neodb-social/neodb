@@ -122,14 +122,15 @@ def checkin_edit(
             ),
         )
         return render(request, "checkin_edit.html", context, status=400)
-    added = []
     for f in files:
         try:
-            added.append(Attachment.register_image(owner, f))
+            Attachment.validate_image(f)
         except ValueError:
             form.add_error(None, _("{name} is not a usable image.").format(name=f.name))
     if form.errors:
         return render(request, "checkin_edit.html", context, status=400)
+    # registered only when all are valid, so a refused form stores none
+    added = [Attachment.register_image(owner, f) for f in files]
     data = form.cleaned_data
     if checkin:
         visit_time = data["visit_time"]

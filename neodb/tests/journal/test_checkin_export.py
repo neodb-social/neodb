@@ -12,7 +12,7 @@ from PIL import Image
 from catalog.models import Movie, Place, PlaceType
 from journal.exporters import CsvExporter, NdjsonExporter
 from journal.importers import CsvImporter, NdjsonImporter
-from journal.models import Attachment, Checkin, Mark, ShelfType
+from journal.models import MAX_CHECKIN_PHOTOS, Attachment, Checkin, Mark, ShelfType
 from takahe.models import Post
 from users.models import User
 
@@ -107,6 +107,33 @@ class TestCheckinExportImport:
         importer.run()
         assert len(self._imported()) == 2
         assert _post_count(self.user2) == 2
+
+    def test_ndjson_photo_limit(self, tmp_path):
+        exporter = NdjsonExporter.create(user=self.user1)
+        exporter.run()
+        with zipfile.ZipFile(exporter.local_path()) as zf:
+            names = zf.namelist()
+            files = {n: zf.read(n) for n in names}
+        lines = files["journal.ndjson"].decode().splitlines()
+        for i, line in enumerate(lines):
+            r = json.loads(line)
+            if r.get("type") == "Checkin" and r.get("attachments"):
+                r["attachments"] = r["attachments"] * (MAX_CHECKIN_PHOTOS + 2)
+                lines[i] = json.dumps(r)
+        files["journal.ndjson"] = ("\n".join(lines) + "\n").encode()
+        path = str(tmp_path / "many.zip")
+        with zipfile.ZipFile(path, "w") as zf:
+            for n in names:
+                zf.writestr(n, files[n])
+        importer = NdjsonImporter.create(user=self.user2, file=path, visibility=0)
+        importer.run()
+        first = self._imported()[0]
+        assert first.attachment_records.count() == MAX_CHECKIN_PHOTOS
+        # the files past the limit were not stored
+        assert (
+            Attachment.objects.filter(owner=self.user2.identity).count()
+            == MAX_CHECKIN_PHOTOS
+        )
 
     def test_csv_round_trip(self):
         exporter = CsvExporter.create(user=self.user1)

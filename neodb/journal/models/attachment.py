@@ -441,11 +441,9 @@ class Attachment(models.Model):
             description=description,
         )
 
-    @classmethod
-    def register_image(
-        cls, owner: APIdentity, file: File, description: str = ""
-    ) -> "Attachment":
-        """Validate an uploaded image and register it.
+    @staticmethod
+    def validate_image(file: File) -> tuple[File, str, int | None, int | None]:
+        """The file, its extension, width and height, for an uploaded image.
 
         Raises ValueError when the file is too large, does not decode as an
         image, or is of a type not accepted.
@@ -469,6 +467,15 @@ class Attachment(models.Model):
             raise ValueError("Unsupported image type")
         width, height = image.size if image else (None, None)
         f.seek(0)
+        return f, ext, width, height
+
+    @classmethod
+    def register_image(
+        cls, owner: APIdentity, file: File, description: str = ""
+    ) -> "Attachment":
+        """Validate an uploaded image and register it; see validate_image."""
+        f, ext, width, height = cls.validate_image(file)
+        mimetype = f"image/{'jpeg' if ext == 'jpg' else ext}"
         return cls.register(
             owner,
             f,

@@ -666,10 +666,13 @@ class NdjsonImporter(BaseImporter):
             return "failed"
 
     def _restore_attachments(
-        self, owner: APIdentity, data: Dict[str, Any]
+        self, owner: APIdentity, data: Dict[str, Any], limit: int | None = None
     ) -> list[Attachment]:
+        """``limit``: the most to restore; files past it are not stored."""
         restored: list[Attachment] = []
         for atta in data.get("attachments") or []:
+            if limit is not None and len(restored) >= limit:
+                break
             if not isinstance(atta, dict):
                 continue
             a = self._restore_note_attachment(owner, atta)
@@ -738,9 +741,9 @@ class NdjsonImporter(BaseImporter):
                     setattr(checkin, k, v)
             # posted by the last save, when the photos are in
             checkin.save(post_when_save=False, index_when_save=False)
-            restored = self._restore_attachments(owner, data)
+            restored = self._restore_attachments(owner, data, MAX_CHECKIN_PHOTOS)
             if restored or checkin.attachment_records.exists():
-                checkin.attachment_records.set(restored[:MAX_CHECKIN_PHOTOS])
+                checkin.attachment_records.set(restored)
             checkin.save(created=created)
             checkin.tell_in_source_post()
             self._restore_edited_time(checkin, updated_dt)
