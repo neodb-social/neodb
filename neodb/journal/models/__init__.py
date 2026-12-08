@@ -5,6 +5,10 @@ from .attachment import (
     is_owned_upload,
     link_attachments_to_piece,
 )
+from .checkin import MAX_CHECKIN_PHOTOS, Checkin
+
+# CollectionMember.note is a jsondata field, which the Piece.note accessor
+# shadows once Note is defined: no module above may import .note
 from .collection import UNMARKED, Collection, CollectionMember, FeaturedCollection
 from .comment import Comment
 from .common import (
@@ -25,10 +29,6 @@ from .common import (
 from .crosspost import CrosspostRetry
 from .like import Like
 from .mark import Mark
-
-# after .collection: CollectionMember.note is a jsondata field, which
-# yields to a Piece.note accessor that already exists when it is defined
-from .checkin import MAX_CHECKIN_PHOTOS, Checkin
 from .mixins import UserOwnedObjectMixin
 from .note import Note
 from .rating import Rating
