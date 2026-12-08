@@ -878,6 +878,12 @@ class Item(PolymorphicModel):
             index = CatalogIndex.instance()
             index.replace_item(self)
 
+    @staticmethod
+    def enqueue_index_update(item_ids: list[int]) -> None:
+        from catalog.search import CatalogIndex
+
+        CatalogIndex.enqueue_replace_items(item_ids)
+
     def delete_index(self):
         from catalog.search import CatalogIndex
 

@@ -32,12 +32,21 @@ if TYPE_CHECKING:
     from .exhibition import Exhibition
     from .performance import Performance, PerformanceProduction
 
+    EventQuerySet = (
+        models.QuerySet[Exhibition]
+        | models.QuerySet[Performance]
+        | models.QuerySet[PerformanceProduction]
+    )
+
 logger = logging.getLogger(__name__)
 
 # deepest within chain walked; real hierarchies stop well before this
 _MAX_WITHIN_DEPTH = 20
 # entries of "Places here" shown on a place page
 CONTAINED_PLACES_LIMIT = 50
+# events moved by a merge of their venue whose search entries are refreshed;
+# above this the merge only logs, so it stays quick
+MERGED_EVENTS_REINDEX_LIMIT = 300
 
 OSM_BASE_URL = "https://www.openstreetmap.org/"
 
@@ -294,8 +303,16 @@ class Place(Item):
         super().save(*args, **kwargs)
 
     def is_deletable(self) -> bool:
-        # deleting a place would leave its sub-places inside nothing
-        return super().is_deletable() and not self.contained_places_qs().exists()
+        # deleting a place would leave its sub-places inside nothing, and what
+        # is held here without its venue
+        return (
+            super().is_deletable()
+            and not self.contained_places_qs().exists()
+            and not any(
+                events.filter(is_deleted=False, merged_to_item__isnull=True).exists()
+                for events in self._event_querysets()
+            )
+        )
 
     def recast_to(self, model: "builtins.type[Item]") -> "Item":
         if isinstance(self, model):
@@ -308,12 +325,17 @@ class Place(Item):
             if parent_id is not None and children.filter(pk=parent_id).exists():
                 parent_id = None
             children.update(within_id=parent_id)
-            # the row is deleted without on_delete, so unlink what is held here
+            # the row is deleted without on_delete, so unlink what is held
+            # here, and keep the venue name as text where there is none
+            name = self.display_title
             for events in self._event_querysets():
+                for event in events:
+                    if event._set_location_name(name):
+                        Item.objects.filter(pk=event.pk).update(metadata=event.metadata)
                 events.update(venue=None)
             return super().recast_to(model)
 
-    def _event_querysets(self) -> "list[models.QuerySet[Item]]":
+    def _event_querysets(self) -> "list[EventQuerySet]":
         """Items held at this place, deleted and merged ones included."""
         return [
             self.exhibitions.all(),
@@ -494,8 +516,19 @@ class Place(Item):
         Place.objects.filter(within_id=self.pk).exclude(pk=to_item.pk).exclude(
             pk__in=above_target
         ).update(within_id=to_item.pk)
+        # their search entries name the venue, so they are refreshed
+        moved: list[int] = []
         for events in self._event_querysets():
+            moved += events.filter(
+                is_deleted=False, merged_to_item__isnull=True
+            ).values_list("pk", flat=True)[: MERGED_EVENTS_REINDEX_LIMIT + 1]
             events.update(venue=to_item)
+        if len(moved) > MERGED_EVENTS_REINDEX_LIMIT:
+            logger.warning(
+                f"over {MERGED_EVENTS_REINDEX_LIMIT} events moved from {self} to {to_item}, search index not refreshed"
+            )
+        elif moved:
+            transaction.on_commit(lambda: Item.enqueue_index_update(moved))
 
     def to_indexable_titles(self) -> list[str]:
         return list({t["text"] for t in self.localized_title if t["text"]})
@@ -640,6 +673,14 @@ class VenueMixin:
         if self.location:
             return False
         self.location = name
+        return True
+
+    def _take_venue_of(self, source: "VenueMixin") -> bool:
+        """Take the venue of an item merged into this one, if this has none."""
+        venue = source.live_venue
+        if self.venue_id is not None or venue is None:
+            return False
+        self.venue = venue
         return True
 
     def venue_schema_org(self, schema_type: str = "Place") -> dict[str, Any] | None:

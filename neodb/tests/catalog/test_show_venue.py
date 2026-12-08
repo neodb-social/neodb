@@ -72,8 +72,29 @@ class TestShowVenue:
         target.recast_to(Edition)
         # the deferred foreign key of a dangling venue would fail here
         connection.check_constraints()
-        assert Performance.objects.get(pk=show.pk).venue_id is None
-        assert PerformanceProduction.objects.get(pk=run.pk).venue_id is None
+        show = Performance.objects.get(pk=show.pk)
+        assert show.venue_id is None
+        assert show.location == ["Shakespeare's Globe"]
+        run = PerformanceProduction.objects.get(pk=run.pk)
+        assert run.venue_id is None
+        assert run.location == ["Shakespeare's Globe"]
+
+    def test_recast_keeps_location_text(self):
+        globe = _place("Globe")
+        run = _production("2024", venue=globe, location=["Bankside"])
+        globe.recast_to(Edition)
+        assert PerformanceProduction.objects.get(pk=run.pk).location == ["Bankside"]
+
+    def test_merge_keeps_venue(self):
+        globe = _place("Globe")
+        show = _show("Hamlet", venue=globe)
+        target = _show("Hamlet (Globe)")
+        show.merge_to(target)
+        assert Performance.objects.get(pk=target.pk).venue_id == globe.pk
+        run = _production("2024", venue=globe)
+        run_target = _production("2024 run")
+        run.merge_to(run_target)
+        assert PerformanceProduction.objects.get(pk=run_target.pk).venue_id == globe.pk
 
     def test_api_has_venue_reference(self):
         globe = _place("Globe")

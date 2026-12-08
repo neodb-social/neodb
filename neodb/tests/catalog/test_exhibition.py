@@ -164,13 +164,107 @@ class TestExhibitionModel:
         moma.merge_to(target)
         assert Exhibition.objects.get(pk=e.pk).venue_id == target.pk
 
+    def test_place_merge_refreshes_search_entries(
+        self, django_capture_on_commit_callbacks
+    ):
+        moma = _place("MoMA")
+        target = _place("Museum of Modern Art")
+        e = _exhibition("Matisse", venue=moma)
+        gone = _exhibition("Gone", venue=moma, is_deleted=True)
+        with (
+            patch.object(Item, "enqueue_index_update") as enqueue,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            moma.merge_to(target)
+        enqueue.assert_called_once_with([e.pk])
+        assert Exhibition.objects.get(pk=gone.pk).venue_id == target.pk
+
+    def test_place_merge_skips_refresh_of_many_events(
+        self, django_capture_on_commit_callbacks, caplog
+    ):
+        moma = _place("MoMA")
+        target = _place("Museum of Modern Art")
+        e = _exhibition("Matisse", venue=moma)
+        with (
+            patch("catalog.models.place.MERGED_EVENTS_REINDEX_LIMIT", 0),
+            patch.object(Item, "enqueue_index_update") as enqueue,
+            django_capture_on_commit_callbacks(execute=True),
+        ):
+            moma.merge_to(target)
+        enqueue.assert_not_called()
+        assert "search index not refreshed" in caplog.text
+        assert Exhibition.objects.get(pk=e.pk).venue_id == target.pk
+
     def test_place_recast_unlinks_exhibitions(self):
         moma = _place("MoMA")
         e = _exhibition("Matisse", venue=moma)
+        named = _exhibition("Picasso", venue=moma, location="Floor 5")
         moma.recast_to(Edition)
         # the deferred foreign key of a dangling venue would fail here
         connection.check_constraints()
-        assert Exhibition.objects.get(pk=e.pk).venue_id is None
+        e = Exhibition.objects.get(pk=e.pk)
+        assert e.venue_id is None
+        # the venue name is kept as text, where there was no text
+        assert e.location == "MoMA"
+        assert Exhibition.objects.get(pk=named.pk).location == "Floor 5"
+
+    def test_place_with_events_is_not_deletable(self):
+        moma = _place("MoMA")
+        e = _exhibition("Matisse", venue=moma)
+        assert not moma.is_deletable()
+        e.is_deleted = True
+        e.save()
+        assert moma.is_deletable()
+        globe = _place("Globe")
+        show = Performance.objects.create(
+            localized_title=[{"lang": "en", "text": "Hamlet"}], venue=globe
+        )
+        assert not globe.is_deletable()
+        Performance.objects.filter(pk=show.pk).update(
+            merged_to_item=Performance.objects.create(
+                localized_title=[{"lang": "en", "text": "Hamlet 2"}]
+            )
+        )
+        assert globe.is_deletable()
+
+    def test_merge_keeps_venue_and_dates(self):
+        moma = _place("MoMA")
+        source = _exhibition(
+            "Matisse",
+            venue=moma,
+            opening_date=date(2024, 5, 1),
+            closing_date=date(2024, 9, 1),
+        )
+        target = _exhibition("Matisse at MoMA")
+        source.merge_to(target)
+        target = Exhibition.objects.get(pk=target.pk)
+        assert target.venue_id == moma.pk
+        assert target.opening_date == date(2024, 5, 1)
+        assert target.closing_date == date(2024, 9, 1)
+        # what the target has already is kept
+        other = _place("PS1")
+        source2 = _exhibition("Matisse 2", venue=other, opening_date=date(2024, 1, 1))
+        source2.merge_to(target)
+        target = Exhibition.objects.get(pk=target.pk)
+        assert target.venue_id == moma.pk
+        assert target.opening_date == date(2024, 5, 1)
+
+    def test_partial_date_does_not_erase_exact_date(self):
+        e = _exhibition("Armory Show", opening_date=date(1913, 2, 17))
+        res = ExternalResource.objects.create(
+            item=e,
+            id_type=IdType.WikiData,
+            id_value="Q688909",
+            url="https://www.wikidata.org/wiki/Q688909",
+            metadata={"opening_date": "1913-02", "closing_date": "1913-03-15"},
+        )
+        e.merge_data_from_external_resource(res, ignore_existing_content=True)
+        e = Exhibition.objects.get(pk=e.pk)
+        assert e.opening_date == date(1913, 2, 17)
+        assert e.closing_date == date(1913, 3, 15)
+        res.metadata = {"closing_date": "1913"}
+        e.merge_data_from_external_resource(res, ignore_existing_content=True)
+        assert Exhibition.objects.get(pk=e.pk).closing_date == date(1913, 3, 15)
 
     def test_schema_org(self):
         moma = _place(

@@ -1,6 +1,6 @@
 import logging
 from datetime import date
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Self
 
 from django.core.exceptions import ValidationError
 from django.db import models
@@ -214,6 +214,19 @@ class Exhibition(VenueMixin, Item):
         if self.venue_id is None:
             r |= self.adopt_venue(self._resources_for_normalize(override_resources))
         return r
+
+    def _should_replace_metadata(
+        self, key: str, incoming: Any, overwrite: bool = False
+    ) -> bool:
+        if key in self.DATE_FIELDS and full_date(incoming) is None:
+            # a source that knows only the year or month must not erase a day
+            return False
+        return super()._should_replace_metadata(key, incoming, overwrite)
+
+    def _merge_into(self, to_item: Self) -> None:
+        if to_item._take_venue_of(self):
+            to_item.save(update_fields=["venue"])
+        super()._merge_into(to_item)
 
     def to_indexable_titles(self) -> list[str]:
         return list({t["text"] for t in self.localized_title if t["text"]})

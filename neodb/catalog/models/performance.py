@@ -1,5 +1,5 @@
 from functools import cached_property
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Self
 
 from django.db import models
 from django.utils.translation import gettext_lazy as _
@@ -320,6 +320,11 @@ class Performance(_ShowVenueMixin, Item):
             r |= self.adopt_venue(self._resources_for_normalize(override_resources))
         return r
 
+    def _merge_into(self, to_item: Self) -> None:
+        if to_item._take_venue_of(self):
+            to_item.save(update_fields=["venue"])
+        super()._merge_into(to_item)
+
     @cached_property
     def all_productions(self):
         return (
@@ -562,6 +567,11 @@ class PerformanceProduction(_ShowVenueMixin, Item):
         if self.venue_id is None:
             r |= self.adopt_venue(self._resources_for_normalize(override_resources))
         return r
+
+    def _merge_into(self, to_item: Self) -> None:
+        if to_item._take_venue_of(self):
+            to_item.save(update_fields=["venue"])
+        super()._merge_into(to_item)
 
     def process_fetched_item(self, fetched, link_type):
         if (
