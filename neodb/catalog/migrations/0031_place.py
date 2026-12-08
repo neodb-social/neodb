@@ -230,14 +230,6 @@ class Migration(migrations.Migration):
                     ),
                 ),
             ],
-            options={
-                "indexes": [
-                    models.Index(
-                        fields=["latitude", "longitude"],
-                        name="catalog_place_lat_lon_idx",
-                    )
-                ],
-            },
             bases=("catalog.item",),
         ),
     ]

@@ -20,7 +20,7 @@ from common.models import (
 from common.models.genre import normalize_genres
 from common.models.lang import normalize_languages
 
-CatalogForms = {}
+CatalogForms: dict[str, type[forms.ModelForm]] = {}
 
 
 def _EditForm(item_model):
@@ -210,7 +210,7 @@ class PlaceRefField(forms.Field):
         return place
 
 
-def _PlaceEditForm():
+def _PlaceEditForm() -> type[forms.ModelForm]:
     base = _EditForm(Place)
 
     class PlaceEditForm(base):
@@ -223,12 +223,14 @@ def _PlaceEditForm():
         class Meta(base.Meta):
             fields = base.Meta.fields + ["within"]
 
-        def __init__(self, *args, **kwargs):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
             super().__init__(*args, **kwargs)
-            within = self.instance.within if self.instance.pk else None
+            # a deleted or merged parent is not offered back, so saving
+            # clears or repoints a stale link instead of failing on it
+            within = self.instance.live_within if self.instance.pk else None
             self.initial["within"] = within.absolute_url if within else None
 
-        def clean(self):
+        def clean(self) -> dict[str, Any]:
             data = super().clean()
             address = data.get("address")
             if isinstance(address, dict):

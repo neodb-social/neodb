@@ -1,8 +1,12 @@
 import json
+from unittest.mock import patch
 
 import pytest
 from django.core.exceptions import ValidationError
+from django.db import connection
+from django.db.models import prefetch_related_objects
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 from pyld import jsonld
 
 from catalog.apis import SearchResult
@@ -12,6 +16,7 @@ from catalog.models import (
     EditionSchema,
     ExternalResource,
     IdType,
+    Item,
     Place,
     PlaceKind,
     PlaceSchema,
@@ -108,11 +113,52 @@ class TestPlaceModel:
         country.within = venue
         with pytest.raises(ValidationError):
             country.clean()
-        with pytest.raises(ValueError):
-            country.save()
+        # outside a form the cycle is broken rather than refused
+        country.save()
+        country.refresh_from_db()
+        assert country.within_id is None
         venue.within = venue
-        with pytest.raises(ValueError):
-            venue.save()
+        venue.save()
+        venue.refresh_from_db()
+        assert venue.within_id is None
+
+    def test_stored_cycle_does_not_block_saves(self):
+        a = _place("A", kind=PlaceKind.CITY)
+        b = _place("B", within=a)
+        Place.objects.filter(pk=a.pk).update(within_id=b.pk)
+        a = Place.objects.get(pk=a.pk)
+        a.save()
+        assert Place.objects.get(pk=a.pk).within_id is None
+        Place.objects.filter(pk=a.pk).update(within_id=b.pk)
+        b = Place.objects.get(pk=b.pk)
+        b.delete()
+        b = Place.objects.get(pk=b.pk)
+        assert b.is_deleted
+        assert b.within_id is None
+        # update_fields saves still write the cleared link
+        Place.objects.filter(pk=b.pk).update(within_id=a.pk, is_deleted=False)
+        a = Place.objects.get(pk=a.pk)
+        a.latitude, a.longitude = 1.0, 2.0
+        a.save(update_fields=["latitude", "longitude"])
+        assert Place.objects.get(pk=a.pk).within_id is None
+
+    def test_not_deletable_with_live_sub_places(self):
+        city = _place("City", kind=PlaceKind.CITY)
+        venue = _place("Venue", within=city)
+        assert not city.is_deletable()
+        venue.delete()
+        assert city.is_deletable()
+
+    def test_recast_moves_sub_places_up(self):
+        country = _place("Country", kind=PlaceKind.COUNTRY)
+        city = _place("City", kind=PlaceKind.CITY, within=country)
+        venue = _place("Venue", within=city)
+        recast = city.recast_to(Edition)
+        assert isinstance(recast, Edition)
+        # the deferred foreign key of a dangling within would fail here
+        connection.check_constraints()
+        venue.refresh_from_db()
+        assert venue.within_id == country.pk
 
     def test_ancestors_skip_deleted_and_follow_merged(self):
         country = _place("Country", kind=PlaceKind.COUNTRY)
@@ -386,9 +432,54 @@ class TestPlacePages:
         assert "<span>France</span>" in html
         assert "1 Bd Poissonnière, Paris, France" in html
 
+    def test_edit_child_of_deleted_or_merged_parent(self):
+        client = Client()
+        _login(client, "placestale")
+        old_city = _place("Old city", kind=PlaceKind.CITY)
+        venue = _place("Venue", within=old_city)
+        Place.objects.filter(pk=old_city.pk).update(is_deleted=True)
+        html = client.get(f"{venue.url}/edit").content.decode()
+        assert old_city.absolute_url not in html
+        data = _form_data(sure="1")
+        assert client.post(f"{venue.url}/edit", data).status_code == 302
+        assert Place.objects.get(pk=venue.pk).within_id is None
+
+        city = _place("City", kind=PlaceKind.CITY)
+        target = _place("City again", kind=PlaceKind.CITY)
+        other = _place("Other venue", within=city)
+        Place.objects.filter(pk=city.pk).update(merged_to_item=target)
+        html = client.get(f"{other.url}/edit").content.decode()
+        assert f'value="{target.absolute_url}"' in html
+        data = _form_data(within=target.absolute_url, sure="1")
+        assert client.post(f"{other.url}/edit", data).status_code == 302
+        assert Place.objects.get(pk=other.pk).within_id == target.pk
+
     def test_search_tab(self):
         client = Client()
         _login(client, "placesearcher")
         r = client.get("/search", {"q": "zzqqxx", "c": "place"})
         assert r.status_code == 200
         assert 'aria-current="page">Places' in r.content.decode()
+
+
+@pytest.mark.django_db(databases="__all__")
+class TestPlaceListQueries:
+    def _search_queries(self, n: int) -> int:
+        city = _place("City", kind=PlaceKind.CITY)
+        pks = [_place(f"Venue {i}", within=city).pk for i in range(n)]
+        places = list(Place.objects.filter(pk__in=pks))
+        # as query_index does
+        prefetch_related_objects(places, Item.external_resources_prefetch())
+        result = (places, 1, n, None, None, None)
+        client = Client()
+        with patch("catalog.apis.query_index", return_value=result):
+            with CaptureQueriesContext(connection) as ctx:
+                r = client.get("/api/catalog/search", {"query": "venue"})
+        assert r.status_code == 200
+        data = r.json()["data"]
+        assert len(data) == n
+        assert {d["within"]["uuid"] for d in data} == {city.uuid}
+        return len(ctx.captured_queries)
+
+    def test_search_api_reads_parents_in_one_query(self):
+        assert self._search_queries(2) == self._search_queries(6)

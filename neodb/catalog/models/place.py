@@ -1,10 +1,12 @@
+import builtins
+import logging
 import math
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, Self
 
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
-from django.db import models
+from django.db import models, transaction
 from django.utils.translation import gettext_lazy as _
 from ninja import Field, Schema
 
@@ -17,6 +19,8 @@ from common.models import (
 
 from .common import IdType, ItemCategory
 from .item import Item, ItemSchema, ItemType
+
+logger = logging.getLogger(__name__)
 
 # deepest within chain walked; real hierarchies stop well before this
 _MAX_WITHIN_DEPTH = 20
@@ -221,13 +225,6 @@ class Place(Item):
         "opening_hours",
     ]
 
-    class Meta:
-        indexes = [
-            models.Index(
-                fields=["latitude", "longitude"], name="catalog_place_lat_lon_idx"
-            )
-        ]
-
     @classmethod
     def lookup_id_type_choices(cls):
         id_types = [IdType.OpenStreetMap, IdType.WikiData]
@@ -253,7 +250,7 @@ class Place(Item):
             return False
         return self.pk in self._ancestor_ids(candidate_id)
 
-    def clean(self):
+    def clean(self) -> None:
         super().clean()
         if self.within_id is not None and self.within_creates_cycle(self.within_id):
             raise ValidationError(
@@ -264,33 +261,62 @@ class Place(Item):
                 _("Latitude and longitude must be given together, or both left empty.")
             )
 
-    def save(self, *args, **kwargs):
+    def save(self, *args: Any, **kwargs: Any) -> None:
         if self.within_id is not None and self.within_creates_cycle(self.within_id):
-            raise ValueError(f"within of {self} would form a cycle")
+            # clean() refuses a new cycle; one already stored must not make
+            # every later save fail, so it is broken here
+            logger.warning(f"within of {self} formed a cycle, cleared")
+            self.within = None
+            update_fields = kwargs.get("update_fields")
+            if update_fields is not None and "within" not in update_fields:
+                kwargs["update_fields"] = [*update_fields, "within"]
         super().save(*args, **kwargs)
+
+    def is_deletable(self) -> bool:
+        # deleting a place would leave its sub-places inside nothing
+        return super().is_deletable() and not self.contained_places_qs().exists()
+
+    def recast_to(self, model: "builtins.type[Item]") -> "Item":
+        if isinstance(self, model):
+            return self
+        with transaction.atomic():
+            # the place row goes away, and its sub-places with a link to it;
+            # move them up to its own parent
+            children = self.contained_places.exclude(pk=self.pk)
+            parent_id = self.within_id
+            if parent_id is not None and children.filter(pk=parent_id).exists():
+                parent_id = None
+            children.update(within_id=parent_id)
+            return super().recast_to(model)
 
     @property
     def live_within(self) -> "Place | None":
-        ancestors = self.ancestors
-        return ancestors[0] if ancestors else None
+        """The place this one is directly within, following a merge.
+
+        None when that place is deleted.
+        """
+        parent = self.within if self.within_id is not None else None
+        final = parent.final_item if parent is not None else None
+        if not isinstance(final, Place) or final.is_deleted or final.pk == self.pk:
+            return None
+        return final
 
     @cached_property
     def ancestors(self) -> list["Place"]:
         """Places this one is within, nearest first.
 
-        Merged places are followed to their target; the chain stops at a
-        deleted place, a repeat, or a bounded depth, so bad data cannot loop.
+        The chain stops at a deleted place, a repeat, or a bounded depth, so
+        bad data cannot loop.
         """
         chain: list[Place] = []
         seen = {self.pk}
-        node = self.within
-        while node is not None and len(chain) < _MAX_WITHIN_DEPTH:
-            final = node.final_item
-            if not isinstance(final, Place) or final.is_deleted or final.pk in seen:
+        node = self.live_within
+        while node is not None and node.pk not in seen:
+            if len(chain) >= _MAX_WITHIN_DEPTH:
                 break
-            seen.add(final.pk)
-            chain.append(final)
-            node = final.within
+            seen.add(node.pk)
+            chain.append(node)
+            node = node.live_within
         return chain
 
     def contained_places_qs(self) -> "models.QuerySet[Place]":
@@ -436,7 +462,7 @@ class Place(Item):
     def to_indexable_titles(self) -> list[str]:
         return list({t["text"] for t in self.localized_title if t["text"]})
 
-    def to_indexable_doc(self):
+    def to_indexable_doc(self) -> dict[str, str | int | list[str] | list[int]]:
         d = super().to_indexable_doc()
         d["format"] = [v for v in (self.kind, self.place_type) if v]
         locality = (self.address or {}).get("locality")
@@ -445,7 +471,7 @@ class Place(Item):
             d["extra_title"] = [locality]
         return d
 
-    def to_schema_org(self):
+    def to_schema_org(self) -> dict[str, Any]:
         data = super().to_schema_org()
         data["@type"] = "Place"
         address = self.address or {}
