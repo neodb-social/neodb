@@ -398,7 +398,13 @@ class DoubanImporter(Task):
                 review.save()
         except Exception:
             logger.exception(f"{prefix} saving review failed {review_url}")
-            if review is not None and not review.pk:
+            # a hook may fail after the row was written; link the images
+            # only when the new body is what the database holds
+            if not (
+                review is not None
+                and review.pk
+                and Review.objects.filter(pk=review.pk, body=content).exists()
+            ):
                 review = None
         if review:
             # Its own try, for two reasons. Inside the one above, a link
