@@ -1,9 +1,10 @@
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from django.db.models import QuerySet
 from django.http import HttpRequest, HttpResponse
+from django.utils import timezone
 from ninja import Field, Schema, Status
 from ninja.pagination import paginate
 
@@ -81,6 +82,13 @@ class CheckinPageNumberPagination(PageNumberPagination):
         if data:
             Takahe.prefetch_takahe_identities([c.owner for c in data])
         return val
+
+
+def _visit_time(created_time: datetime | None) -> datetime | None:
+    # a time without an offset is UTC, as in the mark API
+    if created_time and created_time.tzinfo is None:
+        return timezone.make_aware(created_time, UTC)
+    return created_time
 
 
 def _parse_input(
@@ -179,7 +187,7 @@ def add_checkin_for_item(
         item,
         content=c_in.content,
         visibility=c_in.visibility,
-        created_time=c_in.created_time,
+        created_time=_visit_time(c_in.created_time),
         related_item=related_item,
         attachments=attachments,
         share_to_mastodon=c_in.post_to_fediverse,
@@ -209,7 +217,7 @@ def update_checkin(request, checkin_uuid: str, c_in: CheckinInSchema):
     checkin.edit(
         content=c_in.content,
         visibility=c_in.visibility,
-        created_time=c_in.created_time,
+        created_time=_visit_time(c_in.created_time),
         related_item=related_item,
         attachments=attachments,
         share_to_mastodon=c_in.post_to_fediverse,

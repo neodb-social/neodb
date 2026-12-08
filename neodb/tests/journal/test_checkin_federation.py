@@ -3,6 +3,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from django.test import Client
 
 from catalog.models import Item, Movie, Place
 from journal.models import Checkin, ShelfMember, ShelfType
@@ -10,6 +11,7 @@ from takahe import ap_handlers
 from takahe.ap_handlers import post_fetched
 from takahe.models import Post
 from tests.journal.test_shelf_federation import _make_remote_identity
+from users.models import User
 
 PUBLISHED = "2025-03-01T20:00:00+00:00"
 UNREACHABLE = "https://unreachable.example/place/0abc"
@@ -96,6 +98,20 @@ class TestCheckinInbound:
         checkin.refresh_from_db()
         assert checkin.content == "Back row"
         assert Checkin.objects.filter(owner=self.identity).count() == 1
+
+    def test_pasted_url_opens_mirror(self):
+        obj = self._piece("Checkin", self.place, content="Front row")
+        self._fetch(self.place, [obj])
+        checkin = Checkin.objects.get(owner=self.identity)
+        viewer = User.register(email="ciview@test.com", username="ciview")
+        client = Client()
+        client.force_login(viewer, backend="mastodon.auth.OAuth2Backend")
+        r = client.get("/search", {"q": obj["id"]})
+        assert r.status_code == 302
+        assert r["Location"] == checkin.url
+        r = client.get(checkin.url)
+        assert r.status_code == 200
+        assert "Front row" in r.content.decode()
 
     def test_place_differs_from_tagged_item(self):
         checkin_obj = self._piece("Checkin", self.place)

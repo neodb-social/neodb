@@ -281,7 +281,19 @@ class TestCheckin:
         assert not journal_exists_for_item(self.place)
         Checkin.check_in(self.identity, self.place, related_item=self.movie)
         assert journal_exists_for_item(self.place)
-        assert journal_exists_for_item(self.movie)
+        # a related item is a soft link, which must not lock a merge
+        assert not journal_exists_for_item(self.movie)
+
+    def test_place_recast(self):
+        checkin = Checkin.check_in(self.identity, self.place, "x")
+        item = self.place.recast_to(Movie)
+        checkin = Checkin.objects.get(pk=checkin.pk)
+        assert checkin.item_id == item.pk
+        assert checkin.place is None
+        assert checkin.ap_object["withRegardTo"] == item.absolute_url
+        assert "location" not in checkin.get_ap_data()["object"]
+        checkin.edit("y", 1)
+        assert _post(checkin).visibility != Post.Visibilities.public
 
     def test_post_deleted(self):
         checkin = Checkin.check_in(self.identity, self.place)

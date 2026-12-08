@@ -215,4 +215,4 @@ def journal_exists_for_item(item: Item) -> bool:
     for cls in list(Content.__subclasses__()) + list(ListMember.__subclasses__()):
         if cls.objects.filter(item=item).exists():
             return True
-    return Checkin.objects.filter(related_item=item).exists()
+    return False

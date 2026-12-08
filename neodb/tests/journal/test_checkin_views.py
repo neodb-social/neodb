@@ -148,6 +148,18 @@ class TestCheckinViews:
         assert self.place.url in html
         assert reverse("journal:checkin_delete", args=[checkin.uuid]) not in html
 
+    def test_recast_place(self):
+        checkin = Checkin.check_in(self.identity, self.place, "hello")
+        self.place.recast_to(Movie)
+        assert self.client.get(checkin.url).status_code == 200
+        r = self.client.get(
+            reverse("journal:checkin", args=[self.place.uuid, checkin.uuid])
+        )
+        assert r.status_code == 400
+        url = reverse("journal:checkin_delete", args=[checkin.uuid])
+        assert self.client.post(url).status_code == 302
+        assert not Checkin.objects.filter(pk=checkin.pk).exists()
+
     def test_place_page(self):
         html = self.client.get(self.place.url).content.decode()
         assert reverse("catalog:checkins", args=["place", self.place.uuid]) in html

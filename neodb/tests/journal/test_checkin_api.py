@@ -1,5 +1,5 @@
 import json
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
 from typing import Any
 
@@ -114,6 +114,24 @@ class TestCheckinApi:
         assert response.status_code == 200
         assert not Checkin.objects.filter(pk=checkin.pk).exists()
         assert Mark(self.user.identity, self.place).shelf_type == ShelfType.COMPLETE
+
+    def test_time_without_offset(self):
+        response = self._call(
+            "post",
+            f"/api/me/checkin/item/{self.place.uuid}/",
+            {"visibility": 0, "created_time": "2025-03-01T20:30:00"},
+        )
+        assert response.status_code == 200, response.content
+        checkin = Checkin.objects.get(uid__isnull=False, item=self.place)
+        assert checkin.created_time == datetime(2025, 3, 1, 20, 30, tzinfo=UTC)
+        response = self._call(
+            "put",
+            f"/api/me/checkin/{checkin.uuid}",
+            {"visibility": 0, "created_time": "2025-03-02T08:00:00"},
+        )
+        assert response.status_code == 200, response.content
+        checkin.refresh_from_db()
+        assert checkin.created_time == datetime(2025, 3, 2, 8, 0, tzinfo=UTC)
 
     def test_only_place(self):
         book = Edition.objects.create(title="Not a place")
