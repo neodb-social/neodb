@@ -2,14 +2,23 @@ import json
 from datetime import timedelta
 
 import pytest
+from django.core.cache import cache
 from django.db import connection, connections
 from django.test import Client
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import http_date
+from django.utils.translation import get_language
 
-from catalog.models import Exhibition, ExternalResource, IdType, Movie, Place
+from catalog.models import (
+    Exhibition,
+    ExternalResource,
+    IdType,
+    Movie,
+    Place,
+    SiteName,
+)
 from catalog.search import ExternalSearchResultItem, Suggestion
 from catalog.sites.osm import OpenStreetMap
 from journal.models import Checkin, Mark, Review, ShelfType
@@ -155,7 +164,7 @@ def test_review_editor_has_the_place(user, amc):
     assert "review-subject-place" in page and amc.url in page
 
 
-def test_place_search(user, amc, monkeypatch):
+def test_place_search(user, amc, monkeypatch, isolated_cache):
     monkeypatch.setattr(
         "journal.views.checkin.suggest_items",
         lambda q, categories: [
@@ -169,11 +178,14 @@ def test_place_search(user, amc, monkeypatch):
     assert "place-search-osm" in html
     assert client.get(url, {"q": ""}).content == b""
 
+    calls = []
+
     async def search_task(q, page, category, page_size):
+        calls.append(q)
         return [
             ExternalSearchResultItem(
                 None,
-                "OpenStreetMap",
+                SiteName.OpenStreetMap,
                 "https://www.openstreetmap.org/node/251373380",
                 "Shakespeare and Company",
                 "Bookstore • Paris",
@@ -187,6 +199,24 @@ def test_place_search(user, amc, monkeypatch):
     assert reverse("journal:place_pick") in html
     assert "node/251373380" in html
     assert "place-search-osm" not in html
+    # the results of the catalog search, cached for both
+    client.get(url, {"q": "amc", "osm": "1"})
+    assert calls == ["amc"]
+    cached = cache.get(f"ext_p1_{get_language()}_search_place_amc")
+    assert [r.source_url for r in cached] == [
+        "https://www.openstreetmap.org/node/251373380"
+    ]
+    # a peer place cannot be picked
+    cache.set(
+        f"ext_p1_{get_language()}_search_place_rex",
+        [
+            ExternalSearchResultItem(
+                None, "peer.example", "https://peer.example/place/x", "Rex", "", "", ""
+            )
+        ],
+    )
+    html = client.get(url, {"q": "rex", "osm": "1"}).content.decode()
+    assert "peer.example" not in html and calls == ["amc"]
     assert _client().get(url, {"q": "amc"}).status_code == 302
 
 

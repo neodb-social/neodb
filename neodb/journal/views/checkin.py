@@ -2,7 +2,6 @@ import json
 import logging
 from typing import Any
 
-from asgiref.sync import async_to_sync
 from django import forms
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import BadRequest
@@ -22,8 +21,8 @@ from django.views.decorators.http import require_http_methods
 from django.views.decorators.vary import vary_on_headers
 
 from catalog.common.sites import SiteManager
-from catalog.models import Item, ItemCategory, Place
-from catalog.search import get_fetch_lock, suggest_items
+from catalog.models import Item, ItemCategory, Place, SiteName
+from catalog.search import ExternalSources, get_fetch_lock, suggest_items
 from catalog.sites.osm import OpenStreetMap, nominatim_url, photon_url
 from common.activitypub import activitypub_media_type, journal_ap_response
 from common.sentry import record_activity
@@ -239,9 +238,13 @@ def place_search(request: AuthedHttpRequest) -> HttpResponse:
     places: list[dict[str, str]] = []
     osm_results = []
     if osm:
-        osm_results = async_to_sync(OpenStreetMap.search_task)(
-            q, 1, ItemCategory.Place.value, PLACE_SEARCH_OSM_SIZE
-        )
+        # the place search of the catalog, with its cache; a pick takes only
+        # an OpenStreetMap place
+        osm_results = [
+            r
+            for r in ExternalSources.search(q, 1, ItemCategory.Place.value)
+            if r.source_site == SiteName.OpenStreetMap
+        ][:PLACE_SEARCH_OSM_SIZE]
     else:
         places = [
             {"uuid": s.url.rsplit("/", 1)[-1], "title": s.title, "alt": s.alt_title}
