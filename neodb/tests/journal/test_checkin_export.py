@@ -13,6 +13,7 @@ from catalog.models import Movie, Place, PlaceType
 from journal.exporters import CsvExporter, NdjsonExporter
 from journal.importers import CsvImporter, NdjsonImporter
 from journal.models import Attachment, Checkin, Mark, ShelfType
+from takahe.models import Post
 from users.models import User
 
 
@@ -21,6 +22,14 @@ def _photo(owner) -> Attachment:
     Image.new("RGB", (4, 4), "red").save(buf, format="PNG")
     return Attachment.register(
         owner, ContentFile(buf.getvalue()), "png", mimetype="image/png"
+    )
+
+
+def _post_count(user: User) -> int:
+    return (
+        Post.objects.filter(author_id=user.identity.pk)
+        .exclude(state__in=["deleted", "deleted_fanned_out"])
+        .count()
     )
 
 
@@ -71,6 +80,8 @@ class TestCheckinExportImport:
         checkins = [r for r in records if r.get("type") == "Checkin"]
         assert len(checkins) == 2
         assert self.movie.absolute_url in catalog
+        (member,) = [r for r in records if r.get("type") == "ShelfMember"]
+        assert member["posts"] == []
 
         importer = NdjsonImporter.create(
             user=self.user2, file=export_path, visibility=0
@@ -87,12 +98,15 @@ class TestCheckinExportImport:
         assert second.created_time == self.dt2
         assert second.related_item is None
         assert Mark(self.user2.identity, self.place).shelf_type == ShelfType.COMPLETE
+        # the been-there mark had no post, and gets none
+        assert _post_count(self.user2) == 2
 
         importer = NdjsonImporter.create(
             user=self.user2, file=export_path, visibility=0
         )
         importer.run()
         assert len(self._imported()) == 2
+        assert _post_count(self.user2) == 2
 
     def test_csv_round_trip(self):
         exporter = CsvExporter.create(user=self.user1)
@@ -104,6 +118,11 @@ class TestCheckinExportImport:
             )
         assert [r["content"] for r in rows] == ["first visit", "second visit"]
         assert self.movie.absolute_url in rows[0]["related_links"]
+        with zipfile.ZipFile(export_path) as zf:
+            marks = list(
+                csv.DictReader(io.StringIO(zf.read("place_mark.csv").decode()))
+            )
+        assert [m["posted"] for m in marks] == ["no"]
 
         importer = CsvImporter.create(user=self.user2, file=export_path, visibility=2)
         importer.run()
@@ -114,10 +133,12 @@ class TestCheckinExportImport:
         assert first.visibility == 2
         assert second.content == "second visit"
         assert Mark(self.user2.identity, self.place).shelf_type == ShelfType.COMPLETE
+        assert _post_count(self.user2) == 2
 
         importer = CsvImporter.create(user=self.user2, file=export_path, visibility=2)
         importer.run()
         assert len(self._imported()) == 2
+        assert _post_count(self.user2) == 2
 
 
 @pytest.mark.django_db(databases="__all__")
@@ -185,7 +206,9 @@ class TestLinkedCheckinExportImport:
             r = json.loads(line)
             if r.get("type") == "Checkin":
                 r.pop("source")
-                lines[i] = json.dumps(r)
+            if r.get("type") == "ShelfMember":
+                r.pop("posts")
+            lines[i] = json.dumps(r)
         files["journal.ndjson"] = ("\n".join(lines) + "\n").encode()
         old_path = str(self.tmp_path / "old.zip")
         with zipfile.ZipFile(old_path, "w") as zf:
@@ -198,6 +221,9 @@ class TestLinkedCheckinExportImport:
         assert checkin.source_id is None
         assert checkin.related_item == self.movie
         assert checkin.latest_post is not None
+        # with no record of its posts, a mark is posted as before
+        old_member = Mark(user3.identity, self.movie).shelfmember
+        assert old_member and old_member.latest_post is not None
 
     def test_csv(self):
         exporter = CsvExporter.create(user=self.user1)

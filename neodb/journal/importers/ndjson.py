@@ -367,6 +367,8 @@ class NdjsonImporter(BaseImporter):
                 visibility=visibility,
                 metadata=metadata,
                 created_time=published_dt,
+                # an archive older than the key does not tell
+                publish=data.get("posts") != [],
             )
             self.restore_progress(owner, item, data)
             self._restore_edited_time(mark.shelfmember, updated_dt)

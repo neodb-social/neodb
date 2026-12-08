@@ -122,6 +122,8 @@ class CsvImporter(BaseImporter):
                 tags=tags,
                 created_time=created_time,
                 visibility=self.metadata.get("visibility", 0),
+                # a file older than the column does not tell
+                publish=row.get("posted", "").strip().lower() != "no",
             )
             return "imported"
         except Exception as e:

@@ -21,6 +21,7 @@ from journal.models import (
     Collection,
     Comment,
     Note,
+    PiecePost,
     Rating,
     Review,
     ShelfLogEntry,
@@ -348,6 +349,11 @@ class NdjsonExporter(Task):
                     shelf_member__owner=user.identity
                 )
             }
+            posts_by_piece: dict[int, list[int]] = {}
+            for piece_id, post_id in PiecePost.objects.filter(
+                piece__in=ShelfMember.objects.filter(owner=user.identity)
+            ).values_list("piece_id", "post_id"):
+                posts_by_piece.setdefault(piece_id, []).append(post_id)
             for m in ShelfMember.objects.filter(owner=user.identity):
                 total += 1
                 # a mark whose item has no comment/rating/log would otherwise
@@ -358,6 +364,8 @@ class NdjsonExporter(Task):
                     "content": m.ap_object,
                     "visibility": m.visibility,
                     "metadata": m.metadata,
+                    # empty for a mark that a check-in post tells about
+                    "posts": posts_by_piece.get(m.pk, []),
                 }
                 progress = progress_by_member.get(m.pk)
                 # always written, null included: a later import has to tell

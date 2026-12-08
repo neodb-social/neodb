@@ -7,7 +7,14 @@ from django.conf import settings
 
 from catalog.models import Edition, Item, ItemCategory
 from common.storage import generate_media_key, media_file_writer
-from journal.models import Checkin, Note, Review, ShelfMember, q_item_in_category
+from journal.models import (
+    Checkin,
+    Note,
+    PiecePost,
+    Review,
+    ShelfMember,
+    q_item_in_category,
+)
 from users.models import Task
 
 #
@@ -21,6 +28,7 @@ _mark_heading = [
     "rating",
     "comment",
     "tags",
+    "posted",
 ]
 
 _review_heading = [
@@ -137,6 +145,11 @@ class CsvExporter(Task):
         temp_folder_path = os.path.join(temp_dir, self.filename)
         os.makedirs(temp_folder_path)
         total = 0
+        posted = set(
+            PiecePost.objects.filter(
+                piece__in=ShelfMember.objects.filter(owner=user.identity)
+            ).values_list("piece_id", flat=True)
+        )
         for category in [
             ItemCategory.Movie,
             ItemCategory.TV,
@@ -170,6 +183,8 @@ class CsvExporter(Task):
                         mark.rating_grade,
                         mark.comment_text,
                         "|".join(mark.tags),
+                        # "no" for a mark that a check-in post tells about
+                        "yes" if mark.pk in posted else "no",
                     ]
                     writer.writerow(line)
             reviews = (
