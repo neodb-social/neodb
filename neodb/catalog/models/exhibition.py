@@ -157,15 +157,6 @@ class Exhibition(VenueMixin, Item):
         "official_site",
     ]
 
-    class Meta:
-        indexes = [
-            # the events of a place, by date
-            models.Index(
-                fields=["venue", "opening_date", "closing_date"],
-                name="catalog_exhibition_venue_idx",
-            )
-        ]
-
     @classmethod
     def lookup_id_type_choices(cls):
         id_types = [IdType.WikiData]

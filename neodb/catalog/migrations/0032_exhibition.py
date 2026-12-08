@@ -115,14 +115,6 @@ class Migration(migrations.Migration):
                     ),
                 ),
             ],
-            options={
-                "indexes": [
-                    models.Index(
-                        fields=["venue", "opening_date", "closing_date"],
-                        name="catalog_exhibition_venue_idx",
-                    )
-                ],
-            },
             bases=("catalog.item",),
         ),
     ]
