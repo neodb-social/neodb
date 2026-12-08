@@ -4,6 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 from django.core.files.base import ContentFile
+from django.test import Client
+from django.urls import reverse
 from django.utils import timezone
 from PIL import Image
 
@@ -18,6 +20,7 @@ from journal.models import (
     update_journal_for_merged_item,
 )
 from journal.models.utils import cleanup_deleted_post, remove_data_by_identity
+from journal.search import JournalIndex
 import mastodon.models.mastodon as mastodon_module
 from mastodon.models import BlueskyAccount, MastodonAccount, ThreadsAccount
 from takahe.models import Post
@@ -153,6 +156,50 @@ class TestCheckin:
         assert mark.visibility == 2
         new_posts = {p.pk for p in _live_posts(self.identity)} - wishlist_posts
         assert new_posts == {checkin.latest_post_id}
+
+    def test_been_there_keeps_a_private_wish_private(self):
+        Mark(self.identity, self.place).update(
+            ShelfType.WISHLIST, "Must see", 8, visibility=2
+        )
+        Checkin.check_in(self.identity, self.place, "Here", visibility=0)
+        mark = Mark(self.identity, self.place)
+        assert mark.shelf_type == ShelfType.COMPLETE
+        assert mark.visibility == 2
+        assert mark.comment is not None and mark.comment.visibility == 2
+        assert mark.rating is not None and mark.rating.visibility == 2
+        assert mark.shelfmember is not None
+        assert JournalIndex.piece_to_doc(mark.shelfmember)["visibility"] == 2
+        url = reverse("catalog:mark_list", args=[self.place.url_path, self.place.uuid])
+        # the list needs a login, so a member who does not follow stands in
+        # for anyone
+        assert Client().get(url).status_code == 302
+        client = Client()
+        client.force_login(User.register(email="other@test.com", username="other"))
+        r = client.get(url)
+        assert r.status_code == 200
+        html = r.content.decode()
+        assert "Must see" not in html and self.user.username not in html
+
+    def test_been_there_narrows_a_wish_to_the_checkin(self):
+        Mark(self.identity, self.place).update(
+            ShelfType.WISHLIST, "Must see", 8, visibility=0
+        )
+        Checkin.check_in(self.identity, self.place, visibility=1)
+        mark = Mark(self.identity, self.place)
+        assert mark.visibility == 1
+        assert mark.comment is not None and mark.comment.visibility == 1
+        assert mark.rating is not None and mark.rating.visibility == 1
+
+    def test_mark_does_not_follow_the_checkin(self):
+        checkin = Checkin.check_in(self.identity, self.place, visibility=0)
+        member = ShelfMember.objects.get(owner=self.identity, item=self.place)
+        checkin.edit("", 2)
+        member.refresh_from_db()
+        assert member.visibility == 0
+        checkin.delete()
+        member.refresh_from_db()
+        assert member.visibility == 0
+        assert member.shelf_type == ShelfType.COMPLETE
 
     def test_complete_mark_left_alone(self):
         past = timezone.now() - timedelta(days=30)
