@@ -133,10 +133,11 @@ class Review(Content):
             checkin.embed_in(data)
         return data
 
-    @property
+    @cached_property
     def embedded_checkin(self) -> Checkin | None:
         """The visit that the post of this review tells about, when it has
-        the same visibility."""
+        the same visibility. Checkin.update_for_source sets it again after a
+        change."""
         return Checkin.embedded_for(self)
 
     def sync_to_timeline(self, update_mode: int = 0):

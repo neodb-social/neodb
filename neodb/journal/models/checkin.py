@@ -174,6 +174,32 @@ class Checkin(PostMediaMixin, Content):
             return chosen
         return source_visibility is not None and self.visibility > source_visibility
 
+    @classmethod
+    def prefetch_embedded(cls, pieces: Iterable[Piece]) -> None:
+        """Set ``embedded_checkin`` of the marks and reviews in ``pieces``
+        with two queries, as for a bulk reindex."""
+        from .review import Review  # review.py imports this module
+
+        sources = [
+            p
+            for p in pieces
+            if isinstance(p, (ShelfMember, Review))
+            and "embedded_checkin" not in p.__dict__
+        ]
+        if not sources:
+            return
+        found: dict[int, Checkin] = {}
+        for c in (
+            cls.objects.filter(source_id__in=[s.pk for s in sources], past_visit=False)
+            .prefetch_related("item")
+            .order_by("source_id", "-pk")
+        ):
+            if c.source_id:
+                found.setdefault(c.source_id, c)
+        for s in sources:
+            c = found.get(s.pk)
+            s.__dict__["embedded_checkin"] = c if c and c.told_by(s) else None
+
     @property
     def in_source_doc(self) -> bool:
         """Whether the doc of the source holds this visit; a past visit has a
@@ -268,6 +294,7 @@ class Checkin(PostMediaMixin, Content):
         source = self.source_piece
         r = super().delete(*args, **kwargs)
         if source is not None:
+            source.__dict__.pop("embedded_checkin", None)
             source.update_index()
             # the page of a review tells where; its conditional GET must not
             # keep the place
@@ -737,7 +764,29 @@ class Checkin(PostMediaMixin, Content):
         ``place_private`` True or False is stored as the choice of the owner;
         None keeps the choice made before. ``rerendered`` holds the post that
         the coming sync renders again.
+
+        The ``embedded_checkin`` of ``source`` is set to the result, for the
+        sync that follows.
         """
+        source.__dict__.pop("embedded_checkin", None)
+        current = cls._apply_where(
+            source, place, place_private, last_visibility, new_visit, rerendered
+        )
+        source.__dict__["embedded_checkin"] = (
+            current if current is not None and current.told_by(source) else None
+        )
+        return current
+
+    @classmethod
+    def _apply_where(
+        cls,
+        source: "ShelfMember | Review",
+        place: PlaceChange,
+        place_private: bool | None,
+        last_visibility: int | None,
+        new_visit: bool,
+        rerendered: set[int] | None,
+    ) -> "Checkin | None":
         if isinstance(source.item, Place):
             # a mark of a place is not at another place, so it has no visits
             return None

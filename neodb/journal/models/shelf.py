@@ -589,10 +589,11 @@ class ShelfMember(ListMember):
             checkin.link_post_id(post.id)
         return post
 
-    @property
+    @cached_property
     def embedded_checkin(self) -> "Checkin | None":
         """The visit that the post of this mark tells about: the current one
-        with the same visibility, never for a wish."""
+        with the same visibility, never for a wish. Checkin.update_for_source
+        sets it again after a change."""
         from .checkin import Checkin  # checkin.py imports this module
 
         return Checkin.embedded_for(self)

@@ -527,10 +527,12 @@ class JournalIndex(Index):
 
     @classmethod
     def pieces_to_docs(cls, pieces: "Iterable[Piece]") -> list[dict]:
+        from journal.models import Checkin  # circular; see header
         from journal.models.common import prefetch_latest_posts  # circular
 
         pieces = list(pieces)
         prefetch_latest_posts(pieces)
+        Checkin.prefetch_embedded(pieces)
         docs = [cls.piece_to_doc(p) for p in pieces]
         return [d for d in docs if d]
 
@@ -593,7 +595,10 @@ class JournalIndex(Index):
 
     @classmethod
     def posts_to_docs(cls, posts: Iterable[Post]) -> list[dict]:
+        from journal.models import Checkin  # circular; see header
+
         posts = list(posts)
+        Checkin.prefetch_embedded([p.piece for p in posts if p.piece])
         item_map = cls._items_for_posts([p.pk for p in posts])
         return [cls.post_to_doc(p, item_map) for p in posts]
 
