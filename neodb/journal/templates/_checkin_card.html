@@ -28,9 +28,11 @@
   {% if show_place %}
     <a href="{{ item.url }}"><i class="fa-solid fa-location-dot"></i> {{ item.display_title }}</a>
   {% endif %}
-  {% if checkin.related_item %}
-    <a href="{{ checkin.related_item.url }}"><i class="fa-solid fa-ticket"></i> {{ checkin.related_item.display_title }}</a>
-  {% endif %}
+  {% with related=checkin.shown_related_item %}
+    {% if related %}
+      <a href="{{ related.url }}"><i class="fa-solid fa-ticket"></i> {{ related.display_title }}</a>
+    {% endif %}
+  {% endwith %}
   {% if checkin.content or checkin.attachment_list %}
     <div class="note-card">
       <div class="note-card-content">

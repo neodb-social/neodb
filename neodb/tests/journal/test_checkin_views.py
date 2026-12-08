@@ -148,6 +148,17 @@ class TestCheckinViews:
         assert self.place.url in html
         assert reverse("journal:checkin_delete", args=[checkin.uuid]) not in html
 
+    def test_deleted_related_item_is_hidden(self):
+        movie = Movie.objects.create(localized_title=[{"lang": "en", "text": "Gone"}])
+        checkin = Checkin.check_in(
+            self.identity, self.place, "hello", related_item=movie
+        )
+        assert movie.url in self.client.get(checkin.url).content.decode()
+        movie.delete()
+        html = self.client.get(checkin.url).content.decode()
+        assert movie.url not in html
+        assert "hello" in html
+
     def test_recast_place(self):
         checkin = Checkin.check_in(self.identity, self.place, "hello")
         self.place.recast_to(Movie)

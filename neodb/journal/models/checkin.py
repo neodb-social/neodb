@@ -62,6 +62,12 @@ class Checkin(PostMediaMixin, Content):
         return self.item if isinstance(self.item, Place) else None
 
     @property
+    def shown_related_item(self) -> Item | None:
+        """The item seen there, unless it was deleted from the catalog."""
+        item = self.related_item
+        return None if item is None or item.is_deleted else item
+
+    @property
     def delete_url(self) -> str:
         return reverse("journal:checkin_delete", args=[self.uuid])
 
