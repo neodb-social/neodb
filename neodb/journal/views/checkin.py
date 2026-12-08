@@ -6,7 +6,13 @@ from asgiref.sync import async_to_sync
 from django import forms
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import BadRequest
-from django.http import Http404, HttpResponse, HttpResponseRedirect, QueryDict
+from django.http import (
+    Http404,
+    HttpRequest,
+    HttpResponse,
+    HttpResponseRedirect,
+    QueryDict,
+)
 from django.shortcuts import get_object_or_404, render
 from django.utils import timezone
 from django.utils.translation import gettext as _
@@ -24,6 +30,7 @@ from common.sentry import record_activity
 from common.utils import AuthedHttpRequest, get_uuid_or_404
 from common.validators import get_safe_referer_url
 from takahe.auth import resolve_signed_viewer
+from users.models import User
 
 from ..forms import VISIBILITY_WIDGET_ATTRS, PostLanguageField, post_language_initial
 from ..models import MAX_CHECKIN_PHOTOS, Attachment, Checkin, Piece
@@ -164,7 +171,7 @@ def checkin_edit(
 @require_http_methods(["GET", "HEAD"])
 @never_cache
 @vary_on_headers("Accept")
-def checkin_retrieve(request, checkin_uuid: str) -> HttpResponse:
+def checkin_retrieve(request: HttpRequest, checkin_uuid: str) -> HttpResponse:
     media_type = activitypub_media_type(request)
     checkin = Checkin.get_by_url(checkin_uuid)
     if checkin is None:
@@ -176,7 +183,8 @@ def checkin_retrieve(request, checkin_uuid: str) -> HttpResponse:
         if not checkin.local or not checkin.is_visible_to_identity(viewer):
             raise Http404
         return journal_ap_response(checkin.ap_object, media_type)
-    if not checkin.is_visible_to(request.user):
+    viewer = request.user if isinstance(request.user, User) else None
+    if not checkin.is_visible_to(viewer):
         raise Http404(_("Content not found"))
     if request.method == "HEAD":
         return HttpResponse()

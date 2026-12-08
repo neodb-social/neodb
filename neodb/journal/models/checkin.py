@@ -282,7 +282,9 @@ class Checkin(PostMediaMixin, Content):
 
     @override
     @classmethod
-    def params_from_ap_object(cls, post, obj, piece) -> dict[str, Any]:
+    def params_from_ap_object(
+        cls, post: Post, obj: dict[str, Any], piece: "Checkin | None"
+    ) -> dict[str, Any]:
         content = obj.get("content")
         return {"content": content.strip() if isinstance(content, str) else ""}
 
@@ -335,8 +337,8 @@ class Checkin(PostMediaMixin, Content):
         cls,
         owner: APIdentity,
         item: Item,
-        obj,
-        post,
+        obj: dict[str, Any],
+        post: Post,
         crosspost: bool | None = False,
     ) -> "Checkin | None":
         place, related = cls.place_from_ap_object(item, obj)

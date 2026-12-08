@@ -63,7 +63,7 @@ from journal.models import (
 from journal.models.common import prefetch_latest_posts, prefetch_pieces_for_posts
 from social.views import in_progress_context
 from takahe.utils import Takahe
-from users.models import APIdentity
+from users.models import APIdentity, User
 
 from ..models import (
     CreditRole,
@@ -715,7 +715,7 @@ CHECKINS_OWN_LIMIT = 20
 CHECKINS_OTHERS_LIMIT = 10
 
 
-def checkins(request, item_path, item_uuid):
+def checkins(request: HttpRequest, item_path: str, item_uuid: str) -> HttpResponse:
     """The viewer's own check-ins at a place, then recent visible ones."""
     item = get_object_or_404(Item, uid=get_uuid_or_404(item_uuid))
     if not isinstance(item, Place):
@@ -726,10 +726,13 @@ def checkins(request, item_path, item_uuid):
         .prefetch_related("attachment_records", "related_item")
         .order_by("-created_time")
     )
+    user = request.user
+    identity = user.identity if isinstance(user, User) else None
     own: list[Checkin] = []
-    others = base.filter(q_piece_visible_to_user(request.user))
-    if request.user.is_authenticated:
-        identity = request.user.identity
+    others = base.filter(
+        q_piece_visible_to_user(user)  # pyrefly: ignore[bad-argument-type]
+    )
+    if identity:
         own = list(base.filter(owner=identity)[:CHECKINS_OWN_LIMIT])
         others = others.exclude(owner=identity)
     # the latest visit of each member, so one member cannot fill the list
@@ -744,10 +747,9 @@ def checkins(request, item_path, item_uuid):
     pieces = own + other_list
     Takahe.prefetch_takahe_identities([c.owner for c in pieces])
     prefetch_latest_posts(pieces)
-    if request.user.is_authenticated:
+    if identity:
         Takahe.prefetch_interaction_flags(
-            [c.latest_post for c in pieces if c.latest_post],
-            request.user.identity.pk,
+            [c.latest_post for c in pieces if c.latest_post], identity.pk
         )
     return render(
         request,
