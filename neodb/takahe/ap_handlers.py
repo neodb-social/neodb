@@ -15,6 +15,7 @@ from common.sentry import url_domain
 from common.utils import discord_send
 from journal.models import (
     Article,
+    Checkin,
     Collection,
     Comment,
     Note,
@@ -73,6 +74,7 @@ _supported_ap_journal_types = {
     "Comment": Comment,
     "Review": Review,
     "Note": Note,
+    "Checkin": Checkin,
     "Shelf": _ShelfDispatcher,
 }
 

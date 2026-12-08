@@ -1,0 +1,166 @@
+from datetime import datetime
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+
+from catalog.models import Item, Movie, Place
+from journal.models import Checkin, ShelfMember, ShelfType
+from takahe import ap_handlers
+from takahe.ap_handlers import post_fetched
+from takahe.models import Post
+from tests.journal.test_shelf_federation import _make_remote_identity
+
+PUBLISHED = "2025-03-01T20:00:00+00:00"
+UNREACHABLE = "https://unreachable.example/place/0abc"
+
+
+@pytest.mark.django_db(databases="__all__")
+class TestCheckinInbound:
+    @pytest.fixture(autouse=True)
+    def setup_data(self):
+        self.place = Place.objects.create(
+            localized_title=[{"lang": "en", "text": "Le Grand Rex"}]
+        )
+        self.movie = Movie.objects.create(
+            localized_title=[{"lang": "en", "text": "A movie"}]
+        )
+        self.identity = _make_remote_identity("checkiner")
+        self.actor = self.identity.actor_uri
+        self.count = 0
+
+    def _piece(self, typ: str, item: Item, **extra: Any) -> dict[str, Any]:
+        self.count += 1
+        return {
+            "id": f"https://remote.example/{typ.lower()}/{self.count}",
+            "type": typ,
+            "published": PUBLISHED,
+            "updated": PUBLISHED,
+            "attributedTo": self.actor,
+            "withRegardTo": item.absolute_url,
+            **extra,
+        }
+
+    def _status(self, item: Item) -> dict[str, Any]:
+        return self._piece("Status", item, status="complete")
+
+    def _fetch(self, tag: Item, pieces: list[dict[str, Any]]) -> Post:
+        self.count += 1
+        obj = {
+            "id": f"https://remote.example/post/{self.count}",
+            "type": "Note",
+            "published": PUBLISHED,
+            "attributedTo": self.actor,
+            "content": "<p>checked in</p>",
+            "tag": [tag.ap_object_ref],
+            "relatedWith": pieces,
+        }
+        post = Post.objects.create(
+            author_id=self.identity.pk,
+            local=False,
+            object_uri=obj["id"],
+            content=obj["content"],
+            type="Note",
+            type_data={"object": obj},
+            visibility=Post.Visibilities.public,
+            state="fanned_out",
+        )
+        post_fetched(post.pk, obj)
+        self.post_obj = obj
+        return post
+
+    def test_standalone(self):
+        obj = self._piece(
+            "Checkin",
+            self.place,
+            content="Front row",
+            relatedItem=self.movie.absolute_url,
+        )
+        post = self._fetch(self.place, [obj])
+        checkin = Checkin.objects.get(owner=self.identity)
+        assert checkin.item_id == self.place.pk
+        assert checkin.related_item_id == self.movie.pk
+        assert checkin.content == "Front row"
+        assert checkin.created_time == datetime.fromisoformat(PUBLISHED)
+        assert checkin.remote_id == obj["id"]
+        assert not checkin.local
+        assert checkin.latest_post_id == post.pk
+        # only a local check-in puts the place on a shelf
+        assert not ShelfMember.objects.filter(owner=self.identity).exists()
+        # a newer version of the object updates the check-in
+        edited = {**obj, "content": "Back row", "updated": "2025-03-02T00:00:00+00:00"}
+        post_obj = {**self.post_obj, "relatedWith": [edited]}
+        post.type_data = {"object": post_obj}
+        post.save()
+        post_fetched(post.pk, post_obj)
+        checkin.refresh_from_db()
+        assert checkin.content == "Back row"
+        assert Checkin.objects.filter(owner=self.identity).count() == 1
+
+    def test_place_differs_from_tagged_item(self):
+        checkin_obj = self._piece("Checkin", self.place)
+        self._fetch(self.movie, [self._status(self.movie), checkin_obj])
+        member = ShelfMember.objects.get(owner=self.identity)
+        assert member.item_id == self.movie.pk
+        assert member.parent.shelf_type == ShelfType.COMPLETE
+        checkin = Checkin.objects.get(owner=self.identity)
+        assert checkin.item_id == self.place.pk
+        assert checkin.related_item_id == self.movie.pk
+
+    def test_unreachable_place_keeps_mark(self):
+        resolve = Item.get_by_ap_object
+
+        def fake(obj: dict[str, Any]) -> Item | None:
+            if obj.get("href") == UNREACHABLE:
+                raise ConnectionError("unreachable")
+            return resolve(obj)
+
+        checkin_obj = {
+            **self._piece("Checkin", self.place),
+            "withRegardTo": UNREACHABLE,
+        }
+        with patch.object(Item, "get_by_ap_object", side_effect=fake):
+            self._fetch(self.movie, [checkin_obj, self._status(self.movie)])
+        assert not Checkin.objects.filter(owner=self.identity).exists()
+        assert ShelfMember.objects.get(owner=self.identity).item_id == self.movie.pk
+
+    def test_unreachable_place_on_place_post(self):
+        resolve = Item.get_by_ap_object
+
+        def fake(obj: dict[str, Any]) -> Item | None:
+            return None if obj.get("href") == UNREACHABLE else resolve(obj)
+
+        checkin_obj = {
+            **self._piece("Checkin", self.place),
+            "withRegardTo": UNREACHABLE,
+        }
+        with patch.object(Item, "get_by_ap_object", side_effect=fake):
+            self._fetch(self.place, [checkin_obj])
+        assert Checkin.objects.get(owner=self.identity).item_id == self.place.pk
+
+    def test_non_place_keeps_mark(self):
+        other = Movie.objects.create(localized_title=[{"lang": "en", "text": "Other"}])
+        for target in (self.movie, other):
+            self._fetch(
+                self.movie,
+                [self._piece("Checkin", target), self._status(self.movie)],
+            )
+        assert not Checkin.objects.filter(owner=self.identity).exists()
+        assert ShelfMember.objects.get(owner=self.identity).item_id == self.movie.pk
+
+    def test_peer_without_checkin_support(self):
+        # an older NeoDB peer meets a check-in next to the mark it knows
+        with patch.dict(ap_handlers._supported_ap_journal_types):
+            del ap_handlers._supported_ap_journal_types["Checkin"]
+            self._fetch(
+                self.movie,
+                [self._piece("Checkin", self.place), self._status(self.movie)],
+            )
+        assert not Checkin.objects.filter(owner=self.identity).exists()
+        assert ShelfMember.objects.get(owner=self.identity).item_id == self.movie.pk
+
+    def test_unknown_piece_type(self):
+        visit = self._piece("Visit", self.place)
+        self._fetch(self.place, [visit, self._status(self.place)])
+        member = ShelfMember.objects.get(owner=self.identity)
+        assert member.item_id == self.place.pk
