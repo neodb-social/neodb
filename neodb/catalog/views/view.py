@@ -732,6 +732,14 @@ def checkins(request, item_path, item_uuid):
         identity = request.user.identity
         own = list(base.filter(owner=identity)[:CHECKINS_OWN_LIMIT])
         others = others.exclude(owner=identity)
+    # the latest visit of each member, so one member cannot fill the list
+    others = others.annotate(
+        row_number=Window(
+            expression=RowNumber(),
+            partition_by=[F("owner_id")],
+            order_by=F("created_time").desc(),
+        )
+    ).filter(row_number=1)
     other_list = list(others[:CHECKINS_OTHERS_LIMIT])
     pieces = own + other_list
     Takahe.prefetch_takahe_identities([c.owner for c in pieces])

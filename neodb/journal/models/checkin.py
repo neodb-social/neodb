@@ -102,6 +102,7 @@ class Checkin(PostMediaMixin, Content):
     class Meta:
         indexes = [
             models.Index(fields=["owner", "item", "created_time"]),
+            models.Index(fields=["item", "created_time"], name="checkin_item_time_idx"),
             models.Index(fields=["remote_id"], name="checkin_remote_id_idx"),
             models.Index(fields=["edited_time"], name="checkin_edited_time_idx"),
         ]
@@ -315,6 +316,19 @@ class Checkin(PostMediaMixin, Content):
             related = None
         return item, related
 
+    @classmethod
+    def _clamp_published(cls, obj: dict[str, Any]) -> dict[str, Any]:
+        """A peer may date a visit in the future, which would stay at the top
+        of the place page; the visit time is no later than now."""
+        try:
+            published = datetime.fromisoformat(obj["published"])
+            clamped = cls.visit_time(published)
+        except KeyError, TypeError, ValueError:
+            return obj
+        if clamped == published:
+            return obj
+        return {**obj, "published": clamped.isoformat()}
+
     @override
     @classmethod
     def update_by_ap_object(
@@ -329,6 +343,7 @@ class Checkin(PostMediaMixin, Content):
         if place is None:
             logger.warning(f"check-in {obj.get('id')} has no place")
             return None
+        obj = cls._clamp_published(obj)
         checkin = super().update_by_ap_object(owner, place, obj, post, crosspost)
         # as for a note: only from a post whose update was applied
         if checkin and checkin.latest_post_id == post.pk:

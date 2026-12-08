@@ -4,6 +4,8 @@ from unittest.mock import patch
 
 import pytest
 from django.test import Client
+from django.urls import reverse
+from django.utils import timezone
 
 from catalog.models import Item, Movie, Place
 from journal.models import Checkin, Review, ShelfMember, ShelfType
@@ -158,6 +160,32 @@ class TestCheckinInbound:
         checkin.refresh_from_db()
         assert checkin.content == "Back row"
         assert Checkin.objects.filter(owner=self.identity).count() == 1
+
+    def test_future_visit_is_now(self):
+        future = "2999-01-01T00:00:00+00:00"
+        before = timezone.now()
+        obj = {**self._piece("Checkin", self.place), "published": future}
+        del obj["updated"]
+        self._fetch(self.place, [obj])
+        checkin = Checkin.objects.get(owner=self.identity)
+        assert before <= checkin.created_time <= timezone.now()
+        assert checkin.edited_time <= timezone.now()
+
+    def test_place_page_shows_latest_visit_per_member(self):
+        self._fetch(self.place, [self._piece("Checkin", self.place, content="First")])
+        later = "2025-03-05T20:00:00+00:00"
+        second = {
+            **self._piece("Checkin", self.place, content="Second"),
+            "published": later,
+            "updated": later,
+        }
+        self._fetch(self.place, [second])
+        assert Checkin.objects.filter(owner=self.identity).count() == 2
+        url = reverse("catalog:checkins", args=["place", self.place.uuid])
+        client = Client()
+        client.force_login(User.register(email="viewer@test.com", username="viewer"))
+        html = client.get(url).content.decode()
+        assert "Second" in html and "First" not in html
 
     def test_pasted_url_opens_mirror(self):
         obj = self._piece("Checkin", self.place, content="Front row")

@@ -79,6 +79,9 @@ class Migration(migrations.Migration):
                         fields=["owner", "item", "created_time"],
                         name="journal_che_owner_i_7c287c_idx",
                     ),
+                    models.Index(
+                        fields=["item", "created_time"], name="checkin_item_time_idx"
+                    ),
                     models.Index(fields=["remote_id"], name="checkin_remote_id_idx"),
                     models.Index(
                         fields=["edited_time"], name="checkin_edited_time_idx"
