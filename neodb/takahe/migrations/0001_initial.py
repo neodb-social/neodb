@@ -711,6 +711,7 @@ class Migration(migrations.Migration):
                 ),
                 ("state", models.CharField(default="outdated", max_length=100)),
                 ("state_changed", models.DateTimeField(auto_now_add=True)),
+                ("state_next_attempt", models.DateTimeField(blank=True, null=True)),
                 (
                     "type",
                     models.CharField(

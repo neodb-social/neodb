@@ -1,7 +1,7 @@
 import logging
 import re
 import uuid
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, Self
@@ -1309,6 +1309,85 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
     def delete_from_timeline(self):
         Takahe.delete_posts(self.all_post_ids)
 
+    def private_root(self) -> "Piece":
+        """The piece whose visibility this one follows."""
+        return self
+
+    def private_siblings(self) -> list["Piece"]:
+        """Pieces that share this one's posts, so turn private with it."""
+        return []
+
+    def private_post_ids(self) -> set[int]:
+        ids = set(self.all_post_ids)
+        for sibling in self.private_siblings():
+            ids.update(sibling.all_post_ids)
+        return ids
+
+    def make_private(
+        self, withdraw_crossposts: bool = False, batch: bool = False
+    ) -> tuple[bool, list[int]]:
+        """Narrow this piece and every post it made to the owner, without
+        posting again: takahe retracts the posts from other servers. Returns
+        whether anything changed, and the ids of the posts narrowed; False
+        while a latest post being sent keeps the pieces public. With batch,
+        the caller updates the index and webhooks for many pieces."""
+        if not self.local:
+            raise ValueError(f"{self} is not local")
+        post_ids = self.private_post_ids()
+        # change nothing while a post is being sent, so that the member can
+        # simply try again later
+        if Takahe.posts_in_delivery(post_ids):
+            return False, []
+        pieces = [self, *self.private_siblings()]
+        narrowed = narrow_posts(self.owner_id, post_ids, reindex=not batch)
+        # an edit or a delivery that began after the check keeps its post
+        # shared. An edit never widens a post, so a piece stays public while
+        # the post its edits go to is shared; an older post left shared
+        # does not hold it
+        shared = Takahe.shared_posts(post_ids)
+        if any(piece.latest_post_id in shared for piece in pieces):
+            return False, narrowed
+        changed = False
+        for piece in pieces:
+            if piece.visibility != VisibilityType.Private:
+                piece.visibility = VisibilityType.Private  # pyrefly: ignore[read-only]
+                piece.previous_visibility = VisibilityType.Private
+                piece.save(
+                    update_fields=["visibility"],
+                    post_when_save=False,
+                    index_when_save=False,
+                )
+                changed = True
+        if withdraw_crossposts:
+            self.withdraw_crossposts()
+        if not changed and not narrowed:
+            return False, narrowed
+        if not withdraw_crossposts:
+            for piece in pieces:
+                piece.sync_bluesky_records()
+        if not batch:
+            self.update_index()
+            self.sync_to_webhooks("update")
+        return True, narrowed
+
+    @transaction.atomic
+    def withdraw_crossposts(self) -> None:
+        """Delete the copies posted to linked accounts, and forget their ids so
+        a later edit does not try to update them."""
+        if not hasattr(self, "metadata"):
+            return
+        try:
+            self._lock_crosspost_metadata()
+        except self.DoesNotExist:
+            return
+        self.delete_crossposts()
+        self._forget_fediverse_copy()
+        self.metadata.pop("bluesky_id", None)
+        self.metadata.pop("bluesky_cid", None)
+        self.save(
+            update_fields=["metadata"], post_when_save=False, index_when_save=False
+        )
+
     def sync_to_timeline(self, update_mode: int = 0):
         """update_mode: 0 update if exists otherwise create; 1: delete if exists and create; 2: only create"""
         user = self.owner.user
@@ -1375,6 +1454,37 @@ class PiecePost(models.Model):
         constraints = [
             models.UniqueConstraint(fields=["piece", "post"], name="unique_piece_post"),
         ]
+
+
+def narrow_posts(
+    owner_pk: int, post_ids: Iterable[int], reindex: bool = True
+) -> list[int]:
+    """Narrow an owner's posts to the owner (see Takahe.make_posts_private).
+    Returns the ids narrowed."""
+    narrowed = Takahe.make_posts_private(post_ids, owner_pk)
+    if reindex:
+        reindex_loose_posts(narrowed)
+    return narrowed
+
+
+def reindex_loose_posts(post_ids: list[int]) -> bool:
+    """Refresh the search docs of posts that no piece indexes. Returns False
+    when the index refused them."""
+    if not post_ids:
+        return True
+    try:
+        # A post that a piece indexes gives that piece's doc, which the piece
+        # refreshes. An old mark post keeps its comment link after a shelf
+        # change, yet has a doc of its own.
+        docs = [
+            doc
+            for doc in JournalIndex.posts_to_docs(Takahe.get_posts(post_ids))
+            if doc.get("piece_class") == ["Post"]
+        ]
+        return not docs or JournalIndex.instance().replace_docs(docs) == len(docs)
+    except Exception as e:
+        logger.error(f"Indexing posts {post_ids} error {e}")
+        return False
 
 
 def prefetch_latest_posts(pieces: Sequence["Piece"]) -> None:

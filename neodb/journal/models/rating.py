@@ -11,7 +11,7 @@ from catalog.models.tv import TVSeason
 from takahe.utils import Takahe
 from users.models import APIdentity
 
-from .common import Content
+from .common import Content, Piece
 
 MIN_RATING_COUNT = 5
 RATING_INCLUDES_CHILD_ITEMS = [TVShow, Performance]
@@ -63,6 +63,9 @@ class Rating(Content):
         from .shelf import ShelfMember
 
         return ShelfMember.objects.filter(owner=self.owner, item=self.item).first()
+
+    def private_root(self) -> Piece:
+        return self.sibling_shelfmember or self
 
     def update_index(self):
         # a rating never indexes alone; its grade lives in the sibling

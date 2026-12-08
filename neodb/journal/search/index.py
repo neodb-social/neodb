@@ -648,9 +648,10 @@ class JournalIndex(Index):
     def delete_by_post(self, post_ids):
         return self.delete_docs("post_id", post_ids)
 
-    def replace_posts(self, posts: Iterable[Post]):
-        docs = self.posts_to_docs(posts)
-        self.replace_docs(docs)
+    def replace_posts(self, posts: Iterable[Post]) -> bool:
+        """Returns whether the index took every doc."""
+        docs = [doc for doc in self.posts_to_docs(posts) if doc]
+        return self.replace_docs(docs) == len(docs)
 
     def search(
         self,

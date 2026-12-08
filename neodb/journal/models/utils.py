@@ -6,13 +6,14 @@ from django.db.utils import IntegrityError
 from catalog.models import Item, VerifiedCreator
 from common.models.misc import MISSING_COVER, is_missing_cover
 from journal.search import JournalIndex
+from takahe.models import Post
 from users.models import APIdentity, User
 
 from .article import Article
 from .attachment import Attachment
 from .collection import Collection, CollectionMember, FeaturedCollection
 from .comment import Comment
-from .common import Content, Debris, Piece
+from .common import Content, Debris, Piece, narrow_posts
 from .itemlist import ListMember
 from .note import Note
 from .rating import Rating
@@ -53,6 +54,19 @@ def cleanup_deleted_post(post_pk: int) -> None:
     # the post is dead by this point, so those docs carry no post_id
     # field and this filter cannot match them.
     JournalIndex.instance().delete_by_post([post_pk])
+
+
+def make_post_private(post: Post, withdraw_crossposts: bool = False) -> list[int]:
+    """Make a post private. A local piece it stands for goes too, with all of
+    that piece's posts; a post with no local piece goes alone. Returns the
+    ids of the posts narrowed."""
+    roots = {p.private_root() for p in Piece.objects.filter(posts=post.pk) if p.local}
+    if not roots:
+        return narrow_posts(post.author_id, [post.pk])
+    narrowed: list[int] = []
+    for root in roots:
+        narrowed += root.make_private(withdraw_crossposts)[1]
+    return narrowed
 
 
 def reset_journal_visibility_for_user(owner: APIdentity, visibility: int):
