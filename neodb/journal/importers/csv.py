@@ -158,10 +158,11 @@ class CsvImporter(BaseImporter):
                 owner=owner, item=item, title=review_title
             )
             # two reviews of one item may share a title; the time tells them
-            # apart, and an archive with no time falls back to the title
+            # apart, and a row with no usable time falls back to the title
+            # a time in the future is not stored, so it cannot match either
             existing_review = (
                 same_title.filter(created_time=created_time).first()
-                if created_time
+                if created_time and created_time <= timezone.now()
                 else same_title.first()
             )
             # Skip if existing review is newer or same age

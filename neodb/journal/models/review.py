@@ -288,16 +288,18 @@ class Review(Content):
     def find_imported(
         cls, item: Item, owner: APIdentity, title: str, body: str | None
     ) -> "Review | None":
-        """The review an earlier import wrote: same title, else same body.
+        """The review an earlier import wrote: same body, else same title.
 
         An importer updates this one and leaves the owner's other reviews
-        of the item alone; with no match it adds a review.
+        of the item alone; with no match it adds a review. The body goes
+        first: importers give every review of an item one generated title,
+        so the title alone may be a review written here later.
         """
         reviews = cls.objects.filter(owner=owner, item=item).order_by(
             "-created_time", "-pk"
         )
-        return reviews.filter(title=title).first() or (
-            reviews.filter(body=body).first() if body else None
+        return (reviews.filter(body=body).first() if body else None) or (
+            reviews.filter(title=title).first()
         )
 
     @classmethod
