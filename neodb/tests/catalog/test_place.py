@@ -1,0 +1,352 @@
+import json
+
+import pytest
+from django.core.exceptions import ValidationError
+from django.test import Client
+from pyld import jsonld
+
+from catalog.apis import SearchResult
+from catalog.forms import CatalogForms
+from catalog.models import (
+    Edition,
+    EditionSchema,
+    ExternalResource,
+    IdType,
+    Place,
+    PlaceKind,
+    PlaceSchema,
+    PlaceType,
+)
+from catalog.models.place import coerce_coordinates, normalize_address
+from users.models import User
+
+
+def _place(title: str, **kwargs) -> Place:
+    return Place.objects.create(
+        localized_title=[{"lang": "en", "text": title}], **kwargs
+    )
+
+
+def _login(client: Client, username: str = "placeeditor") -> User:
+    user = User.register(email=f"{username}@example.com", username=username)
+    client.force_login(user, backend="mastodon.auth.OAuth2Backend")
+    return user
+
+
+class TestPlaceValues:
+    def test_coerce_coordinates(self):
+        assert coerce_coordinates("48.87", "2.35") == (48.87, 2.35)
+        assert coerce_coordinates(0, 0) == (0.0, 0.0)
+        assert coerce_coordinates(91, 0) is None
+        assert coerce_coordinates(0, -181) is None
+        assert coerce_coordinates("nan", 0) is None
+        assert coerce_coordinates(None, 1) is None
+        assert coerce_coordinates("x", 1) is None
+
+    def test_normalize_address(self):
+        assert normalize_address(
+            {"street": " 1 Rue X ", "country": "fr", "postal_code": 75001, "x": "y"}
+        ) == {"street": "1 Rue X", "postal_code": "75001", "country": "FR"}
+        assert normalize_address({"country": "Narnia"}) == {}
+        assert normalize_address("Paris") == {}
+
+
+@pytest.mark.django_db(databases="__all__")
+class TestPlaceModel:
+    def test_normalize_on_save(self):
+        p = _place("Somewhere", latitude="12.5", longitude="200", kind="bogus")
+        p.address = {"country": "jp", "locality": "Tokyo"}
+        p.place_type = "spaceport"
+        p.normalize_metadata()
+        p.save()
+        p.refresh_from_db()
+        assert (p.latitude, p.longitude) == (None, None)
+        assert p.kind == PlaceKind.VENUE
+        assert p.place_type == PlaceType.OTHER
+        assert p.address == {"locality": "Tokyo", "country": "JP"}
+
+    def test_coordinates_pair(self):
+        p = _place("Half", latitude=10.0)
+        with pytest.raises(ValidationError):
+            p.clean()
+        p.longitude = 20.0
+        p.clean()
+
+    def test_cycle_guard(self):
+        country = _place("Country", kind=PlaceKind.COUNTRY)
+        city = _place("City", kind=PlaceKind.CITY, within=country)
+        venue = _place("Venue", within=city)
+        country.within = venue
+        with pytest.raises(ValidationError):
+            country.clean()
+        with pytest.raises(ValueError):
+            country.save()
+        venue.within = venue
+        with pytest.raises(ValueError):
+            venue.save()
+
+    def test_ancestors_skip_deleted_and_follow_merged(self):
+        country = _place("Country", kind=PlaceKind.COUNTRY)
+        city = _place("City", kind=PlaceKind.CITY, within=country)
+        venue = _place("Venue", within=city)
+        assert [p.pk for p in Place.objects.get(pk=venue.pk).ancestors] == [
+            city.pk,
+            country.pk,
+        ]
+        city2 = _place("City again", kind=PlaceKind.CITY)
+        city.merge_to(city2)
+        expected = [city2.pk, country.pk]
+        assert [p.pk for p in Place.objects.get(pk=venue.pk).ancestors] == expected
+        # a pointer left on the merged place is followed to its target
+        Place.objects.filter(pk=venue.pk).update(within_id=city.pk)
+        assert [p.pk for p in Place.objects.get(pk=venue.pk).ancestors] == expected
+        city2.is_deleted = True
+        city2.save()
+        assert Place.objects.get(pk=venue.pk).ancestors == []
+        assert Place.objects.get(pk=venue.pk).live_within is None
+
+    def test_contained_places(self):
+        city = _place("City", kind=PlaceKind.CITY)
+        a = _place("A", within=city)
+        b = _place("B", within=city)
+        _place("Gone", within=city, is_deleted=True)
+        assert [p.pk for p in city.contained_place_list] == [a.pk, b.pk]
+        assert city.contained_place_count == 2
+
+    def test_merge_repoints_children(self):
+        country = _place("Country", kind=PlaceKind.COUNTRY)
+        source = _place("Paris", kind=PlaceKind.CITY, within=country)
+        target = _place("Paris", kind=PlaceKind.CITY, latitude=0.0, longitude=0.0)
+        child = _place("Cinema", within=source)
+        source.merge_to(target)
+        target.refresh_from_db()
+        child.refresh_from_db()
+        assert child.within_id == target.pk
+        assert target.within_id == country.pk
+        # a 0.0 pair is a real position, kept over the source's empty one
+        assert (target.latitude, target.longitude) == (0.0, 0.0)
+
+    def test_merge_into_own_child(self):
+        city = _place("City", kind=PlaceKind.CITY)
+        district = _place("District", kind=PlaceKind.DISTRICT, within=city)
+        city.merge_to(district)
+        district.refresh_from_db()
+        assert district.within_id is None
+
+    def test_display_helpers(self):
+        p = _place(
+            "Le Grand Rex",
+            place_type=PlaceType.CINEMA,
+            latitude=48.8705334,
+            longitude=2.3476486,
+            address={
+                "street": "1 Bd Poissonnière",
+                "locality": "Paris",
+                "country": "FR",
+            },
+        )
+        assert p.geo_uri == "geo:48.8705334,2.3476486"
+        assert p.display_kind == "cinema"
+        assert p.display_address.startswith("1 Bd Poissonnière, Paris, ")
+        assert p.osm_url is None
+        assert p.display_cover_image_url.endswith("default-cover-place.png")
+        doc = p.to_indexable_doc()
+        assert doc["format"] == ["venue", "cinema"]
+        assert doc["extra_title"] == ["Paris"]
+        assert doc["title"] == ["Le Grand Rex"]
+
+    def test_osm_id_from_resource(self):
+        p = _place("Louvre", place_type=PlaceType.MUSEUM)
+        ExternalResource.objects.create(
+            item=p,
+            id_type=IdType.OpenStreetMap,
+            id_value="relation/7515426",
+            url="https://www.openstreetmap.org/relation/7515426",
+        )
+        assert p.osm_url == "https://www.openstreetmap.org/relation/7515426"
+        assert p.has_osm_data
+
+    def test_schema_org(self):
+        city = _place("Paris", kind=PlaceKind.CITY)
+        p = _place(
+            "Louvre",
+            within=city,
+            latitude=48.86,
+            longitude=2.33,
+            address={"locality": "Paris", "country": "FR"},
+            official_site="https://www.louvre.fr/",
+        )
+        data = p.to_schema_org()
+        assert data["@type"] == "Place"
+        assert data["address"] == {
+            "@type": "PostalAddress",
+            "addressLocality": "Paris",
+            "addressCountry": "FR",
+        }
+        assert data["geo"] == {
+            "@type": "GeoCoordinates",
+            "latitude": 48.86,
+            "longitude": 2.33,
+        }
+        assert data["containedInPlace"]["name"] == "Paris"
+        assert data["sameAs"] == "https://www.louvre.fr/"
+
+
+@pytest.mark.django_db(databases="__all__")
+class TestPlaceApi:
+    def test_get_place(self):
+        city = _place("Paris", kind=PlaceKind.CITY)
+        p = _place(
+            "Louvre",
+            place_type=PlaceType.MUSEUM,
+            within=city,
+            latitude=48.86,
+            longitude=2.33,
+            address={"locality": "Paris", "country": "FR"},
+            opening_hours="Mo 09:00-18:00",
+        )
+        r = Client().get(f"/api/place/{p.uuid}")
+        assert r.status_code == 200
+        data = r.json()
+        assert data["type"] == "Place"
+        assert data["category"] == "place"
+        assert data["kind"] == "venue"
+        assert data["place_type"] == "museum"
+        assert data["latitude"] == 48.86
+        assert data["address"]["country"] == "FR"
+        assert data["opening_hours"] == "Mo 09:00-18:00"
+        assert data["within"]["uuid"] == city.uuid
+        assert data["within"]["kind"] == "city"
+        assert data["within"]["title"] == "Paris"
+
+    def test_item_document_type_is_activitystreams_place(self):
+        p = _place("Louvre")
+        r = Client().get(p.url, headers={"Accept": "application/activity+json"})
+        assert r.status_code == 200
+        expanded = jsonld.expand(r.json())[0]
+        assert expanded["@type"] == ["https://www.w3.org/ns/activitystreams#Place"]
+
+    def test_search_result_union_keeps_types_apart(self):
+        book = Edition.objects.create(title="A Book")
+        place = _place("A Place", latitude=1.0, longitude=2.0)
+        result = SearchResult.model_validate(
+            {"data": [book, place], "pages": 1, "count": 2}
+        )
+        book_data, place_data = result.data
+        assert isinstance(book_data, EditionSchema)
+        assert isinstance(place_data, PlaceSchema)
+        assert place_data.kind == "venue"
+
+
+@pytest.mark.django_db(databases="__all__")
+class TestPlaceForm:
+    def _address(self, **kwargs) -> str:
+        # the form widget always posts every key of the address schema
+        address = dict.fromkeys(
+            ["street", "locality", "region", "postal_code", "country"], ""
+        )
+        address.update(kwargs)
+        return json.dumps(address)
+
+    def _data(self, **kwargs) -> dict:
+        data = {
+            "localized_title": json.dumps([{"lang": "en", "text": "Venue"}]),
+            "localized_description": "[]",
+            "kind": "venue",
+            "place_type": "",
+            "latitude": "",
+            "longitude": "",
+            "address": self._address(),
+            "official_site": "",
+            "opening_hours": "",
+            "within": "",
+            "primary_lookup_id_type": "",
+            "primary_lookup_id_value": "",
+        }
+        data.update(kwargs)
+        return data
+
+    def test_within_by_url(self):
+        city = _place("City", kind=PlaceKind.CITY)
+        venue = _place("Venue")
+        form = CatalogForms["Place"](
+            self._data(within=city.absolute_url), instance=venue
+        )
+        assert form.is_valid(), form.errors
+        assert form.cleaned_data["within"] == city
+
+    def test_within_rejects_unknown_and_cycle(self):
+        city = _place("City", kind=PlaceKind.CITY)
+        venue = _place("Venue", within=city)
+        form = CatalogForms["Place"](
+            self._data(within="https://example.com/nowhere"), instance=city
+        )
+        assert not form.is_valid()
+        assert "within" in form.errors
+        form = CatalogForms["Place"](
+            self._data(within=venue.absolute_url), instance=city
+        )
+        assert not form.is_valid()
+        assert "within" in form.errors
+
+    def test_address_country(self):
+        venue = _place("Venue")
+        form = CatalogForms["Place"](
+            self._data(address=self._address(country="fr", locality="Paris")),
+            instance=venue,
+        )
+        assert form.is_valid(), form.errors
+        assert form.cleaned_data["address"] == {"locality": "Paris", "country": "FR"}
+        form = CatalogForms["Place"](
+            self._data(address=self._address(country="Atlantis")), instance=venue
+        )
+        assert not form.is_valid()
+        assert "address" in form.errors
+
+
+@pytest.mark.django_db(databases="__all__")
+class TestPlacePages:
+    def test_place_page(self):
+        country = _place("France", kind=PlaceKind.COUNTRY)
+        city = _place("Paris", kind=PlaceKind.CITY, within=country)
+        venue = _place(
+            "Le Grand Rex",
+            place_type=PlaceType.CINEMA,
+            within=city,
+            latitude=48.8705334,
+            longitude=2.3476486,
+            address={"locality": "Paris", "country": "FR"},
+            opening_hours="Mo-Su 10:00-23:00",
+        )
+        ExternalResource.objects.create(
+            item=venue,
+            id_type=IdType.OpenStreetMap,
+            id_value="node/690982176",
+            url="https://www.openstreetmap.org/node/690982176",
+        )
+        html = Client().get(venue.url).content.decode()
+        assert html.index("France") < html.index(f'href="{city.url}"')
+        assert "geo:48.8705334,2.3476486" in html
+        assert "https://www.openstreetmap.org/node/690982176" in html
+        assert "OpenStreetMap contributors" in html
+        assert "Mo-Su 10:00-23:00" in html
+
+        html = Client().get(city.url).content.decode()
+        assert "Places here" in html
+        assert f'href="{venue.url}"' in html
+        assert "OpenStreetMap contributors" not in html
+
+    def test_edit_page(self):
+        client = Client()
+        _login(client)
+        venue = _place("Venue")
+        r = client.get(f"{venue.url}/edit")
+        assert r.status_code == 200
+        assert 'name="within"' in r.content.decode()
+
+    def test_search_tab(self):
+        client = Client()
+        _login(client, "placesearcher")
+        r = client.get("/search", {"q": "zzqqxx", "c": "place"})
+        assert r.status_code == 200
+        assert 'aria-current="page">Places' in r.content.decode()
