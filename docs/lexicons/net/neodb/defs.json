@@ -23,12 +23,13 @@
             "game",
             "podcast",
             "performance",
+            "place",
             "people"
           ]
         },
         "type": {
           "type": "string",
-          "description": "Specific NeoDB item class (mirrors the NeoDB API schema), distinguishing entities that share a category, e.g. TVShow / TVSeason / TVEpisode, Podcast / PodcastEpisode, Performance / PerformanceProduction, Edition, Movie, Album, Game."
+          "description": "Specific NeoDB item class (mirrors the NeoDB API schema), distinguishing entities that share a category, e.g. TVShow / TVSeason / TVEpisode, Podcast / PodcastEpisode, Performance / PerformanceProduction, Edition, Movie, Album, Game, Place."
         },
         "title": {
           "type": "string",

@@ -16,6 +16,8 @@ CATALOG_CONTEXT = {
     "type": "@type",
     "url": {"@id": ACTIVITYSTREAMS + "#url", "@type": "@id"},
     "name": ACTIVITYSTREAMS + "#name",
+    # a place item is the ActivityStreams core type, as in post tags
+    "Place": ACTIVITYSTREAMS + "#Place",
 }
 
 

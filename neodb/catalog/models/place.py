@@ -436,6 +436,15 @@ class Place(Item):
     def to_indexable_titles(self) -> list[str]:
         return list({t["text"] for t in self.localized_title if t["text"]})
 
+    def to_indexable_doc(self):
+        d = super().to_indexable_doc()
+        d["format"] = [v for v in (self.kind, self.place_type) if v]
+        locality = (self.address or {}).get("locality")
+        if locality:
+            # so "Grand Rex Paris" finds the cinema
+            d["extra_title"] = [locality]
+        return d
+
     def to_schema_org(self):
         data = super().to_schema_org()
         data["@type"] = "Place"

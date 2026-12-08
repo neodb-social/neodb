@@ -97,6 +97,10 @@ to as `tag` entries of these types, with `href`, `name` and `image`.
 | `PerformanceProduction`{#PerformanceProduction} | A production of a performance |
 | `People`{#People} | A person or an organization |
 
+A place item uses the ActivityStreams core type
+[`Place`](https://www.w3.org/TR/activitystreams-vocabulary/#dfn-place), not a
+term of this vocabulary, both as a `tag` entry and in its item document.
+
 ## Catalog item fields
 
 A catalog item URL serves JSON-LD for `application/activity+json` and for the

@@ -46,6 +46,7 @@ from .models import (
     Item,
     ItemSimilarity,
     PerformanceProduction,
+    Place,
     PodcastEpisode,
     RecommendationDismissal,
     TVEpisode,
@@ -63,11 +64,13 @@ logger = logging.getLogger(__name__)
 # - TVEpisode: too granular vs the season
 # - PerformanceProduction: container under Performance
 # - PodcastEpisode: too granular vs the podcast
+# - Place: bound to a location; a venue others marked may be far from the member
 EXCLUDED_RECO_TARGET_CLASSES: tuple[type[Item], ...] = (
     TVShow,
     TVEpisode,
     PerformanceProduction,
     PodcastEpisode,
+    Place,
 )
 
 

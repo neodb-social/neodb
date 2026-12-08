@@ -28,6 +28,7 @@ _CSV_CATEGORIES = [
     ItemCategory.Game,
     ItemCategory.Podcast,
     ItemCategory.Performance,
+    ItemCategory.Place,
 ]
 _CSV_FILE_TYPES = ["mark", "review", "note"]
 _CSV_MEMBER_NAMES = frozenset(

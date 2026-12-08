@@ -124,6 +124,7 @@ def profile(request: AuthedHttpRequest, user_name):
         ItemCategory.Podcast,
         ItemCategory.Game,
         ItemCategory.Performance,
+        ItemCategory.Place,
     ]
     stats = target.shelf_manager.get_stats()
     for category in visbile_categories:

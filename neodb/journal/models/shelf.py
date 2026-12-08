@@ -322,6 +322,33 @@ _SHELF_LABELS = [
         "",
     ],
     [
+        ItemCategory.Place,
+        ShelfType.WISHLIST,
+        _("Places to go"),
+        _("want to go"),
+        _("wants to go to {item}"),
+        _("to go"),
+    ],
+    # a place has no progress, and is not dropped
+    [ItemCategory.Place, ShelfType.PROGRESS, "", "", "", ""],
+    [
+        ItemCategory.Place,
+        ShelfType.COMPLETE,
+        _("Places been to"),
+        _("been there"),
+        _("has been to {item}"),
+        _("been there"),
+    ],
+    [ItemCategory.Place, ShelfType.DROPPED, "", "", "", ""],
+    [
+        ItemCategory.Place,
+        _REVIEWED,
+        _("Places reviewed"),
+        _("review"),
+        _("wrote a review of {item}"),
+        "",
+    ],
+    [
         ItemCategory.People,
         ShelfType.PROGRESS,
         _("People following"),
@@ -1200,6 +1227,7 @@ class ShelfManager:
                         "game",
                         "podcast",
                         "performance",
+                        "place",
                     ]:
                         typ = "other"
                     if typ not in calendar_data[date]["items"]:

@@ -28,6 +28,13 @@ classDiagram
         +String Apple_ID
     }
     Item <|-- Performance
+    Item <|-- Place
+    Place *-- Place : within
+    class Place {
+        +String OpenStreetMap_ID
+        +Float latitude
+        +Float longitude
+    }
     Item <|-- Work
     class Work {
         +String Douban_Work_ID

@@ -445,6 +445,17 @@ def trending_performance(request):
 
 
 @api.get(
+    "/trending/place/",
+    response={200: list[ItemSchema]},
+    summary="Trending places in catalog",
+    auth=None,
+    tags=["trending"],
+)
+def trending_place(request):
+    return _get_trending("trending_place")
+
+
+@api.get(
     "/trending/podcast/original/",
     response={200: list[PodcastEpisodeSchema]},
     summary="Recent episodes of podcasts with a verified creator",
