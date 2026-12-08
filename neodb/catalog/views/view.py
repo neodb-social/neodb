@@ -53,6 +53,7 @@ from journal.models import (
     Note,
     Rating,
     Review,
+    ShelfLogEntry,
     ShelfManager,
     ShelfMember,
     TagManager,
@@ -60,6 +61,7 @@ from journal.models import (
     q_piece_visible_to_user,
 )
 from journal.models.common import prefetch_pieces_for_posts
+from journal.models.shelf import ShelfLogEntryPost
 from social.views import in_progress_context
 from takahe.utils import Takahe
 from users.models import APIdentity
@@ -523,6 +525,20 @@ def _prefetch_comments(comments_list: list["Comment"]):
         {p.pk: p for p in Takahe.get_posts(all_post_ids)} if all_post_ids else {}
     )
 
+    # the mark entry a standalone comment was written with, by its post
+    entries: dict[tuple[int, int, int], ShelfLogEntry] = {}
+    standalone_post_ids = [
+        piece_to_latest[c.pk]
+        for c in comments_list
+        if c.standalone and c.pk in piece_to_latest
+    ]
+    if standalone_post_ids:
+        for link in ShelfLogEntryPost.objects.filter(
+            post_id__in=standalone_post_ids, log_entry__shelf_type__isnull=False
+        ).select_related("log_entry"):
+            e = link.log_entry
+            entries[(link.post_id, e.owner_id, e.item_id)] = e
+
     # Pre-set mark, rating_grade, and latest_post on each comment
     for c in comments_list:
         key = (c.owner_id, c.item_id)
@@ -530,10 +546,15 @@ def _prefetch_comments(comments_list: list["Comment"]):
         m.comment = c
         m.shelfmember = shelfmembers.get(key)
         c.__dict__["mark"] = m
-        c.__dict__["rating_grade"] = ratings.get(key)
         post_id = piece_to_latest.get(c.pk)
         c.__dict__["latest_post_id"] = post_id
         c.__dict__["latest_post"] = posts_by_id.get(post_id) if post_id else None
+        if c.standalone:
+            c.__dict__["mark_entry"] = (
+                entries.get((post_id, c.owner_id, c.item_id)) if post_id else None
+            )
+        else:
+            c.__dict__["rating_grade"] = ratings.get(key)
 
 
 def _prefetch_reviews(reviews_list: list["Review"]):

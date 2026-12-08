@@ -119,7 +119,22 @@ class Comment(Content):
 
     @cached_property
     def rating_grade(self):
+        if self.standalone:
+            # the rating of its own entry, not the one the mark has now
+            return self._entry_rating()
         return Rating.get_item_rating(self.item, self.owner)
+
+    @property
+    def action_label(self) -> str:
+        """What the owner did when writing this, shown next to it in lists."""
+        if not self.standalone:
+            return self.mark.action_label
+        entry = self.mark_entry
+        if entry and entry.shelf_type:
+            return ShelfManager.get_action_label(entry.shelf_type, self.item.category)
+        if self.is_episode_comment:
+            return ShelfManager.get_action_label(ShelfType.PROGRESS, self.item.category)
+        return ""
 
     @cached_property
     def mark(self):

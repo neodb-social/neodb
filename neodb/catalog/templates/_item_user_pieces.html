@@ -51,7 +51,8 @@
       {% endif %}
     </span>
     <p>
-      <small class="timestamp">{{ comment.created_time|date }}</small>
+      <small class="timestamp">{{ comment.created_time|date }} {{ comment.action_label }}</small>
+      <br>
       {{ comment.html|safe }}
     </p>
   {% endfor %}

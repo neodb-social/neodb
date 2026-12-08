@@ -373,3 +373,22 @@ def test_index_docs_of_a_detached_comment_and_its_mark(reader):
     assert of_mark["content"] == ["on the second"]
     assert own["id"] != of_mark["id"]
     assert index.piece_to_doc(mark.comment) == {}
+
+
+def test_item_page_shows_each_comment_with_its_own_entry(reader):
+    user, book, client = reader
+    Mark(user.identity, book).update(ShelfType.WISHLIST, "on the first", None, [], 0)
+    Mark(user.identity, book).update(ShelfType.COMPLETE, "on the second", 9, [], 0)
+    mark = Mark(user.identity, book)
+    (earlier,) = mark.other_comments
+    assert mark.comment is not None
+    assert str(earlier.action_label) == "want to read"
+    assert earlier.rating_grade is None
+    assert str(mark.comment.action_label) == "finish reading"
+    assert mark.comment.rating_grade == 9
+
+    response = client.get(reverse("catalog:comments", args=[book.url_path, book.uuid]))
+    by_text = {c.text: c for c in response.context["comments"]}
+    assert str(by_text["on the first"].action_label) == "want to read"
+    assert by_text["on the first"].rating_grade is None
+    assert by_text["on the second"].rating_grade == 9

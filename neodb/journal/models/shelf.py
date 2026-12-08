@@ -993,6 +993,8 @@ class ShelfLogEntry(models.Model):
 
 
 class ShelfLogEntryPost(models.Model):
+    if TYPE_CHECKING:
+        post_id: int
     log_entry = models.ForeignKey(ShelfLogEntry, on_delete=models.CASCADE)
     post = models.ForeignKey(
         "takahe.Post", db_constraint=False, db_index=True, on_delete=models.DO_NOTHING
