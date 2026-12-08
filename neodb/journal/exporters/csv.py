@@ -105,13 +105,18 @@ class CsvExporter(Task):
     @staticmethod
     def get_checkin_source(checkin: Checkin) -> str:
         """Which piece on the related item tells where it was seen: "mark" or
-        "review", and "mark past" for the visit of an earlier finish."""
+        "review", then "past" for the visit of an earlier finish, and
+        "private" when only the owner sees the place."""
         source = checkin.source_piece
         if isinstance(source, Review):
-            return "review"
-        if isinstance(source, ShelfMember):
-            return "mark past" if checkin.past_visit else "mark"
-        return ""
+            words = ["review"]
+        elif isinstance(source, ShelfMember):
+            words = ["mark"] + (["past"] if checkin.past_visit else [])
+        else:
+            return ""
+        if checkin.place_private_for(source.visibility):
+            words.append("private")
+        return " ".join(words)
 
     def write_checkins(self, path: str) -> int:
         checkins = (

@@ -9,7 +9,8 @@ from django.utils import timezone
 
 from catalog.models import ItemCategory, Place
 from journal.models import Checkin, Mark, Note, Review, ShelfManager, ShelfMember
-from journal.models.checkin import MADE_BY_CHECKIN_KEY
+from journal.models.checkin import MADE_BY_CHECKIN_KEY, PLACE_PRIVATE_KEY
+from journal.models.common import VisibilityType
 
 from .base import (
     BaseImporter,
@@ -311,15 +312,19 @@ class CsvImporter(BaseImporter):
                     source = model.objects.filter(
                         owner=owner, item=related_item
                     ).first()
+            place_private = bool(source and "private" in kind[1:])
             checkin = Checkin(
                 owner=owner,
                 item=place,
                 content=row.get("content", ""),
                 related_item=related_item,
                 created_time=created_time,
-                visibility=self.metadata.get("visibility", 0),
+                visibility=VisibilityType.Private
+                if place_private
+                else self.metadata.get("visibility", 0),
+                metadata={PLACE_PRIVATE_KEY: True} if place_private else {},
                 source=source,
-                past_visit=bool(source and kind[1:] == ["past"]),
+                past_visit=bool(source and "past" in kind[1:]),
             )
             checkin.settle_import()
             checkin.save()

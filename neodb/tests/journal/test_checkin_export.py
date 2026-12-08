@@ -451,6 +451,38 @@ class TestLinkedCheckinExportImport:
         assert "location" in post.type_data["object"]
         assert PLACE_PHRASE_CLASS in post.content
 
+    def test_csv_keeps_the_private_place(self):
+        Mark(self.user1.identity, self.movie).update(
+            ShelfType.COMPLETE,
+            "seen",
+            None,
+            [],
+            0,
+            created_time=self.dt,
+            place=self.place,
+            place_private=True,
+        )
+        exporter = CsvExporter.create(user=self.user1)
+        exporter.run()
+        path = exporter.local_path()
+        with zipfile.ZipFile(path) as zf:
+            rows = list(
+                csv.DictReader(io.StringIO(zf.read("place_checkin.csv").decode()))
+            )
+        assert [r["source"] for r in rows] == ["mark private"]
+        importer = CsvImporter.create(user=self.user2, file=path, visibility=0)
+        importer.run()
+        assert importer.metadata["failed"] == 0
+        checkin = self._linked(self.user2)
+        member = Mark(self.user2.identity, self.movie).shelfmember
+        assert member and checkin.source_piece == member
+        assert checkin.visibility == 2 and checkin.place_private_for(0)
+        post = member.latest_post
+        assert post and post.visibility == Takahe.Visibilities.public
+        obj = (post.type_data or {})["object"]
+        assert "Checkin" not in [o["type"] for o in obj.get("relatedWith", [])]
+        assert "location" not in obj and PLACE_PHRASE_CLASS not in post.content
+
     @pytest.mark.parametrize("fmt", ["ndjson", "csv"])
     def test_a_mark_with_no_post_that_no_checkin_made(self, fmt):
         """As a mark whose post failed: without the marker it posts."""
