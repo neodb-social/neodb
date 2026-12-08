@@ -1,8 +1,8 @@
 import logging
+from collections.abc import Iterable
 from datetime import datetime
 from enum import Enum
 from functools import cached_property
-from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, Literal, override
 
 from django.conf import settings
@@ -686,8 +686,10 @@ class Checkin(PostMediaMixin, Content):
         cls, sources: Iterable[Piece], viewer: "User | AnonymousUser | None"
     ) -> None:
         """Find the current visit of each mark or review that ``viewer`` may
-        see, for ``shown_for``. Without a viewer, as for a webhook, only a
-        visit that the post of its source tells about."""
+        see, for ``shown_for``. Without a viewer, only a visit with the
+        visibility of its source. A webhook gives the owner as the viewer
+        (prepare_owner_view), so the apps of the owner also get a private
+        place."""
         sources = [s for s in sources if s is not None and s.pk]
         found: dict[int, Checkin] = {}
         if sources:

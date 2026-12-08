@@ -126,8 +126,11 @@ def attach_places(sources: list[Any], viewer: Any) -> None:
 
 
 def shown_checkin(obj: Any, context: dict[str, Any] | None) -> Checkin | None:
-    """The visit of a mark or review in a response, if the viewer may see it;
-    with no request, as for a webhook, only one its post tells about."""
+    """The visit of a mark or review in a response, if the viewer may see it.
+    With no request, the visit that Checkin.attach_shown found before, else
+    only one with the visibility of its source. For a webhook,
+    prepare_owner_view finds it for the owner, so the apps of the owner also
+    get a private place."""
     source = obj.shelfmember if isinstance(obj, Mark) else obj
     request = (context or {}).get("request")
     return Checkin.shown_for(source, request.user if request else None)
