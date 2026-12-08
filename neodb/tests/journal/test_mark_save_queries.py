@@ -6,6 +6,7 @@ from django.test.utils import CaptureQueriesContext
 
 from catalog.models import Movie, Place
 from journal.models import Checkin, Mark, Piece, ShelfType
+from journal.search import JournalIndex
 from users.models import User
 
 pytestmark = pytest.mark.django_db(databases="__all__")
@@ -52,24 +53,43 @@ def test_mark_save_without_a_place_query_count():
     assert (new[1], edit[1], wish[1]) == (2, 2, 1)
 
 
-def test_reindex_reads_the_visits_at_once():
-    user = User.register(email="mark-idx@example.com", username="markidx")
+def _marks_at_a_place(tag: str, n: int) -> tuple[list[Movie], Place]:
+    user = User.register(email=f"{tag}@example.com", username=tag)
     place = Place.objects.create(localized_title=[{"lang": "en", "text": "Rex"}])
     movies = [
         Movie.objects.create(localized_title=[{"lang": "en", "text": f"M{i}"}])
-        for i in range(3)
+        for i in range(n)
     ]
     for movie in movies:
         Mark(user.identity, movie).update(
             ShelfType.COMPLETE, "", None, [], 0, place=place
         )
-    pieces = list(Piece.objects.filter(shelfmember__item__in=movies))
-    assert len(pieces) == 3
-    with CaptureQueriesContext(connection) as q:
-        Checkin.prefetch_embedded(pieces)
-    # one read of the visits for all marks, and the places with it
-    assert len([x for x in q.captured_queries if "journal_checkin" in x["sql"]]) == 1
-    with CaptureQueriesContext(connection) as q:
-        visits = [p.embedded_checkin for p in pieces]  # type: ignore
-    assert len(q) == 0
-    assert all(c and c.item == place for c in visits)
+    return movies, place
+
+
+def _pieces(movies: list[Movie]) -> list[Piece]:
+    return list(Piece.objects.filter(shelfmember__item__in=movies))
+
+
+def test_reindex_reads_the_visits_at_once():
+    few = _marks_at_a_place("markidxa", 3)
+    many = _marks_at_a_place("markidxb", 6)
+    Checkin.prefetch_embedded(_pieces(few[0]))  # warm up the content types
+    counts = []
+    for movies, place in (few, many):
+        pieces = _pieces(movies)
+        with CaptureQueriesContext(connection) as q:
+            Checkin.prefetch_embedded(pieces)
+        counts.append(len(q))
+        with CaptureQueriesContext(connection) as q:
+            visits = [p.embedded_checkin for p in pieces]  # type: ignore
+        assert len(q) == 0
+        assert len(visits) == len(movies)
+        assert all(c and c.item == place for c in visits)
+        # the reindex of the marks reads the visits once
+        with CaptureQueriesContext(connection) as q:
+            docs = JournalIndex.pieces_to_docs(_pieces(movies))
+        checkin = [x for x in q.captured_queries if "journal_checkin" in x["sql"]]
+        assert len(checkin) == 1
+        assert all("Checkin" in d["piece_class"] for d in docs)
+    assert counts[0] == counts[1]

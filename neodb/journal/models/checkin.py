@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Literal, override
 
 from django.conf import settings
 from django.db import IntegrityError, models, transaction
+from django.db.models import prefetch_related_objects
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.html import escape
@@ -177,7 +178,7 @@ class Checkin(PostMediaMixin, Content):
     @classmethod
     def prefetch_embedded(cls, pieces: Iterable[Piece]) -> None:
         """Set ``embedded_checkin`` of the marks and reviews in ``pieces``
-        with two queries, as for a bulk reindex."""
+        with a fixed number of queries, as for a bulk reindex."""
         from .review import Review  # review.py imports this module
 
         sources = [
@@ -188,6 +189,15 @@ class Checkin(PostMediaMixin, Content):
         ]
         if not sources:
             return
+        # told_by and the doc of a mark read its shelf type
+        prefetch_related_objects(
+            [
+                s
+                for s in sources
+                if isinstance(s, ShelfMember) and not hasattr(s, "_shelf_type")
+            ],
+            "parent",
+        )
         found: dict[int, Checkin] = {}
         for c in (
             cls.objects.filter(source_id__in=[s.pk for s in sources], past_visit=False)
