@@ -36,7 +36,7 @@ The context also maps `sensitive` to the ActivityStreams extension
 | `Review`{#Review} | A long review of a catalog item. The title is in `name` and the Markdown body is in `content`, with `mediaType` `text/markdown`. |
 | `Shelf`{#Shelf} | The envelope of a list: a collection that a user curates, or a shelf that holds the items with one status. `first` and `last` link to the first and last `OrderedCollectionPage` of its members. A shelf has `shelfType`. A dynamic collection has `query`. |
 | `ShelfItem`{#ShelfItem} | One member of a list. Properties: `withRegardTo`, `collection`, `post`, `commentText`. |
-| `Checkin`{#Checkin} | A visit of a user to a place. `withRegardTo` is the place, `published` is the time of the visit, and the optional text is in `content`. Optional property: `relatedItem`. The post also has the place as an ActivityStreams `Place` in `location`. |
+| `Checkin`{#Checkin} | A visit of a user to a place. `withRegardTo` is the place, `published` is the time of the visit, and the optional text is in `content`. Optional property: `relatedItem`. The post also has the place as an ActivityStreams `Place` in `location`. When a mark or a review tells where the item was seen, its post carries the `Checkin` next to the `Status` or `Review`, with the item as `relatedItem`. |
 
 A reading note has the ActivityStreams type `Note`, with `withRegardTo` and
 `progress`.

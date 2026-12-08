@@ -152,6 +152,9 @@ class Review(Content):
     def private_siblings(self) -> list[Piece]:
         return list(Checkin.objects.filter(source_id=self.pk))
 
+    def prepare_owner_view(self) -> None:
+        Checkin.attach_shown([self], self.owner.user)
+
     def delete(self, *args, **kwargs):
         # its visit goes with it, and takes itself out of any post left
         linked = list(Checkin.objects.filter(source_id=self.pk))

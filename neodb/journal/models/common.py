@@ -260,8 +260,13 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
             # a fresh row: cached properties on `self` (e.g. a collection's
             # item counts) may predate the change being announced
             fresh = type(self).objects.filter(pk=self.pk).first() or self
+            fresh.prepare_owner_view()
             obj = dump_schema(schema, fresh) if schema else {"uuid": self.uuid}
         return {"type": self.webhook_event, "action": action, "object": obj}
+
+    def prepare_owner_view(self) -> None:
+        """Load what the owner may see of this piece, for a webhook, which
+        has no request to tell the viewer."""
 
     def sync_to_webhooks(self, action: str) -> None:
         if not self.local or not self.webhook_event:

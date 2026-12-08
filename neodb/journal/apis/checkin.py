@@ -2,7 +2,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from django.db.models import QuerySet
+from django.db.models import QuerySet, prefetch_related_objects
 from django.http import HttpRequest, HttpResponse
 from django.utils import timezone
 from ninja import Field, Schema, Status
@@ -24,7 +24,8 @@ from takahe.utils import Takahe
 from users.apis import UserIdentitySchema
 from users.models import APIdentity
 
-from ..models import MAX_CHECKIN_PHOTOS, Attachment, Checkin
+from ..models import MAX_CHECKIN_PHOTOS, Attachment, Checkin, Mark, Rating
+from ..models.checkin import SHOWN_CHECKIN_ATTR, UNCHANGED, PlaceChange
 from .attachment import AttachmentSchema
 
 
@@ -82,6 +83,41 @@ class CheckinPageNumberPagination(PageNumberPagination):
         if data:
             Takahe.prefetch_takahe_identities([c.owner for c in data])
         return val
+
+
+def place_input(
+    fields_set: set[str], place_uuid: str | None
+) -> tuple[PlaceChange, str]:
+    """The place of a mark or review input, or an error message."""
+    if "place_uuid" not in fields_set:
+        return UNCHANGED, ""
+    if place_uuid is None:
+        return None, ""
+    place = Item.get_by_url(place_uuid, resolve_merge=True)
+    if not isinstance(place, Place) or place.is_deleted:
+        return UNCHANGED, "Place not found"
+    return place, ""
+
+
+def attach_places(sources: list[Any], viewer: Any) -> None:
+    """Find the places of marks or reviews in a list, with what ItemSchema
+    reads of them, in a fixed number of queries."""
+    Checkin.attach_shown(sources, viewer)
+    places = [c.item for s in sources if (c := getattr(s, SHOWN_CHECKIN_ATTR, None))]
+    if places:
+        prefetch_related_objects(
+            places, Item.external_resources_prefetch(), Item.credits_prefetch()
+        )
+        Item.prefetch_parent_items(places)
+        Rating.attach_to_items(places)
+
+
+def shown_checkin(obj: Any, context: dict[str, Any] | None) -> Checkin | None:
+    """The visit of a mark or review in a response, if the viewer may see it;
+    with no request, as for a webhook, only one its post tells about."""
+    source = obj.shelfmember if isinstance(obj, Mark) else obj
+    request = (context or {}).get("request")
+    return Checkin.shown_for(source, request.user if request else None)
 
 
 def _visit_time(created_time: datetime | None) -> datetime | None:

@@ -2,6 +2,7 @@ import logging
 from datetime import datetime
 from enum import Enum
 from functools import cached_property
+from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any, Literal, override
 
 from django.conf import settings
@@ -18,11 +19,21 @@ from takahe.utils import Takahe
 from users.models import APIdentity
 
 from .attachment import Attachment, PostMediaMixin
-from .common import Content, Piece, PiecePost, VisibilityType
+from .common import (
+    Content,
+    Piece,
+    PiecePost,
+    VisibilityType,
+    q_piece_visible_to_user,
+)
 from .renderers import render_post_with_macro, render_spoiler_text, render_text
 from .shelf import ShelfMember, ShelfType
 
 if TYPE_CHECKING:
+    from django.contrib.auth.models import AnonymousUser
+
+    from users.models import User
+
     from .review import Review
 
 logger = logging.getLogger(__name__)
@@ -30,6 +41,8 @@ logger = logging.getLogger(__name__)
 MAX_CHECKIN_PHOTOS = 4
 # marks "at <place>" in the HTML of a mark or review post
 PLACE_PHRASE_CLASS = "neodb-place"
+# set on a mark or review by Checkin.attach_shown
+SHOWN_CHECKIN_ATTR = "_shown_checkin"
 
 
 class Unchanged(Enum):
@@ -515,6 +528,42 @@ class Checkin(PostMediaMixin, Content):
             .order_by("-pk")
             .first()
         )
+
+    @classmethod
+    def attach_shown(
+        cls, sources: Iterable[Piece], viewer: "User | AnonymousUser | None"
+    ) -> None:
+        """Find the current visit of each mark or review that ``viewer`` may
+        see, for ``shown_for``. Without a viewer, as for a webhook, only a
+        visit that the post of its source tells about."""
+        sources = [s for s in sources if s is not None and s.pk]
+        found: dict[int, Checkin] = {}
+        if sources:
+            qs = cls.objects.filter(
+                source_id__in=[s.pk for s in sources], past_visit=False
+            )
+            if viewer is not None:
+                # it takes an anonymous viewer as well
+                qs = qs.filter(q_piece_visible_to_user(viewer))  # pyrefly: ignore[bad-argument-type]
+            for c in qs.prefetch_related("item").order_by("source_id", "-pk"):
+                if c.source_id:
+                    found.setdefault(c.source_id, c)
+        for s in sources:
+            c = found.get(s.pk)
+            if c and viewer is None and c.visibility != s.visibility:
+                c = None
+            setattr(s, SHOWN_CHECKIN_ATTR, c)
+
+    @classmethod
+    def shown_for(
+        cls, source: Piece | None, viewer: "User | AnonymousUser | None"
+    ) -> "Checkin | None":
+        """The current visit of a mark or review, if ``viewer`` may see it."""
+        if source is None or not source.pk:
+            return None
+        if not hasattr(source, SHOWN_CHECKIN_ATTR):
+            cls.attach_shown([source], viewer)
+        return getattr(source, SHOWN_CHECKIN_ATTR)
 
     @classmethod
     def update_for_source(

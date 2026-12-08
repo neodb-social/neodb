@@ -671,6 +671,11 @@ class ShelfMember(ListMember):
         ]
         return siblings + list(Checkin.objects.filter(source_id=self.pk))
 
+    def prepare_owner_view(self) -> None:
+        from .checkin import Checkin  # checkin.py imports this module
+
+        Checkin.attach_shown([self], self.owner.user)
+
     def delete(self, *args, **kwargs):
         from .checkin import Checkin  # checkin.py imports this module
 
