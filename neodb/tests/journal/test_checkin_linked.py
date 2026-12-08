@@ -451,6 +451,30 @@ def test_make_private_takes_the_visit_along(user, movie, amc):
     assert place_mark.visibility == 2
 
 
+def test_made_marks_follow_the_visits_of_a_source(user, movie, amc, rex):
+    first = timezone.now() - timedelta(days=30)
+    Mark(user.identity, movie).update(
+        ShelfType.COMPLETE, "", None, [], 0, created_time=first, place=amc
+    )
+    Mark(user.identity, movie).update(
+        ShelfType.COMPLETE, "", None, [], 0, again=True, place=rex
+    )
+    assert mark_member(user, amc).visibility == 0
+    assert mark_member(user, rex).visibility == 0
+    # "only me" for the place of the current visit
+    Mark(user.identity, movie).update(
+        ShelfType.COMPLETE, "", None, [], 0, place_private=True
+    )
+    assert mark_member(user, rex).visibility == 2
+    assert mark_member(user, amc).visibility == 0
+    # a more private source narrows its past visit, and the mark it made
+    Mark(user.identity, movie).update(ShelfType.COMPLETE, "", None, [], 1)
+    past = Checkin.objects.get(item=amc)
+    assert past.past_visit and past.visibility == 1
+    assert mark_member(user, amc).visibility == 1
+    assert mark_member(user, rex).visibility == 2
+
+
 def test_reset_visibility_never_widens_a_made_mark(user, amc):
     Checkin.check_in(user.identity, amc, "", visibility=2)
     assert mark_member(user, amc).visibility == 2

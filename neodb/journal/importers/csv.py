@@ -312,7 +312,8 @@ class CsvImporter(BaseImporter):
                     source = model.objects.filter(
                         owner=owner, item=related_item
                     ).first()
-            place_private = bool(source and "private" in kind[1:])
+            # "only me" holds even for a visit whose source is not found
+            place_private = "private" in kind[1:]
             checkin = Checkin(
                 owner=owner,
                 item=place,
@@ -322,7 +323,7 @@ class CsvImporter(BaseImporter):
                 visibility=VisibilityType.Private
                 if place_private
                 else self.metadata.get("visibility", 0),
-                metadata={PLACE_PRIVATE_KEY: True} if place_private else {},
+                metadata={PLACE_PRIVATE_KEY: True} if place_private and source else {},
                 source=source,
                 past_visit=bool(source and "past" in kind[1:]),
             )

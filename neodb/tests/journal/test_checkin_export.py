@@ -451,30 +451,53 @@ class TestLinkedCheckinExportImport:
         assert "location" in post.type_data["object"]
         assert PLACE_PHRASE_CLASS in post.content
 
-    def test_csv_keeps_the_private_place(self):
-        Mark(self.user1.identity, self.movie).update(
-            ShelfType.COMPLETE,
-            "seen",
-            None,
-            [],
-            0,
-            created_time=self.dt,
-            place=self.place,
-            place_private=True,
+    def _private_place_export(self) -> tuple[Movie, Place, dict[str, str]]:
+        """A public visit made "only me" later, at a time with microseconds,
+        which the mark it made must still match after an import."""
+        place = Place.objects.create(
+            localized_title=[{"lang": "en", "text": "Quiet Cinema"}]
         )
+        movie = Movie.objects.create(localized_title=[{"lang": "en", "text": "Quiet"}])
+        seen = parse_datetime("2021-03-02T10:00:00.123456Z")
+        Mark(self.user1.identity, movie).update(
+            ShelfType.COMPLETE, "seen", None, [], 0, created_time=seen, place=place
+        )
+        made = Mark(self.user1.identity, place).shelfmember
+        assert made and made.visibility == 0
+        Mark(self.user1.identity, movie).update(
+            ShelfType.COMPLETE, "seen", None, [], 0, place_private=True
+        )
+        visit = Checkin.objects.get(owner=self.user1.identity, item=place)
+        made = Mark(self.user1.identity, place).shelfmember
+        assert made and made.visibility == 2
+        assert made.metadata[MADE_BY_CHECKIN_KEY] == visit.uuid
         exporter = CsvExporter.create(user=self.user1)
         exporter.run()
-        path = exporter.local_path()
-        with zipfile.ZipFile(path) as zf:
-            rows = list(
-                csv.DictReader(io.StringIO(zf.read("place_checkin.csv").decode()))
-            )
-        assert [r["source"] for r in rows] == ["mark private"]
+        with zipfile.ZipFile(exporter.local_path()) as zf:
+            files = {n: zf.read(n).decode() for n in zf.namelist()}
+        rows = list(csv.DictReader(io.StringIO(files["place_checkin.csv"])))
+        assert [r["source"] for r in rows] == ["mark", "mark private"]
+        marks = list(csv.DictReader(io.StringIO(files["place_mark.csv"])))
+        assert [m["made_by_checkin"] for m in marks] == [
+            self.dt.isoformat(),  # type: ignore
+            "2021-03-02T10:00:00.123456+00:00",
+        ]
+        return movie, place, files
+
+    def _import_csv(self, files: dict[str, str]) -> None:
+        path = str(self.tmp_path / "private.zip")
+        with zipfile.ZipFile(path, "w") as zf:
+            for n, text in files.items():
+                zf.writestr(n, text)
         importer = CsvImporter.create(user=self.user2, file=path, visibility=0)
         importer.run()
         assert importer.metadata["failed"] == 0
-        checkin = self._linked(self.user2)
-        member = Mark(self.user2.identity, self.movie).shelfmember
+
+    def test_csv_keeps_the_private_place(self):
+        movie, place, files = self._private_place_export()
+        self._import_csv(files)
+        checkin = Checkin.objects.get(owner=self.user2.identity, item=place)
+        member = Mark(self.user2.identity, movie).shelfmember
         assert member and checkin.source_piece == member
         assert checkin.visibility == 2 and checkin.place_private_for(0)
         post = member.latest_post
@@ -482,6 +505,21 @@ class TestLinkedCheckinExportImport:
         obj = (post.type_data or {})["object"]
         assert "Checkin" not in [o["type"] for o in obj.get("relatedWith", [])]
         assert "location" not in obj and PLACE_PHRASE_CLASS not in post.content
+        # the mark of the place is as private as the visit, with no post
+        made = Mark(self.user2.identity, place).shelfmember
+        assert made and made.visibility == 2 and made.latest_post is None
+        assert made.metadata[MADE_BY_CHECKIN_KEY] == checkin.uuid
+
+    def test_csv_private_place_without_its_mark(self):
+        movie, place, files = self._private_place_export()
+        header = files["movie_mark.csv"].splitlines()[0]
+        files["movie_mark.csv"] = header + "\n"
+        self._import_csv(files)
+        assert Mark(self.user2.identity, movie).shelfmember is None
+        checkin = Checkin.objects.get(owner=self.user2.identity, item=place)
+        assert checkin.source_id is None and checkin.visibility == 2
+        assert checkin.latest_post
+        assert checkin.latest_post.visibility == Takahe.Visibilities.mentioned
 
     @pytest.mark.parametrize("fmt", ["ndjson", "csv"])
     def test_a_mark_with_no_post_that_no_checkin_made(self, fmt):
