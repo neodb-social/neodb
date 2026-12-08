@@ -1,4 +1,5 @@
 import asyncio
+import uuid
 from pathlib import Path
 
 import httpx
@@ -14,6 +15,8 @@ from catalog.sites.osm import (
     localized_names,
     nominatim_address,
 )
+from catalog.search import ExternalSearchResultItem, ExternalSources
+from catalog.sites import FediverseInstance
 from common.models import SiteConfig
 
 _TEST_DATA = Path(__file__).parent.parent.parent / "test_data"
@@ -291,6 +294,43 @@ class TestOSMSearch:
         system_options.photon_url = ""
         assert asyncio.run(OpenStreetMap.search_task("Louvre", 1, "place", 5)) == []
         assert requests == []
+
+    def test_search_cache_per_language(self, monkeypatch):
+        calls: list[str] = []
+
+        class Site:
+            @classmethod
+            async def search_task(cls, q, page, category, page_size):
+                lang = translation.get_language() or ""
+                calls.append(lang)
+                url = f"https://www.openstreetmap.org/node/{len(calls)}"
+                return [
+                    ExternalSearchResultItem(
+                        ItemCategory.Place,
+                        SiteName.OpenStreetMap,
+                        url,
+                        lang,
+                        "",
+                        "",
+                        "",
+                    )
+                ]
+
+        monkeypatch.setattr(
+            SiteManager, "get_sites_for_search", staticmethod(lambda: [Site])
+        )
+        monkeypatch.setattr(
+            FediverseInstance, "search_tasks", staticmethod(lambda *a, **k: [])
+        )
+        q = f"q{uuid.uuid4().hex}"
+        titles = []
+        for lang in ("en", "fr", "en"):
+            with translation.override(lang):
+                titles.append(
+                    [r.display_title for r in ExternalSources.search(q, 1, "place")]
+                )
+        assert titles == [["en"], ["fr"], ["en"]]
+        assert calls == ["en", "fr"]
 
     def test_search_error(self, monkeypatch):
         requests = self._patch(monkeypatch, status=500)
