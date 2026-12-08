@@ -420,6 +420,33 @@ class TestLinkedCheckinExportImport:
         assert [c.past_visit for c in visits] == [True, False]
         assert Checkin.current_for(member) == visits[1]  # type: ignore
 
+    def test_csv_short_rows(self):
+        """A file written before the new columns, or cut short, has rows
+        that lack the last columns."""
+        exporter = CsvExporter.create(user=self.user1)
+        exporter.run()
+        path = exporter.local_path()
+        with zipfile.ZipFile(path) as zf:
+            names = zf.namelist()
+            files = {n: zf.read(n).decode() for n in names}
+        widths = {"movie_mark.csv": 8, "place_checkin.csv": 4}
+        for name, width in widths.items():
+            header, *rows = list(csv.reader(io.StringIO(files[name])))
+            out = io.StringIO()
+            csv.writer(out).writerows([header, *[r[:width] for r in rows]])
+            files[name] = out.getvalue()
+        short_path = str(self.tmp_path / "short.zip")
+        with zipfile.ZipFile(short_path, "w") as zf:
+            for n in names:
+                zf.writestr(n, files[n])
+        importer = CsvImporter.create(user=self.user2, file=short_path, visibility=0)
+        importer.run()
+        assert importer.metadata["failed"] == 0
+        member = Mark(self.user2.identity, self.movie).shelfmember
+        assert member and member.latest_post is not None
+        checkin = self._linked(self.user2)
+        assert checkin.source_id is None and checkin.content == ""
+
     def test_csv(self):
         exporter = CsvExporter.create(user=self.user1)
         exporter.run()

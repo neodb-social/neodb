@@ -123,7 +123,7 @@ class CsvImporter(BaseImporter):
                 created_time=created_time,
                 visibility=self.metadata.get("visibility", 0),
                 # a file older than the column does not tell
-                publish=row.get("posted", "").strip().lower() != "no",
+                publish=(row.get("posted") or "").strip().lower() != "no",
             )
             return "imported"
         except Exception as e:
@@ -266,6 +266,8 @@ class CsvImporter(BaseImporter):
         The mark of the place has a row of its own, so the check-in does not
         change it.
         """
+        # a short row gives None for the columns it lacks
+        row = {k: v or "" for k, v in row.items()}
         try:
             links = row.get("links", "").strip().split()
             place = self.get_item_by_info_and_links(
