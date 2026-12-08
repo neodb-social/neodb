@@ -200,7 +200,8 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         return instance
 
     def save(self, *args, **kwargs):
-        created = self._state.adding
+        # a piece first saved unposted is created by the save that posts it
+        created = kwargs.pop("created", self._state.adding)
         link_post_id = kwargs.pop("link_post_id", -1)
         post_when_save = kwargs.pop(
             "post_when_save", self.local and self.post_when_save

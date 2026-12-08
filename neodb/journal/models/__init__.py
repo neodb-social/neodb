@@ -25,6 +25,10 @@ from .common import (
 from .crosspost import CrosspostRetry
 from .like import Like
 from .mark import Mark
+
+# after .collection: CollectionMember.note is a jsondata field, which
+# yields to a Piece.note accessor that already exists when it is defined
+from .checkin import MAX_CHECKIN_PHOTOS, Checkin
 from .mixins import UserOwnedObjectMixin
 from .note import Note
 from .rating import Rating
@@ -54,6 +58,7 @@ from .wrapped import WrappedDeck
 __all__ = [
     "Article",
     "Attachment",
+    "Checkin",
     "Collection",
     "CollectionMember",
     "Content",
@@ -75,6 +80,7 @@ __all__ = [
     "prefetch_latest_posts",
     "q_piece_visible_to_user",
     "Like",
+    "MAX_CHECKIN_PHOTOS",
     "Mark",
     "Note",
     "Rating",

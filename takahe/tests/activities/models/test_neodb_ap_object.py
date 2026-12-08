@@ -214,6 +214,60 @@ def test_exhibition_tag_survives_canonicalise(identity: Identity, config_system)
         assert tag["href"] == item_url
 
 
+_PLACE_URL = "https://neodb.example.com/place/01ABC"
+
+_CHECKIN_AP = {
+    "id": "https://neodb.example.com/checkin/01ABC",
+    "type": "Checkin",
+    "content": "Front row",
+    "published": "2024-01-01T00:00:00+00:00",
+    "updated": "2024-01-01T00:00:00+00:00",
+    "attributedTo": "https://remote.test/test-actor/",
+    "withRegardTo": _PLACE_URL,
+    "relatedItem": "https://neodb.example.com/performance/01ABC",
+    "href": "https://neodb.example.com/checkin/01ABC",
+}
+
+_CHECKIN_LOCATION = {
+    "type": "Place",
+    "name": "Le Grand Rex",
+    "url": _PLACE_URL,
+    "latitude": 48.8705,
+    "longitude": 2.3478,
+}
+
+
+@pytest.mark.django_db
+def test_checkin_location_and_piece_reach_the_wire(identity: Identity, config_system):
+    post = Post.create_local(author=identity, content="<p>checked in</p>")
+    post.type_data = {
+        "object": {
+            "tag": [{"type": "Place", "href": _PLACE_URL, "name": "Le Grand Rex"}],
+            "relatedWith": [_CHECKIN_AP],
+            "location": _CHECKIN_LOCATION,
+        }
+    }
+    ap = post.to_ap()
+    assert ap["location"] == _CHECKIN_LOCATION
+    assert ap["relatedWith"] == [_CHECKIN_AP]
+    ns = "https://neodb.net/ns#"
+    as_ns = "https://www.w3.org/ns/activitystreams#"
+    wire = canonicalise(post.to_create_ap(), include_security=True)
+    obj = jsonld.expand(wire)[0][as_ns + "object"][0]
+    location = obj[as_ns + "location"][0]
+    assert location["@type"] == [as_ns + "Place"]
+    assert location[as_ns + "url"] == [{"@id": _PLACE_URL}]
+    assert location[as_ns + "latitude"][0]["@value"] == 48.8705
+    checkin = obj[ns + "relatedWith"][0]
+    assert checkin["@type"] == [ns + "Checkin"]
+    assert checkin[ns + "withRegardTo"] == [{"@id": _PLACE_URL}]
+    assert checkin[ns + "relatedItem"] == [{"@id": _CHECKIN_AP["relatedItem"]}]
+    for trusted in (False, True):
+        received = canonicalise(copy.deepcopy(wire), outbound=False, trusted=trusted)
+        assert received["object"]["location"] == _CHECKIN_LOCATION
+        assert received["object"]["relatedWith"] == [_CHECKIN_AP]
+
+
 @pytest.mark.django_db
 def test_to_ap_includes_multiple_related_with(identity: Identity, config_system):
     """All objects (Status + Comment + Rating) appear in the relatedWith list."""
@@ -406,6 +460,19 @@ def test_by_ap_with_note_related_with_preserves_progress(remote_identity: Identi
     assert note["title"] == "Reading notes"
     assert note["progress"]["type"] == "chapter"
     assert note["progress"]["value"] == "5"
+
+
+@pytest.mark.django_db
+def test_by_ap_keeps_checkin_and_location(remote_identity: Identity):
+    data = _make_incoming_ap(
+        remote_identity, [_CHECKIN_AP], uri_suffix="test-post-checkin"
+    )
+    data["location"] = _CHECKIN_LOCATION
+
+    post = Post.by_ap(data=data, create=True)
+
+    assert post.type_data["object"]["relatedWith"] == [_CHECKIN_AP]
+    assert post.type_data["object"]["location"] == _CHECKIN_LOCATION
 
 
 @pytest.mark.django_db

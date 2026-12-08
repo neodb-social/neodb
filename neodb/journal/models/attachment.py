@@ -47,6 +47,8 @@ from .renderers import RE_MD_IMAGE, normalize_image_src
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import ManyRelatedManager
+
     from takahe.models import Post, PostAttachment
 
     from .common import Piece
@@ -725,3 +727,49 @@ def link_attachments_to_piece(piece: "Piece", *texts: str) -> None:
     stale = [a for name, a in linked.items() if name not in paths]
     if stale:
         piece.attachment_records.remove(*stale)
+
+
+class PostMediaMixin:
+    """Media of a piece kept in the registry and shown on its post."""
+
+    if TYPE_CHECKING:
+        attachment_records: "ManyRelatedManager[Attachment, Any]"
+        latest_post: "Post | None"
+
+    # True when the registry rows describe the post's media exactly,
+    # including "none"
+    post_media_from_records: bool = False
+
+    @property
+    def attachment_list(self) -> list[Attachment]:
+        """Registry rows to render, in creation order."""
+        # .all() so a prefetch is honored; Attachment.Meta.ordering keeps the
+        # sequence stable, which the templates depend on (their lightbox
+        # anchors are keyed off forloop.counter)
+        return list(self.attachment_records.all())
+
+    def _build_post_attachments(self) -> list | None:
+        """Takahe attachments matching the registry rows, or None to keep.
+
+        Runs only when ``post_media_from_records`` is set. Rows already on the
+        post are kept, files not on it are uploaded, and post media no row
+        describes is dropped -- an empty list clears the post. Pointer rows
+        have no file and cannot be posted.
+        """
+        if not self.post_media_from_records:
+            return None
+        post = self.latest_post
+        on_post: dict[str, "PostAttachment"] = {}
+        for pa in post.attachments.all() if post else []:
+            # both source forms sync_from_post writes
+            on_post[source_for_post_attachment(pa.pk)] = pa
+            on_post[pending_source_for_post_attachment(pa.pk)] = pa
+        attachments = []
+        for a in self.attachment_records.all():
+            if a.source in on_post:
+                attachments.append(on_post[a.source])
+            else:
+                pa = a.to_post_attachment()
+                if pa:
+                    attachments.append(pa)
+        return attachments

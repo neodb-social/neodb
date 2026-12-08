@@ -557,14 +557,15 @@ class Mark:
         shelf_type: ShelfType,
         created: bool,
         language: str | None = None,
+        publish: bool = True,
     ):
         # publish a new or updated ActivityPub post
         shelfmember = self.shelfmember
         assert shelfmember is not None
         shelfmember.application_id_when_save = application_id
         shelfmember.language_when_save = language
-        post = shelfmember.sync_to_timeline(update_mode)
-        if share_to_mastodon:
+        post = shelfmember.sync_to_timeline(update_mode) if publish else None
+        if share_to_mastodon and publish:
             shelfmember.sync_to_social_accounts(update_mode)
         else:
             shelfmember.sync_bluesky_records()
@@ -692,6 +693,7 @@ class Mark:
         application_id: int | None = None,
         language: str | None = None,
         again: bool = False,
+        publish: bool = True,
     ):
         """change shelf, comment or rating
 
@@ -699,6 +701,9 @@ class Mark:
         complete shelf, and is ignored otherwise. A finish later than the
         current one becomes the mark, with a post of its own; an earlier one
         is added to the history only, and the rest is saved as an edit.
+
+        Without ``publish`` the mark gets no post and no crosspost, for a mark
+        that another piece's post already tells about.
         """
         # A Mark may have cached this row before a crosspost replaced its ID.
         self.shelfmember = (
@@ -774,6 +779,7 @@ class Mark:
             shelf_type,
             created=last_shelf_type is None,
             language=language,
+            publish=publish,
         )
 
     def delete(self, keep_tags=False):

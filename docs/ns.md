@@ -36,6 +36,7 @@ The context also maps `sensitive` to the ActivityStreams extension
 | `Review`{#Review} | A long review of a catalog item. The title is in `name` and the Markdown body is in `content`, with `mediaType` `text/markdown`. |
 | `Shelf`{#Shelf} | The envelope of a list: a collection that a user curates, or a shelf that holds the items with one status. `first` and `last` link to the first and last `OrderedCollectionPage` of its members. A shelf has `shelfType`. A dynamic collection has `query`. |
 | `ShelfItem`{#ShelfItem} | One member of a list. Properties: `withRegardTo`, `collection`, `post`, `commentText`. |
+| `Checkin`{#Checkin} | A visit of a user to a place. `withRegardTo` is the place, `published` is the time of the visit, and the optional text is in `content`. Optional property: `relatedItem`. The post also has the place as an ActivityStreams `Place` in `location`. |
 
 A reading note has the ActivityStreams type `Note`, with `withRegardTo` and
 `progress`.
@@ -46,6 +47,7 @@ A reading note has the ActivityStreams type `Note`, with `withRegardTo` and
 |---|---|
 | `relatedWith`{#relatedWith} | On a `Note` or `Article` post: the NeoDB objects that the post carries, for example a `Status`, a `Comment` and a `Rating` for the same item. Always a set. |
 | `withRegardTo`{#withRegardTo} | The IRI of the catalog item that the object is about. |
+| `relatedItem`{#relatedItem} | On a `Checkin`: the IRI of the catalog item that the user saw at the place, for example a performance or an exhibition. |
 | `status`{#status} | On a `Status`: `wishlist`, `progress`, `complete` or `dropped`. |
 | `value`{#value} | On a `Rating`: the grade, an integer from 1 to 10. On a `progress` object: the position, as a string. |
 | `best`{#best} | On a `Rating`: the highest grade, always 10. |

@@ -1,0 +1,195 @@
+from datetime import timedelta
+from io import BytesIO
+
+import pytest
+from django.core.files.base import ContentFile
+from django.utils import timezone
+from PIL import Image
+
+from catalog.models import Movie, Place, PlaceType
+from journal.models import Attachment, Checkin, Mark, ShelfMember, ShelfType
+from takahe.models import Post
+from users.models import User
+
+
+def _photo(owner) -> Attachment:
+    buf = BytesIO()
+    Image.new("RGB", (4, 4), "blue").save(buf, format="PNG")
+    return Attachment.register(
+        owner, ContentFile(buf.getvalue()), "png", mimetype="image/png"
+    )
+
+
+def _post(checkin: Checkin) -> Post:
+    post = checkin.latest_post
+    assert post is not None
+    return post
+
+
+def _live_posts(identity) -> list[Post]:
+    return list(
+        Post.objects.filter(author_id=identity.pk).exclude(
+            state__in=["deleted", "deleted_fanned_out"]
+        )
+    )
+
+
+@pytest.mark.django_db(databases="__all__")
+class TestCheckin:
+    @pytest.fixture(autouse=True)
+    def setup_data(self):
+        self.place = Place.objects.create(
+            localized_title=[{"lang": "en", "text": "Le Grand Rex"}],
+            place_type=PlaceType.CINEMA,
+            latitude=48.8705334,
+            longitude=2.3476486,
+        )
+        self.movie = Movie.objects.create(
+            localized_title=[{"lang": "en", "text": "A movie"}]
+        )
+        self.user = User.register(email="checkin@test.com", username="checkin")
+        self.identity = self.user.identity
+
+    def test_post(self):
+        checkin = Checkin.check_in(
+            self.identity, self.place, "Front row", related_item=self.movie
+        )
+        post = _post(checkin)
+        assert post.type_data is not None
+        assert "checked in at" in post.content
+        assert f">{self.place.display_title}</a>" in post.content
+        assert "Front row" in post.content
+        obj = post.type_data["object"]
+        assert obj["tag"] == [self.place.ap_object_ref]
+        assert obj["relatedWith"] == [checkin.ap_object]
+        assert obj["location"] == {
+            "type": "Place",
+            "name": "Le Grand Rex",
+            "url": self.place.absolute_url,
+            "latitude": 48.8705334,
+            "longitude": 2.3476486,
+        }
+
+    def test_ap_object(self):
+        checkin = Checkin.check_in(
+            self.identity, self.place, "Front row", related_item=self.movie
+        )
+        obj = checkin.ap_object
+        assert obj["type"] == "Checkin"
+        assert obj["id"] == checkin.absolute_url
+        assert obj["content"] == "Front row"
+        assert obj["withRegardTo"] == self.place.absolute_url
+        assert obj["relatedItem"] == self.movie.absolute_url
+        assert obj["attributedTo"] == self.identity.actor_uri
+        assert obj["published"] == checkin.created_time.isoformat()
+        checkin.related_item = None
+        assert "relatedItem" not in checkin.ap_object
+
+    def test_location_without_coordinates(self):
+        self.place.latitude = self.place.longitude = None
+        self.place.save()
+        checkin = Checkin.check_in(self.identity, self.place)
+        location = checkin.get_ap_data()["object"]["location"]
+        assert "latitude" not in location and "longitude" not in location
+        assert location["name"] == "Le Grand Rex"
+
+    def test_only_place(self):
+        with pytest.raises(ValueError):
+            Checkin.check_in(self.identity, self.movie)
+        assert not Checkin.objects.exists()
+
+    def test_many_per_place(self):
+        first = Checkin.check_in(self.identity, self.place, "one")
+        second = Checkin.check_in(self.identity, self.place, "two")
+        assert Checkin.objects.filter(owner=self.identity, item=self.place).count() == 2
+        assert first.latest_post_id != second.latest_post_id
+
+    def test_backdated(self):
+        past = timezone.now() - timedelta(days=400)
+        checkin = Checkin.check_in(self.identity, self.place, created_time=past)
+        assert checkin.created_time == past
+        assert _post(checkin).published == past
+        future = Checkin.check_in(
+            self.identity, self.place, created_time=timezone.now() + timedelta(days=1)
+        )
+        assert future.created_time <= timezone.now()
+        later = timezone.now() - timedelta(days=2)
+        checkin.edit("moved", 0, created_time=later)
+        checkin.refresh_from_db()
+        assert checkin.created_time == later
+
+    def test_been_there_without_mark(self):
+        past = timezone.now() - timedelta(days=3)
+        checkin = Checkin.check_in(
+            self.identity, self.place, visibility=1, created_time=past
+        )
+        mark = Mark(self.identity, self.place)
+        assert mark.shelf_type == ShelfType.COMPLETE
+        assert mark.visibility == 1
+        assert mark.shelfmember is not None
+        assert mark.shelfmember.created_time == past
+        assert mark.shelfmember.latest_post_id is None
+        assert [p.pk for p in _live_posts(self.identity)] == [checkin.latest_post_id]
+
+    def test_been_there_from_wishlist(self):
+        Mark(self.identity, self.place).update(ShelfType.WISHLIST, visibility=0)
+        wishlist_posts = {p.pk for p in _live_posts(self.identity)}
+        assert len(wishlist_posts) == 1
+        checkin = Checkin.check_in(self.identity, self.place, visibility=2)
+        mark = Mark(self.identity, self.place)
+        assert mark.shelf_type == ShelfType.COMPLETE
+        assert mark.visibility == 2
+        new_posts = {p.pk for p in _live_posts(self.identity)} - wishlist_posts
+        assert new_posts == {checkin.latest_post_id}
+
+    def test_complete_mark_left_alone(self):
+        past = timezone.now() - timedelta(days=30)
+        Mark(self.identity, self.place).update(
+            ShelfType.COMPLETE, visibility=1, created_time=past
+        )
+        member = ShelfMember.objects.get(owner=self.identity, item=self.place)
+        Checkin.check_in(self.identity, self.place, visibility=0)
+        member.refresh_from_db()
+        assert member.created_time == past
+        assert member.visibility == 1
+
+    def test_only_first_checkin_marks(self):
+        Checkin.check_in(self.identity, self.place)
+        Mark(self.identity, self.place).delete()
+        Checkin.check_in(self.identity, self.place)
+        assert Mark(self.identity, self.place).shelf_type is None
+
+    def test_delete_removes_post_keeps_mark(self):
+        checkin = Checkin.check_in(self.identity, self.place)
+        post_id = checkin.latest_post_id
+        checkin.delete()
+        post = Post.objects.get(pk=post_id)
+        assert post.state in ("deleted", "deleted_fanned_out")
+        assert Mark(self.identity, self.place).shelf_type == ShelfType.COMPLETE
+
+    def test_photos(self):
+        photo = _photo(self.identity)
+        checkin = Checkin.check_in(
+            self.identity, self.place, "look", visibility=0, attachments=[photo]
+        )
+        assert checkin.attachment_list == [photo]
+        post = _post(checkin)
+        assert post.attachments.count() == 1
+        # a new visibility makes a new post, which keeps the photo
+        checkin.edit("look", 1)
+        new_post = _post(checkin)
+        assert new_post.pk != post.pk
+        assert new_post.attachments.count() == 1
+        checkin.edit("look", 1, attachments=[])
+        assert checkin.attachment_list == []
+        post = Post.objects.get(pk=checkin.latest_post_id)
+        assert post.attachments.count() == 0
+
+    def test_index_doc(self):
+        checkin = Checkin.check_in(
+            self.identity, self.place, "Front row", related_item=self.movie
+        )
+        doc = checkin.to_indexable_doc()
+        assert doc["item_id"] == [self.place.pk, self.movie.pk]
+        assert doc["item_class"] == ["Place", "Movie"]
+        assert doc["content"] == ["Front row"]

@@ -8,6 +8,7 @@ JOURNAL_TERMS = {
     **{
         term: "neodb:" + term
         for term in (
+            "Checkin",
             "Comment",
             "Rating",
             "Review",
@@ -37,6 +38,7 @@ JOURNAL_TERMS = {
         )
     },
     "withRegardTo": {"@id": "neodb:withRegardTo", "@type": "@id"},
+    "relatedItem": {"@id": "neodb:relatedItem", "@type": "@id"},
     "collection": {"@id": "neodb:collection", "@type": "@id"},
     "post": {"@id": "neodb:post", "@type": "@id"},
     "sensitive": "as:sensitive",
