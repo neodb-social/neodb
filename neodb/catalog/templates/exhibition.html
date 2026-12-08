@@ -8,11 +8,11 @@
   </div>
   <div>
     {% if item.opening_date %}
-      {% trans "opening date" %}:
+      {% trans "opening date" context "exhibition" %}:
       <span>{{ item.opening_date|date:"Y-m-d" }}</span>
       {% if item.closing_date %}~ <span>{{ item.closing_date|date:"Y-m-d" }}</span>{% endif %}
     {% elif item.closing_date %}
-      {% trans "closing date" %}: <span>{{ item.closing_date|date:"Y-m-d" }}</span>
+      {% trans "closing date" context "exhibition" %}: <span>{{ item.closing_date|date:"Y-m-d" }}</span>
     {% endif %}
   </div>
   {% include "_venue.html" with venue=item.live_venue %}

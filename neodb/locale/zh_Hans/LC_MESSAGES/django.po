@@ -12836,3 +12836,117 @@ msgstr "想去 {item}"
 #: catalog/templates/place.html:19
 msgid "within"
 msgstr "位于"
+
+#: journal/models/collection.py:716 journal/templatetags/collection.py:91
+#, python-format
+msgid "%(count)d exhibition"
+msgid_plural "%(count)d exhibitions"
+msgstr[0] "%(count)d 个展览"
+
+#: catalog/templates/place.html:76
+#, python-format
+msgid "%(shown)s of %(counter)s item shown."
+msgid_plural "%(shown)s of %(counter)s items shown."
+msgstr[0] "显示了 %(counter)s 个条目中的 %(shown)s 个。"
+
+#: catalog/templates/_sidebar_search.html:59
+msgid "Add exhibitions or conventions"
+msgstr "添加展览或展会"
+
+#: catalog/templates/place.html:72
+msgid "Also here"
+msgstr "这里还有"
+
+#: catalog/models/people.py:53
+msgid "Curator"
+msgstr "策展人"
+
+#: journal/models/shelf.py:373
+msgid "Exhibitions reviewed"
+msgstr "评论过的展览"
+
+#: journal/models/shelf.py:364
+msgid "Exhibitions seen"
+msgstr "看过的展览"
+
+#: journal/models/shelf.py:354
+msgid "Exhibitions to see"
+msgstr "想看的展览"
+
+#: catalog/templates/search_header.html:80
+#: catalog/templates/search_header.html:82
+msgid "Exhibitions"
+msgstr "展览"
+
+#: catalog/templates/place.html:55
+msgid "On now"
+msgstr "正在进行"
+
+#: catalog/templates/place.html:67
+#, python-format
+msgid "Only the most recent %(counter)s is shown."
+msgid_plural "Only the most recent %(counter)s are shown."
+msgstr[0] "仅显示最近的 %(counter)s 个。"
+
+#: catalog/templates/place.html:63
+msgid "Past"
+msgstr "往期"
+
+#: catalog/models/exhibition.py:190
+msgid "The closing date cannot be before the opening date."
+msgstr "闭幕日期不能早于开幕日期。"
+
+#: catalog/forms.py:268
+msgid "URL of the place on this site where it is held"
+msgstr "举办地点在本站的网址"
+
+#: catalog/templates/place.html:59
+msgid "Upcoming"
+msgstr "即将开始"
+
+#: catalog/models/exhibition.py:111
+msgid "Where it is held, if that is not a place on this site yet"
+msgstr "举办地点，用于本站尚未收录该地点时"
+
+#: catalog/models/exhibition.py:29
+msgid "convention"
+msgstr "展会"
+
+#: catalog/models/exhibition.py:128 catalog/models/item.py:248
+msgid "curator"
+msgstr "策展人"
+
+#: catalog/models/exhibition.py:28
+msgid "exhibition"
+msgstr "展览"
+
+#: catalog/models/exhibition.py:31
+msgid "fair"
+msgstr "博览会"
+
+#: catalog/models/exhibition.py:30
+msgid "festival"
+msgstr "节庆"
+
+#: catalog/models/exhibition.py:107 catalog/templates/exhibition.html:21
+msgid "location"
+msgstr "位置"
+
+#: catalog/models/exhibition.py:114
+msgid "organizer"
+msgstr "主办方"
+
+#: journal/models/shelf.py:366
+#, python-brace-format
+msgid "saw {item}"
+msgstr "看过 {item}"
+
+#: catalog/models/exhibition.py:95 catalog/templates/exhibition.html:11
+msgctxt "exhibition"
+msgid "opening date"
+msgstr "开幕日期"
+
+#: catalog/models/exhibition.py:98 catalog/templates/exhibition.html:15
+msgctxt "exhibition"
+msgid "closing date"
+msgstr "闭幕日期"

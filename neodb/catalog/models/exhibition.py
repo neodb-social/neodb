@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.utils.translation import gettext_lazy as _
+from django.utils.translation import pgettext_lazy
 
 from common.models import full_date
 
@@ -90,10 +91,14 @@ class Exhibition(VenueMixin, Item):
         on_delete=models.SET_NULL,
         related_name="exhibitions",
     )
-    opening_date = models.DateField(_("opening date"), null=True, blank=True)
-    closing_date = models.DateField(_("closing date"), null=True, blank=True)
+    opening_date = models.DateField(
+        pgettext_lazy("exhibition", "opening date"), null=True, blank=True
+    )
+    closing_date = models.DateField(
+        pgettext_lazy("exhibition", "closing date"), null=True, blank=True
+    )
     kind = jsondata.CharField(
-        _("kind"),
+        _("type"),
         max_length=20,
         choices=ExhibitionKind.choices,
         default=ExhibitionKind.EXHIBITION,

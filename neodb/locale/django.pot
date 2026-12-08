@@ -12786,3 +12786,120 @@ msgstr ""
 #: catalog/templates/place.html:19
 msgid "within"
 msgstr ""
+
+#: journal/models/collection.py:716 journal/templatetags/collection.py:91
+#, python-format
+msgid "%(count)d exhibition"
+msgid_plural "%(count)d exhibitions"
+msgstr[0] ""
+msgstr[1] ""
+
+#: catalog/templates/place.html:76
+#, python-format
+msgid "%(shown)s of %(counter)s item shown."
+msgid_plural "%(shown)s of %(counter)s items shown."
+msgstr[0] ""
+msgstr[1] ""
+
+#: catalog/templates/_sidebar_search.html:59
+msgid "Add exhibitions or conventions"
+msgstr ""
+
+#: catalog/templates/place.html:72
+msgid "Also here"
+msgstr ""
+
+#: catalog/models/people.py:53
+msgid "Curator"
+msgstr ""
+
+#: journal/models/shelf.py:373
+msgid "Exhibitions reviewed"
+msgstr ""
+
+#: journal/models/shelf.py:364
+msgid "Exhibitions seen"
+msgstr ""
+
+#: journal/models/shelf.py:354
+msgid "Exhibitions to see"
+msgstr ""
+
+#: catalog/templates/search_header.html:80
+#: catalog/templates/search_header.html:82
+msgid "Exhibitions"
+msgstr ""
+
+#: catalog/templates/place.html:55
+msgid "On now"
+msgstr ""
+
+#: catalog/templates/place.html:67
+#, python-format
+msgid "Only the most recent %(counter)s is shown."
+msgid_plural "Only the most recent %(counter)s are shown."
+msgstr[0] ""
+msgstr[1] ""
+
+#: catalog/templates/place.html:63
+msgid "Past"
+msgstr ""
+
+#: catalog/models/exhibition.py:190
+msgid "The closing date cannot be before the opening date."
+msgstr ""
+
+#: catalog/forms.py:268
+msgid "URL of the place on this site where it is held"
+msgstr ""
+
+#: catalog/templates/place.html:59
+msgid "Upcoming"
+msgstr ""
+
+#: catalog/models/exhibition.py:111
+msgid "Where it is held, if that is not a place on this site yet"
+msgstr ""
+
+#: catalog/models/exhibition.py:29
+msgid "convention"
+msgstr ""
+
+#: catalog/models/exhibition.py:128 catalog/models/item.py:248
+msgid "curator"
+msgstr ""
+
+#: catalog/models/exhibition.py:28
+msgid "exhibition"
+msgstr ""
+
+#: catalog/models/exhibition.py:31
+msgid "fair"
+msgstr ""
+
+#: catalog/models/exhibition.py:30
+msgid "festival"
+msgstr ""
+
+#: catalog/models/exhibition.py:107 catalog/templates/exhibition.html:21
+msgid "location"
+msgstr ""
+
+#: catalog/models/exhibition.py:114
+msgid "organizer"
+msgstr ""
+
+#: journal/models/shelf.py:366
+#, python-brace-format
+msgid "saw {item}"
+msgstr ""
+
+#: catalog/models/exhibition.py:95 catalog/templates/exhibition.html:11
+msgctxt "exhibition"
+msgid "opening date"
+msgstr ""
+
+#: catalog/models/exhibition.py:98 catalog/templates/exhibition.html:15
+msgctxt "exhibition"
+msgid "closing date"
+msgstr ""
