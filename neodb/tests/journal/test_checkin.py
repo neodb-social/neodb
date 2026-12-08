@@ -19,6 +19,7 @@ from journal.models import (
     journal_exists_for_item,
     update_journal_for_merged_item,
 )
+from journal.models.checkin import MADE_BY_CHECKIN_KEY
 from journal.models.utils import cleanup_deleted_post, remove_data_by_identity
 from journal.search import JournalIndex
 import mastodon.models.mastodon as mastodon_module
@@ -146,15 +147,24 @@ class TestCheckin:
         assert mark.shelfmember.latest_post_id is None
         assert [p.pk for p in _live_posts(self.identity)] == [checkin.latest_post_id]
 
-    def test_been_there_from_wishlist(self):
-        Mark(self.identity, self.place).update(ShelfType.WISHLIST, visibility=0)
+    @pytest.mark.parametrize(
+        "wish,visit,expected", [(0, 0, 0), (0, 2, 2), (2, 0, 2), (2, 2, 2), (1, 2, 2)]
+    )
+    def test_been_there_from_wishlist(self, wish, visit, expected):
+        Mark(self.identity, self.place).update(
+            ShelfType.WISHLIST, "Must see", 8, visibility=wish
+        )
         wishlist_posts = {p.pk for p in _live_posts(self.identity)}
         assert len(wishlist_posts) == 1
-        checkin = Checkin.check_in(self.identity, self.place, visibility=2)
+        checkin = Checkin.check_in(self.identity, self.place, visibility=visit)
         mark = Mark(self.identity, self.place)
         assert mark.shelf_type == ShelfType.COMPLETE
-        # the wish keeps its visibility, as its post does
-        assert mark.visibility == 0
+        # the more private of the two, with the comment and rating
+        assert mark.visibility == expected
+        assert mark.comment is not None and mark.comment.visibility == expected
+        assert mark.rating is not None and mark.rating.visibility == expected
+        assert mark.shelfmember is not None
+        assert mark.shelfmember.metadata[MADE_BY_CHECKIN_KEY] == checkin.uuid
         new_posts = {p.pk for p in _live_posts(self.identity)} - wishlist_posts
         assert new_posts == {checkin.latest_post_id}
 
@@ -181,16 +191,45 @@ class TestCheckin:
         html = r.content.decode()
         assert "Must see" not in html and self.user.username not in html
 
-    def test_mark_does_not_follow_the_checkin(self):
+    def test_made_mark_follows_a_more_private_checkin(self):
+        Mark(self.identity, self.place).update(
+            ShelfType.WISHLIST, "Must see", 8, visibility=0
+        )
         checkin = Checkin.check_in(self.identity, self.place, visibility=0)
+        checkin.edit("", 1)
+        mark = Mark(self.identity, self.place)
+        assert mark.visibility == 1
+        assert mark.comment and mark.comment.visibility == 1
+        assert mark.rating and mark.rating.visibility == 1
+        assert mark.shelfmember and mark.shelfmember.latest_post is None
+        # never wider again
+        checkin.edit("", 0)
+        assert Mark(self.identity, self.place).visibility == 1
+        checkin.edit("", 2)
         member = ShelfMember.objects.get(owner=self.identity, item=self.place)
+        assert member.visibility == 2
+        assert JournalIndex.piece_to_doc(member)["visibility"] == 2
+        checkin.delete()
+        member.refresh_from_db()
+        assert member.visibility == 2
+        assert member.shelf_type == ShelfType.COMPLETE
+
+    def test_a_posted_mark_does_not_follow_the_checkin(self):
+        checkin = Checkin.check_in(self.identity, self.place, visibility=0)
+        # the owner posts the mark on its own
+        Mark(self.identity, self.place).update(ShelfType.COMPLETE, "Great", 9)
+        member = ShelfMember.objects.get(owner=self.identity, item=self.place)
+        assert MADE_BY_CHECKIN_KEY not in member.metadata
+        assert member.latest_post is not None
         checkin.edit("", 2)
         member.refresh_from_db()
         assert member.visibility == 0
-        checkin.delete()
-        member.refresh_from_db()
-        assert member.visibility == 0
-        assert member.shelf_type == ShelfType.COMPLETE
+
+    def test_a_new_mark_takes_the_checkin_visibility(self):
+        checkin = Checkin.check_in(self.identity, self.place, visibility=2)
+        member = ShelfMember.objects.get(owner=self.identity, item=self.place)
+        assert member.visibility == 2
+        assert member.metadata[MADE_BY_CHECKIN_KEY] == checkin.uuid
 
     def test_complete_mark_left_alone(self):
         past = timezone.now() - timedelta(days=30)

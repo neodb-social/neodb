@@ -15,6 +15,7 @@ from journal.models import (
     ShelfMember,
     q_item_in_category,
 )
+from journal.models.checkin import MADE_BY_CHECKIN_KEY
 from users.models import Task
 
 #
@@ -28,7 +29,7 @@ _mark_heading = [
     "rating",
     "comment",
     "tags",
-    "posted",
+    "made_by_checkin",
 ]
 
 _review_heading = [
@@ -150,6 +151,10 @@ class CsvExporter(Task):
                 piece__in=ShelfMember.objects.filter(owner=user.identity)
             ).values_list("piece_id", flat=True)
         )
+        visit_times = {
+            c.uuid: c.created_time.isoformat()
+            for c in Checkin.objects.filter(owner=user.identity)
+        }
         for category in [
             ItemCategory.Movie,
             ItemCategory.TV,
@@ -183,9 +188,13 @@ class CsvExporter(Task):
                         mark.rating_grade,
                         mark.comment_text,
                         "|".join(mark.tags),
-                        # "no" for a mark with no post of its current status,
-                        # as one that a check-in post tells about
-                        "yes" if mark.pk in posted else "no",
+                        # the visit time of the check-in that made the mark,
+                        # while the mark has no post of its own
+                        ""
+                        if mark.pk in posted
+                        else visit_times.get(
+                            mark.metadata.get(MADE_BY_CHECKIN_KEY) or "", ""
+                        ),
                     ]
                     writer.writerow(line)
             reviews = (

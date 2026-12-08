@@ -15,7 +15,7 @@ from journal.models import (
     make_post_private,
     update_journal_for_merged_item,
 )
-from journal.models.checkin import UNCHANGED
+from journal.models.checkin import MADE_BY_CHECKIN_KEY, UNCHANGED
 from journal.models.utils import cleanup_deleted_post, reset_journal_visibility_for_user
 from journal.search import JournalIndex
 from takahe.models import Post
@@ -445,6 +445,17 @@ def test_make_private_takes_the_visit_along(user, movie, amc):
     assert Checkin.objects.get(pk=checkin.pk).visibility == 2
     member.refresh_from_db()
     assert member.visibility == 2
+    # the mark of the place that the visit made follows it
+    place_mark = mark_member(user, amc)
+    assert place_mark.metadata[MADE_BY_CHECKIN_KEY] == checkin.uuid
+    assert place_mark.visibility == 2
+
+
+def test_reset_visibility_never_widens_a_made_mark(user, amc):
+    Checkin.check_in(user.identity, amc, "", visibility=2)
+    assert mark_member(user, amc).visibility == 2
+    reset_journal_visibility_for_user(user.identity, 0)
+    assert mark_member(user, amc).visibility == 2
 
 
 def test_reset_visibility_never_widens_the_visit(user, movie, amc):

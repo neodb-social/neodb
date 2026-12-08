@@ -13,8 +13,15 @@ from PIL import Image
 from catalog.models import Movie, Place, PlaceType
 from journal.exporters import CsvExporter, NdjsonExporter
 from journal.importers import CsvImporter, NdjsonImporter
-from journal.models import MAX_CHECKIN_PHOTOS, Attachment, Checkin, Mark, ShelfType
-from journal.models.checkin import PLACE_PHRASE_CLASS
+from journal.models import (
+    MAX_CHECKIN_PHOTOS,
+    Attachment,
+    Checkin,
+    Mark,
+    PiecePost,
+    ShelfType,
+)
+from journal.models.checkin import MADE_BY_CHECKIN_KEY, PLACE_PHRASE_CLASS
 from journal.search import JournalIndex
 from takahe.models import Post
 from takahe.utils import Takahe
@@ -85,7 +92,8 @@ class TestCheckinExportImport:
         assert len(checkins) == 2
         assert self.movie.absolute_url in catalog
         (member,) = [r for r in records if r.get("type") == "ShelfMember"]
-        assert member["posts"] == []
+        made_by = Checkin.objects.get(owner=self.user1.identity, created_time=self.dt)
+        assert member["metadata"][MADE_BY_CHECKIN_KEY] == made_by.uuid
 
         importer = NdjsonImporter.create(
             user=self.user2, file=export_path, visibility=0
@@ -101,9 +109,13 @@ class TestCheckinExportImport:
         assert first.latest_post is not None
         assert second.created_time == self.dt2
         assert second.related_item is None
-        assert Mark(self.user2.identity, self.place).shelf_type == ShelfType.COMPLETE
-        # the been-there mark had no post, and gets none
+        mark = Mark(self.user2.identity, self.place)
+        assert mark.shelf_type == ShelfType.COMPLETE
+        # the been-there mark had no post, and gets none; it names the
+        # imported check-in
         assert _post_count(self.user2) == 2
+        assert mark.shelfmember
+        assert mark.shelfmember.metadata[MADE_BY_CHECKIN_KEY] == first.uuid
 
         importer = NdjsonImporter.create(
             user=self.user2, file=export_path, visibility=0
@@ -241,7 +253,8 @@ class TestCheckinExportImport:
             marks = list(
                 csv.DictReader(io.StringIO(zf.read("place_mark.csv").decode()))
             )
-        assert [m["posted"] for m in marks] == ["no"]
+        assert self.dt
+        assert [m["made_by_checkin"] for m in marks] == [self.dt.isoformat()]
 
         importer = CsvImporter.create(user=self.user2, file=export_path, visibility=2)
         importer.run()
@@ -251,8 +264,11 @@ class TestCheckinExportImport:
         assert first.related_item == self.movie
         assert first.visibility == 2
         assert second.content == "second visit"
-        assert Mark(self.user2.identity, self.place).shelf_type == ShelfType.COMPLETE
+        mark = Mark(self.user2.identity, self.place)
+        assert mark.shelf_type == ShelfType.COMPLETE
         assert _post_count(self.user2) == 2
+        assert mark.shelfmember
+        assert mark.shelfmember.metadata[MADE_BY_CHECKIN_KEY] == first.uuid
 
         importer = CsvImporter.create(user=self.user2, file=export_path, visibility=2)
         importer.run()
@@ -325,8 +341,6 @@ class TestLinkedCheckinExportImport:
             r = json.loads(line)
             if r.get("type") == "Checkin":
                 r.pop("source")
-            if r.get("type") == "ShelfMember":
-                r.pop("posts")
             lines[i] = json.dumps(r)
         files["journal.ndjson"] = ("\n".join(lines) + "\n").encode()
         old_path = str(self.tmp_path / "old.zip")
@@ -340,7 +354,7 @@ class TestLinkedCheckinExportImport:
         assert checkin.source_id is None
         assert checkin.related_item == self.movie
         assert checkin.latest_post is not None
-        # with no record of its posts, a mark is posted as before
+        # a mark that no check-in made is posted as before
         old_member = Mark(user3.identity, self.movie).shelfmember
         assert old_member and old_member.latest_post is not None
 
@@ -436,6 +450,27 @@ class TestLinkedCheckinExportImport:
         post = Post.objects.get(pk=post.pk)
         assert "location" in post.type_data["object"]
         assert PLACE_PHRASE_CLASS in post.content
+
+    @pytest.mark.parametrize("fmt", ["ndjson", "csv"])
+    def test_a_mark_with_no_post_that_no_checkin_made(self, fmt):
+        """As a mark whose post failed: without the marker it posts."""
+        other = Movie.objects.create(localized_title=[{"lang": "en", "text": "Other"}])
+        Mark(self.user1.identity, other).update(ShelfType.COMPLETE, "fine", None, [], 0)
+        member = Mark(self.user1.identity, other).shelfmember
+        assert member
+        PiecePost.objects.filter(piece=member).delete()
+        exporter = (NdjsonExporter if fmt == "ndjson" else CsvExporter).create(
+            user=self.user1
+        )
+        exporter.run()
+        importer = (NdjsonImporter if fmt == "ndjson" else CsvImporter).create(
+            user=self.user2, file=exporter.local_path(), visibility=0
+        )
+        importer.run()
+        assert importer.metadata["failed"] == 0
+        imported = Mark(self.user2.identity, other).shelfmember
+        assert imported and imported.latest_post is not None
+        assert MADE_BY_CHECKIN_KEY not in imported.metadata
 
     def test_csv_short_rows(self):
         """A file written before the new columns, or cut short, has rows

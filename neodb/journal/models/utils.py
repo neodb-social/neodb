@@ -83,6 +83,9 @@ def reset_journal_visibility_for_user(owner: APIdentity, visibility: int):
     Checkin.objects.filter(
         owner=owner, source__isnull=False, visibility__lt=visibility
     ).update(visibility=visibility)
+    # and the mark of a place is never wider than the check-in that made it
+    for checkin in Checkin.objects.filter(owner=owner, visibility__gt=visibility):
+        checkin.narrow_made_mark()
 
 
 def remove_uploaded_files_by_identity(owner: APIdentity) -> int:

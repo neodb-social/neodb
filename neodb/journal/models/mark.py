@@ -22,7 +22,7 @@ from takahe.utils import Takahe
 from users.models import APIdentity
 from users.models.user import User
 
-from .checkin import UNCHANGED, Checkin, PlaceChange
+from .checkin import MADE_BY_CHECKIN_KEY, UNCHANGED, Checkin, PlaceChange
 from .comment import Comment
 from .note import Note
 from .rating import Rating
@@ -790,6 +790,16 @@ class Mark:
         self._update_log_entry(log_entry)
         shelfmember = self.shelfmember
         assert shelfmember is not None
+        if publish and MADE_BY_CHECKIN_KEY in shelfmember.metadata:
+            # with a post of its own, it is no longer the mark a check-in made
+            shelfmember.metadata = {
+                k: v
+                for k, v in shelfmember.metadata.items()
+                if k != MADE_BY_CHECKIN_KEY
+            }
+            ShelfMember.objects.filter(pk=shelfmember.pk).update(
+                metadata=shelfmember.metadata
+            )
         if shelf_type == ShelfType.WISHLIST:
             # a wish tells of no visit: any visit so far is a past one
             Checkin.update_for_source(

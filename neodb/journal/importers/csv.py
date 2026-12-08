@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from catalog.models import ItemCategory, Place
 from journal.models import Checkin, Mark, Note, Review, ShelfManager, ShelfMember
+from journal.models.checkin import MADE_BY_CHECKIN_KEY
 
 from .base import (
     BaseImporter,
@@ -114,16 +115,26 @@ class CsvImporter(BaseImporter):
                 # skip if existing mark is newer
                 return "skipped"
 
+            # the visit time of the check-in that made the mark, whose post
+            # tells about it; the import of that check-in names it
+            made_by = self.parse_datetime((row.get("made_by_checkin") or "").strip())
+            metadata = None
+            if made_by:
+                metadata = {
+                    **(mark.shelfmember.metadata if mark.shelfmember else {}),
+                    MADE_BY_CHECKIN_KEY: Checkin.visit_time(made_by).isoformat(),
+                }
+
             # Update the mark
             mark.update(
                 shelf_type,
                 comment_text=comment_text,
                 rating_grade=rating_grade,
                 tags=tags,
+                metadata=metadata,
                 created_time=created_time,
                 visibility=self.metadata.get("visibility", 0),
-                # a file older than the column does not tell
-                publish=(row.get("posted") or "").strip().lower() != "no",
+                publish=made_by is None,
             )
             return "imported"
         except Exception as e:
@@ -313,6 +324,7 @@ class CsvImporter(BaseImporter):
             checkin.settle_import()
             checkin.save()
             checkin.tell_in_source_post()
+            checkin.claim_made_mark({created_time.isoformat()})
             return "imported"
         except Exception as e:
             logger.error(f"Error importing check-in: {e}")

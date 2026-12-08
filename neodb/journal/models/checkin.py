@@ -46,6 +46,9 @@ PLACE_PHRASE_CLASS = "neodb-place"
 SHOWN_CHECKIN_ATTR = "_shown_checkin"
 # in the metadata of a linked check-in: the owner chose that only they see it
 PLACE_PRIVATE_KEY = "place_private"
+# in the metadata of the mark of a place: the uuid of the check-in that put
+# it on the complete shelf, while the mark has no post of its own
+MADE_BY_CHECKIN_KEY = "made_by_checkin"
 
 
 class Unchanged(Enum):
@@ -299,6 +302,11 @@ class Checkin(PostMediaMixin, Content):
         # indexed within the doc of its source, which has the same post
         super().delete_index()
         source.update_index()
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        # by an edit, the Where of its source, or make_private
+        self.narrow_made_mark()
 
     def delete(self, *args, **kwargs):
         source = self.source_piece
@@ -608,9 +616,10 @@ class Checkin(PostMediaMixin, Content):
         The check-in post tells about the visit, so the mark gets no post of
         its own. A mark on another shelf than wishlist is left alone.
 
-        A wish keeps its own visibility, which its comment and rating and its
-        post share; only a new mark takes the visibility of the check-in. The
-        mark does not follow later changes of the check-in.
+        The mark takes the more private of the wish and the check-in, with its
+        comment and rating: a wish is never widened, and a private visit never
+        shows. The mark names the check-in, which narrows it again when it
+        becomes more private (narrow_made_mark).
         """
         from .mark import Mark  # mark.py imports this module
 
@@ -622,12 +631,64 @@ class Checkin(PostMediaMixin, Content):
         mark = Mark(self.owner, self.item)
         if mark.shelf_type not in (None, ShelfType.WISHLIST):
             return
+        member = mark.shelfmember
         mark.update(
             ShelfType.COMPLETE,
-            visibility=mark.visibility if mark.shelf_type else self.visibility,
+            comment_text=mark.comment_text,
+            rating_grade=mark.rating_grade,
+            visibility=max(mark.visibility, self.visibility)
+            if member
+            else self.visibility,
+            metadata={
+                **(member.metadata if member else {}),
+                MADE_BY_CHECKIN_KEY: self.uuid,
+            },
             created_time=self.created_time,
             publish=False,
         )
+
+    def narrow_made_mark(self) -> None:
+        """Narrow the mark of the place that this check-in made, while that
+        mark has no post of its own, so that it is never wider than the
+        visit. A wider check-in leaves the mark."""
+        from .mark import Mark  # mark.py imports this module
+
+        if not self.local or self.visibility == VisibilityType.Public:
+            return
+        member = ShelfMember.objects.filter(
+            owner_id=self.owner_id, item_id=self.item_id
+        ).first()
+        if (
+            member is None
+            or member.metadata.get(MADE_BY_CHECKIN_KEY) != self.uuid
+            or member.visibility >= self.visibility
+            or member.latest_post_id
+        ):
+            return
+        mark = Mark(self.owner, self.item)
+        with transaction.atomic():
+            mark.update(
+                member.shelf_type,
+                comment_text=mark.comment_text,
+                rating_grade=mark.rating_grade,
+                visibility=self.visibility,
+                publish=False,
+            )
+
+    def claim_made_mark(self, refs: set[str]) -> None:
+        """After an import: name this check-in in the mark of its place, if
+        the archive named the check-in that made it by one of ``refs``."""
+        member = ShelfMember.objects.filter(
+            owner_id=self.owner_id, item_id=self.item_id
+        ).first()
+        if member is None:
+            return
+        made_by = member.metadata.get(MADE_BY_CHECKIN_KEY)
+        if made_by == self.uuid or made_by not in refs:
+            return
+        member.metadata = {**member.metadata, MADE_BY_CHECKIN_KEY: self.uuid}
+        ShelfMember.objects.filter(pk=member.pk).update(metadata=member.metadata)
+        self.narrow_made_mark()
 
     @staticmethod
     def visit_time(created_time: datetime | None) -> datetime:
@@ -771,6 +832,7 @@ class Checkin(PostMediaMixin, Content):
             )
             for c in narrowed:
                 c.visibility = source.visibility
+                c.narrow_made_mark()
         for c in {c.pk: c for c in demoted + narrowed}.values():
             c.__dict__["source_piece"] = source
             c.update_index()

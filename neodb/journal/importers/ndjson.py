@@ -38,6 +38,7 @@ from journal.models import (
     TagMember,
 )
 from journal.models.attachment import link_attachments_to_piece
+from journal.models.checkin import MADE_BY_CHECKIN_KEY
 from journal.models.renderers import RE_MD_IMAGE
 from takahe.utils import Takahe
 from users.models import APIdentity
@@ -367,8 +368,8 @@ class NdjsonImporter(BaseImporter):
                 visibility=visibility,
                 metadata=metadata,
                 created_time=published_dt,
-                # an archive older than the key does not tell
-                publish=data.get("posts") != [],
+                # the check-in post tells about a mark that a check-in made
+                publish=MADE_BY_CHECKIN_KEY not in metadata,
             )
             self.restore_progress(owner, item, data)
             self._restore_edited_time(mark.shelfmember, updated_dt)
@@ -753,6 +754,9 @@ class NdjsonImporter(BaseImporter):
                 checkin.attachment_records.set(restored)
             checkin.save(created=created)
             checkin.tell_in_source_post()
+            # the archive names it by the uuid that ends its old id
+            old_id = str(content_data.get("id") or "").rstrip("/")
+            checkin.claim_made_mark({old_id.rsplit("/", 1)[-1]} if old_id else set())
             self._restore_edited_time(checkin, updated_dt)
             return "imported"
         except Exception:

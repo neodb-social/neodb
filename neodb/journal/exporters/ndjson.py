@@ -30,6 +30,7 @@ from journal.models import (
     Tag,
     TagMember,
 )
+from journal.models.checkin import MADE_BY_CHECKIN_KEY
 from journal.models.renderers import RE_MD_IMAGE, normalize_image_src
 from takahe.models import Post
 from users.models import Task
@@ -349,25 +350,27 @@ class NdjsonExporter(Task):
                     shelf_member__owner=user.identity
                 )
             }
-            posts_by_piece: dict[int, list[int]] = {}
-            for piece_id, post_id in PiecePost.objects.filter(
-                piece__in=ShelfMember.objects.filter(owner=user.identity)
-            ).values_list("piece_id", "post_id"):
-                posts_by_piece.setdefault(piece_id, []).append(post_id)
+            posted = set(
+                PiecePost.objects.filter(
+                    piece__in=ShelfMember.objects.filter(owner=user.identity)
+                ).values_list("piece_id", flat=True)
+            )
             for m in ShelfMember.objects.filter(owner=user.identity):
                 total += 1
                 # a mark whose item has no comment/rating/log would otherwise
                 # never reach catalog.ndjson, and fail to import
                 self.ref(m.item)
+                metadata = m.metadata
+                if m.pk in posted:
+                    # a mark with a post is not one that a check-in made
+                    metadata = {
+                        k: v for k, v in metadata.items() if k != MADE_BY_CHECKIN_KEY
+                    }
                 o = {
                     "type": "ShelfMember",
                     "content": m.ap_object,
                     "visibility": m.visibility,
-                    "metadata": m.metadata,
-                    # empty for a mark with no post of its current status (a
-                    # shelf change drops the links), as one that a check-in
-                    # post tells about
-                    "posts": posts_by_piece.get(m.pk, []),
+                    "metadata": metadata,
                 }
                 progress = progress_by_member.get(m.pk)
                 # always written, null included: a later import has to tell
