@@ -16,8 +16,11 @@ CATALOG_CONTEXT = {
     "type": "@type",
     "url": {"@id": ACTIVITYSTREAMS + "#url", "@type": "@id"},
     "name": ACTIVITYSTREAMS + "#name",
-    # a place item is the ActivityStreams core type, as in post tags
+    # a place item is the ActivityStreams core type, as in post tags, with
+    # its coordinates where a generic consumer looks for them
     "Place": ACTIVITYSTREAMS + "#Place",
+    "latitude": ACTIVITYSTREAMS + "#latitude",
+    "longitude": ACTIVITYSTREAMS + "#longitude",
 }
 
 

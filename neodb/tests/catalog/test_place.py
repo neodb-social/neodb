@@ -295,11 +295,15 @@ class TestPlaceApi:
         assert data["within"]["title"] == "Paris"
 
     def test_item_document_type_is_activitystreams_place(self):
-        p = _place("Louvre")
+        p = _place("Louvre", latitude=48.8611111, longitude=2.3358333)
         r = Client().get(p.url, headers={"Accept": "application/activity+json"})
         assert r.status_code == 200
         expanded = jsonld.expand(r.json())[0]
-        assert expanded["@type"] == ["https://www.w3.org/ns/activitystreams#Place"]
+        as_ns = "https://www.w3.org/ns/activitystreams#"
+        assert expanded["@type"] == [as_ns + "Place"]
+        assert expanded[as_ns + "latitude"] == [{"@value": 48.8611111}]
+        assert expanded[as_ns + "longitude"] == [{"@value": 2.3358333}]
+        assert "https://neodb.net/ns#latitude" not in expanded
 
     def test_search_result_union_keeps_types_apart(self):
         book = Edition.objects.create(title="A Book")
