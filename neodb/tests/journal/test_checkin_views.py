@@ -5,7 +5,8 @@ from io import BytesIO
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connections
-from django.test import Client
+from django.template.loader import get_template
+from django.test import Client, RequestFactory
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
@@ -140,6 +141,38 @@ class TestCheckinViews:
         assert not Checkin.objects.exists()
         # the valid photo of a refused form is not stored
         assert not Attachment.objects.filter(owner=self.identity).exists()
+
+    def _menu(self, checkin: Checkin) -> str:
+        post = checkin.latest_post
+        assert post is not None
+        post.__dict__["piece"] = checkin
+        request = RequestFactory().get("/")
+        request.user = self.user
+        return get_template("_post_action_menu.html").render(
+            {"request": request, "post": post, "piece": checkin}
+        )
+
+    def test_post_menu_edit(self):
+        checkin = Checkin.check_in(self.identity, self.place, "here")
+        edit_url = reverse("journal:checkin", args=[self.place.uuid, checkin.uuid])
+        assert edit_url in self._menu(checkin)
+        # the dialog refuses a check-in at an item that is no longer a place
+        checkin.item = Movie.objects.create(
+            localized_title=[{"lang": "en", "text": "M"}]
+        )
+        assert edit_url not in self._menu(checkin)
+        assert reverse(
+            "journal:checkin", args=[checkin.item.uuid, checkin.uuid]
+        ) not in (self._menu(checkin))
+        # a visit of a mark is changed in the mark
+        movie = Movie.objects.create(localized_title=[{"lang": "en", "text": "N"}])
+        Mark(self.identity, movie).update(
+            ShelfType.COMPLETE, "", None, [], 0, place=self.place, place_private=True
+        )
+        linked = Checkin.objects.get(owner=self.identity, source__isnull=False)
+        assert linked.latest_post_id is not None
+        linked_url = reverse("journal:checkin", args=[self.place.uuid, linked.uuid])
+        assert linked_url not in self._menu(linked)
 
     def test_page_and_visibility(self):
         public = Checkin.check_in(self.identity, self.place, "hello", visibility=0)

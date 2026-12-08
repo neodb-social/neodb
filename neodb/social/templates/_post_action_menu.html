@@ -27,7 +27,7 @@
                  title="{% trans 'Edit' %}">{% trans "Edit" %}</a>
             </span>
           </li>
-        {% elif post.piece.classname == "checkin" and post.author_id == request.user.identity.pk %}
+        {% elif post.piece.classname == "checkin" and post.author_id == request.user.identity.pk and post.piece.place and not post.piece.source_id %}
           <li>
             <span>
               <a href="#"
