@@ -8,7 +8,7 @@ from typing import Dict
 from django.utils import timezone
 
 from catalog.models import ItemCategory, Place
-from journal.models import Checkin, Mark, Note, Review, ShelfManager
+from journal.models import Checkin, Mark, Note, Review, ShelfManager, ShelfMember
 
 from .base import (
     BaseImporter,
@@ -288,14 +288,25 @@ class CsvImporter(BaseImporter):
                 if related_links
                 else None
             )
-            Checkin.objects.create(
+            kind = row.get("source", "").strip().split()
+            source = None
+            if related_item and kind:
+                model = {"mark": ShelfMember, "review": Review}.get(kind[0])
+                if model:
+                    source = model.objects.filter(
+                        owner=owner, item=related_item
+                    ).first()
+            checkin = Checkin.objects.create(
                 owner=owner,
                 item=place,
                 content=row.get("content", ""),
                 related_item=related_item,
                 created_time=created_time,
                 visibility=self.metadata.get("visibility", 0),
+                source=source,
+                past_visit=bool(source and kind[1:] == ["past"]),
             )
+            checkin.tell_in_source_post()
             return "imported"
         except Exception as e:
             logger.error(f"Error importing check-in: {e}")

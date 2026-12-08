@@ -675,11 +675,25 @@ class NdjsonImporter(BaseImporter):
                 restored.append(a)
         return restored
 
+    def _checkin_source(
+        self, owner: APIdentity, ref: Any
+    ) -> ShelfMember | Review | None:
+        """The mark or review that a check-in record names. Marks and reviews
+        are imported before check-ins; an older export names none."""
+        if not isinstance(ref, dict):
+            return None
+        item = self.items.get(ref.get("withRegardTo") or "")
+        model = {"ShelfMember": ShelfMember, "Review": Review}.get(str(ref.get("type")))
+        if item is None or model is None:
+            return None
+        return model.objects.filter(owner=owner, item=item).first()
+
     def import_checkin(self, data: Dict[str, Any]) -> BaseImporter.ImportResult:
         """Import a check-in from NDJSON data.
 
         The mark of the place has a record of its own, so the check-in does
-        not change it.
+        not change it. A check-in of a mark or review with the same
+        visibility gets no post of its own.
         """
         try:
             owner = self.user.identity
@@ -691,11 +705,16 @@ class NdjsonImporter(BaseImporter):
             if not isinstance(place, Place):
                 raise KeyError(f"Could not find place: {item_url}")
             related_item = self.items.get(content_data.get("relatedItem") or "")
+            source = self._checkin_source(owner, data.get("source"))
             fields = {
                 "content": content_data.get("content", ""),
                 "related_item": related_item,
                 "visibility": self._visibility(data),
                 "metadata": data.get("metadata") or {},
+                "source": source,
+                "past_visit": bool(
+                    source and (data.get("source") or {}).get("pastVisit")
+                ),
             }
             # a user may check in many times at one place, so the visit time
             # is what identifies this one
@@ -721,6 +740,7 @@ class NdjsonImporter(BaseImporter):
             if restored or checkin.attachment_records.exists():
                 checkin.attachment_records.set(restored[:MAX_CHECKIN_PHOTOS])
             checkin.save(created=created)
+            checkin.tell_in_source_post()
             self._restore_edited_time(checkin, updated_dt)
             return "imported"
         except Exception:

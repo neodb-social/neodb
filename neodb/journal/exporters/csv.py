@@ -49,6 +49,7 @@ _checkin_heading = [
     "timestamp",
     "content",
     "related_links",
+    "source",
 ]
 
 
@@ -92,6 +93,17 @@ class CsvExporter(Task):
             links.append(ext.url)
         return " ".join(links)
 
+    @staticmethod
+    def get_checkin_source(checkin: Checkin) -> str:
+        """Which piece on the related item tells where it was seen: "mark" or
+        "review", and "mark past" for the visit of an earlier finish."""
+        source = checkin.source_piece
+        if isinstance(source, Review):
+            return "review"
+        if isinstance(source, ShelfMember):
+            return "mark past" if checkin.past_visit else "mark"
+        return ""
+
     def write_checkins(self, path: str) -> int:
         checkins = (
             Checkin.objects.filter(owner=self.user.identity)
@@ -114,6 +126,7 @@ class CsvExporter(Task):
                         checkin.created_time.isoformat(),
                         checkin.content,
                         self.get_item_links(related) if related else "",
+                        self.get_checkin_source(checkin),
                     ]
                 )
         return count

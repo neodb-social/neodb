@@ -230,6 +230,16 @@ class Checkin(PostMediaMixin, Content):
             type(source).objects.filter(pk=source.pk).update(edited_time=timezone.now())
         return r
 
+    def tell_in_source_post(self) -> None:
+        """Edit the latest post of the source to tell this visit, for a visit
+        linked after that post was made, as an import does."""
+        source = self.source_piece
+        if source is None or source.latest_post is None:
+            return
+        if getattr(source, "embedded_checkin", None) != self:
+            return
+        source.sync_to_timeline(0)
+
     @property
     def ap_object(self) -> dict[str, Any]:
         d = {

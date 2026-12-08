@@ -118,3 +118,102 @@ class TestCheckinExportImport:
         importer = CsvImporter.create(user=self.user2, file=export_path, visibility=2)
         importer.run()
         assert len(self._imported()) == 2
+
+
+@pytest.mark.django_db(databases="__all__")
+class TestLinkedCheckinExportImport:
+    @pytest.fixture(autouse=True)
+    def setup_data(self, tmp_path, settings):
+        settings.MEDIA_ROOT = str(tmp_path)
+        self.tmp_path = tmp_path
+        self.place = Place.objects.create(
+            localized_title=[{"lang": "en", "text": "Export Cinema"}]
+        )
+        self.movie = Movie.objects.create(
+            localized_title=[{"lang": "en", "text": "Linked Movie"}]
+        )
+        self.user1 = User.register(email="lnexp@test.com", username="lnexp")
+        self.user2 = User.register(email="lnimp@test.com", username="lnimp")
+        self.dt = parse_datetime("2021-03-01T10:00:00Z")
+        Mark(self.user1.identity, self.movie).update(
+            ShelfType.COMPLETE,
+            "seen",
+            None,
+            [],
+            0,
+            created_time=self.dt,
+            place=self.place,
+        )
+
+    def _linked(self, user: User) -> Checkin:
+        return Checkin.objects.get(owner=user.identity, item=self.place)
+
+    def test_ndjson(self):
+        exporter = NdjsonExporter.create(user=self.user1)
+        exporter.run()
+        export_path = exporter.local_path()
+        with zipfile.ZipFile(export_path) as zf:
+            names = zf.namelist()
+            files = {n: zf.read(n) for n in names}
+        lines = files["journal.ndjson"].decode().splitlines()
+        records = [json.loads(line) for line in lines[1:]]
+        (record,) = [r for r in records if r.get("type") == "Checkin"]
+        assert record["source"] == {
+            "type": "ShelfMember",
+            "withRegardTo": self.movie.absolute_url,
+            "pastVisit": False,
+        }
+
+        importer = NdjsonImporter.create(
+            user=self.user2, file=export_path, visibility=0
+        )
+        importer.run()
+        assert importer.metadata["failed"] == 0
+        checkin = self._linked(self.user2)
+        member = Mark(self.user2.identity, self.movie).shelfmember
+        assert member and checkin.source_piece == member
+        assert checkin.embedded
+        assert checkin.created_time == self.dt
+        # the post of the mark, made before the visit, now tells it
+        post = member.latest_post
+        assert post and "Export Cinema" in post.content
+        assert checkin.latest_post == post
+
+        # an export of an older version names no source
+        user3 = User.register(email="lnold@test.com", username="lnold")
+        for i, line in enumerate(lines):
+            r = json.loads(line)
+            if r.get("type") == "Checkin":
+                r.pop("source")
+                lines[i] = json.dumps(r)
+        files["journal.ndjson"] = ("\n".join(lines) + "\n").encode()
+        old_path = str(self.tmp_path / "old.zip")
+        with zipfile.ZipFile(old_path, "w") as zf:
+            for n in names:
+                zf.writestr(n, files[n])
+        importer = NdjsonImporter.create(user=user3, file=old_path, visibility=0)
+        importer.run()
+        assert importer.metadata["failed"] == 0
+        checkin = self._linked(user3)
+        assert checkin.source_id is None
+        assert checkin.related_item == self.movie
+        assert checkin.latest_post is not None
+
+    def test_csv(self):
+        exporter = CsvExporter.create(user=self.user1)
+        exporter.run()
+        export_path = exporter.local_path()
+        with zipfile.ZipFile(export_path) as zf:
+            rows = list(
+                csv.DictReader(io.StringIO(zf.read("place_checkin.csv").decode()))
+            )
+        assert [r["source"] for r in rows] == ["mark"]
+        importer = CsvImporter.create(user=self.user2, file=export_path, visibility=0)
+        importer.run()
+        assert importer.metadata["failed"] == 0
+        checkin = self._linked(self.user2)
+        member = Mark(self.user2.identity, self.movie).shelfmember
+        assert member and checkin.source_piece == member
+        assert not checkin.past_visit
+        post = member.latest_post
+        assert post and "Export Cinema" in post.content

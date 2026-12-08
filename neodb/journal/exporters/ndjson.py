@@ -215,6 +215,19 @@ class NdjsonExporter(Task):
             attachments.append(entry)
         return attachments
 
+    def _checkin_source(self, checkin: Checkin) -> dict[str, Any] | None:
+        """The mark or review that tells where its item was seen: the type
+        of the record and its item, which identify it for one owner."""
+        source = checkin.source_piece
+        item = getattr(source, "item", None)
+        if not isinstance(source, (ShelfMember, Review)) or item is None:
+            return None
+        return {
+            "type": source.__class__.__name__,
+            "withRegardTo": self.ref(item),
+            "pastVisit": checkin.past_visit,
+        }
+
     def _bundle_note_attachments(self, note: Note | Checkin) -> list[dict[str, str]]:
         """Attachment records for a Note or Checkin, from the upload registry.
 
@@ -256,6 +269,10 @@ class NdjsonExporter(Task):
                     elif isinstance(p, (Note, Checkin)):
                         if isinstance(p, Checkin) and p.related_item:
                             self.ref(p.related_item)
+                        if isinstance(p, Checkin):
+                            source = self._checkin_source(p)
+                            if source:
+                                o["source"] = source
                         attachments = self._bundle_note_attachments(p)
                         if attachments:
                             o["attachments"] = attachments
