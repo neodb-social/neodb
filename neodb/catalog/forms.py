@@ -2,6 +2,7 @@ from typing import Any
 
 from django import forms
 from django.core.exceptions import ValidationError
+from django.utils.text import capfirst
 from django.utils.translation import gettext_lazy as _
 
 from catalog.models import *
@@ -216,7 +217,7 @@ def _PlaceEditForm() -> type[forms.ModelForm]:
     class PlaceEditForm(base):
         within = PlaceRefField(
             required=False,
-            label=_("within"),
+            label=capfirst(_("within")),
             help_text=_("URL of the place this one is in, e.g. its city"),
         )
 

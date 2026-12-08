@@ -8,7 +8,17 @@ from django.utils import translation
 
 from catalog.common import SiteManager, use_local_response
 from catalog.common.downloaders import DownloadError, get_mock_file
-from catalog.models import IdType, ItemCategory, Place, PlaceKind, PlaceType, SiteName
+from catalog.models import (
+    ExternalResource,
+    IdType,
+    ItemCategory,
+    People,
+    PeopleType,
+    Place,
+    PlaceKind,
+    PlaceType,
+    SiteName,
+)
 from catalog.sites.osm import (
     OpenStreetMap,
     classify,
@@ -227,6 +237,31 @@ class TestOSMScrape:
         assert place.has_osm_data
         assert place.display_address.startswith("37 Rue de la Bûcherie, Paris")
         assert place.within is None
+
+    @use_local_response
+    def test_venue_known_as_an_organization(self):
+        # Wikidata may have made the same entity an organization before
+        org = People.objects.create(
+            metadata={"localized_name": [{"lang": "fr", "text": "Le Grand Rex"}]},
+            people_type=PeopleType.ORGANIZATION,
+        )
+        org_resource = ExternalResource.objects.create(
+            item=org,
+            id_type=IdType.WikiData,
+            id_value="Q1809902",
+            url="https://www.wikidata.org/wiki/Q1809902",
+        )
+        site = SiteManager.get_site_by_url(
+            "https://www.openstreetmap.org/node/690982176"
+        )
+        assert site is not None
+        resource = site.get_resource_ready()
+        assert resource is not None
+        assert isinstance(resource.item, Place)
+        org_resource.refresh_from_db()
+        assert org_resource.item_id == org.pk
+        org.refresh_from_db()
+        assert not org.is_deleted and org.merged_to_item_id is None
 
     @use_local_response
     def test_unknown_element(self):
