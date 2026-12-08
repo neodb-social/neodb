@@ -60,7 +60,7 @@ from journal.models import (
     q_piece_in_home_feed_of_user,
     q_piece_visible_to_user,
 )
-from journal.models.common import prefetch_pieces_for_posts
+from journal.models.common import prefetch_latest_posts, prefetch_pieces_for_posts
 from journal.models.shelf import ShelfLogEntryPost
 from social.views import in_progress_context
 from takahe.utils import Takahe
@@ -237,6 +237,7 @@ def retrieve(request, item_path, item_uuid):
             owner=request.user.identity, item__in=item.child_items.all()
         )
         reviews = mark.reviews
+        prefetch_latest_posts(reviews)
         my_collections = item.collections.all().filter(owner=request.user.identity)
         collection_list = (
             item.collections.all()

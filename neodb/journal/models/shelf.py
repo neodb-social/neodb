@@ -620,9 +620,9 @@ class ShelfMember(ListMember):
                 post_when_save=False,
                 index_when_save=False,
             )
-            if not batch:
-                c.update_index()
-                c.sync_to_webhooks("update")
+            # not a root of the bulk task, so nothing else would do these
+            c.update_index()
+            c.sync_to_webhooks("update")
         return changed, narrowed
 
     def private_post_ids(self) -> set[int]:
