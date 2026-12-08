@@ -439,7 +439,7 @@ class Checkin(PostMediaMixin, Content):
             # the visit told by an older post of the source is a past one
             past = source is not None and source.latest_post_id != post.pk
             if source is not None and not past:
-                cls.demote_current(source.pk, keep=checkin)
+                cls.demote_current(source.pk, keep=checkin, told_by_post_id=post.pk)
             linked = (related_id, source_id, past)
             if (
                 checkin.related_item_id,
@@ -458,15 +458,27 @@ class Checkin(PostMediaMixin, Content):
         return checkin
 
     @classmethod
-    def demote_current(cls, source_id: int, keep: "Checkin | None" = None) -> None:
+    def demote_current(
+        cls,
+        source_id: int,
+        keep: "Checkin | None" = None,
+        told_by_post_id: int | None = None,
+    ) -> None:
         """Make the current visit of a source, other than ``keep``, a past one
-        before another visit becomes the current one."""
+        before another visit becomes the current one. The post
+        ``told_by_post_id`` tells about the new visit, so the past one is
+        unlinked from it."""
         qs = cls.objects.filter(source_id=source_id, past_visit=False)
         if keep is not None and keep.pk:
             qs = qs.exclude(pk=keep.pk)
         for checkin in qs:
             cls.objects.filter(pk=checkin.pk).update(past_visit=True)
             checkin.past_visit = True
+            if told_by_post_id and told_by_post_id in checkin.all_post_ids:
+                PiecePost.objects.filter(
+                    piece=checkin, post_id=told_by_post_id
+                ).delete()
+                checkin._invalidate_post_caches()
             checkin.update_index()
 
     def settle_import(self) -> None:
@@ -487,7 +499,11 @@ class Checkin(PostMediaMixin, Content):
         if current.created_time > self.created_time:
             self.past_visit = True
         else:
-            Checkin.demote_current(source.pk, keep=self)
+            # the latest post of the source tells about this visit next
+            Checkin.demote_current(
+                source.pk, keep=self, told_by_post_id=source.latest_post_id
+            )
+            source.__dict__.pop("embedded_checkin", None)
 
     @classmethod
     def forget_untold(cls, post: Post) -> None:

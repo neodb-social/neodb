@@ -956,7 +956,8 @@ class Takahe:
     def remove_from_post(post_pk: int, object_id: str, content_class: str) -> bool:
         """Take one object of ``relatedWith``, the ``location``, and the HTML
         spans of ``content_class`` out of a local post, and send the edit.
-        Returns whether the post changed."""
+        A post without the object is left as it is, as its location and spans
+        tell about another one. Returns whether the post changed."""
         span = re.compile(rf'\s?<span class="{re.escape(content_class)}">.*?</span>')
         with transaction.atomic(using="takahe"):
             post = (
@@ -975,10 +976,9 @@ class Takahe:
                 for o in related
                 if not (isinstance(o, dict) and o.get("id") == object_id)
             ]
+            if len(kept) == len(related):
+                return False
             content = span.sub("", post.content or "")
-            if len(kept) == len(related) and "location" not in obj:
-                if content == post.content:
-                    return False
             obj["relatedWith"] = kept
             obj.pop("location", None)
             type_data["object"] = obj

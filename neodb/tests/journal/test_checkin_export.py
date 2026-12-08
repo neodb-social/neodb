@@ -14,7 +14,10 @@ from catalog.models import Movie, Place, PlaceType
 from journal.exporters import CsvExporter, NdjsonExporter
 from journal.importers import CsvImporter, NdjsonImporter
 from journal.models import MAX_CHECKIN_PHOTOS, Attachment, Checkin, Mark, ShelfType
+from journal.models.checkin import PLACE_PHRASE_CLASS
+from journal.search import JournalIndex
 from takahe.models import Post
+from takahe.utils import Takahe
 from users.models import User
 
 
@@ -419,6 +422,20 @@ class TestLinkedCheckinExportImport:
         )
         assert [c.past_visit for c in visits] == [True, False]
         assert Checkin.current_for(member) == visits[1]  # type: ignore
+        past, current = visits
+        post = member.latest_post  # type: ignore
+        # the latest post of the mark tells only the current visit
+        assert post and post.pk in current.all_post_ids
+        assert post.pk not in past.all_post_ids
+        assert JournalIndex.piece_to_doc(past)["id"] != str(post.pk)
+        # a post that does not tell a visit is left as it is
+        assert not Takahe.remove_from_post(
+            post.pk, past.absolute_url, PLACE_PHRASE_CLASS
+        )
+        past.delete()
+        post = Post.objects.get(pk=post.pk)
+        assert "location" in post.type_data["object"]
+        assert PLACE_PHRASE_CLASS in post.content
 
     def test_csv_short_rows(self):
         """A file written before the new columns, or cut short, has rows
