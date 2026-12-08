@@ -997,13 +997,20 @@ class Takahe:
     MAKE_PRIVATE_FROM_STATES = ("fanned_out", "edited_fanned_out", "question_open")
 
     @staticmethod
-    def posts_in_delivery(post_pks: Iterable[int]) -> bool:
-        """Whether a shared post is still being delivered, so cannot be made
-        private yet."""
+    def _shared(post_pks: Iterable[int]) -> QuerySet[Post]:
+        """The posts that others can still see."""
         return (
             Post.objects.filter(pk__in=list(post_pks))
             .exclude(visibility=Takahe.Visibilities.mentioned)
             .exclude(state__in=["deleted", "deleted_fanned_out"])
+        )
+
+    @staticmethod
+    def posts_in_delivery(post_pks: Iterable[int]) -> bool:
+        """Whether a shared post is still being delivered, so cannot be made
+        private yet."""
+        return (
+            Takahe._shared(post_pks)
             .filter(
                 ~Q(state__in=Takahe.MAKE_PRIVATE_FROM_STATES)
                 | Q(state_locked_until__isnull=False)
@@ -1013,13 +1020,7 @@ class Takahe:
 
     @staticmethod
     def shared_posts(post_pks: Iterable[int]) -> set[int]:
-        """The ids of posts that others can still see."""
-        return set(
-            Post.objects.filter(pk__in=list(post_pks))
-            .exclude(visibility=Takahe.Visibilities.mentioned)
-            .exclude(state__in=["deleted", "deleted_fanned_out"])
-            .values_list("pk", flat=True)
-        )
+        return set(Takahe._shared(post_pks).values_list("pk", flat=True))
 
     @staticmethod
     def make_posts_private(post_pks: Iterable[int], author_pk: int) -> list[int]:

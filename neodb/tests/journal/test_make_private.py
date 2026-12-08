@@ -19,27 +19,19 @@ from journal.models import (
 )
 from takahe.models import Post
 from takahe.utils import Takahe, delete_posts_later
-from tests.conftest import FakeQueue
+from tests.conftest import FakeQueue, latest_post, mark_member, settle_posts
 from users.models import User
 
 pytestmark = pytest.mark.django_db(databases="__all__")
 
 
-def _member(user, book) -> ShelfMember:
-    member = Mark(user.identity, book).shelfmember
-    assert member is not None
-    return member
-
-
-def _latest(piece: Piece) -> Post:
-    post = piece.latest_post
-    assert post is not None
+def _post(
+    user: User, content: str = "hello", visibility=Takahe.Visibilities.public
+) -> Post:
+    post = Takahe.post(user.identity.pk, content, visibility)
+    assert post
+    settle_posts(user.identity.pk)
     return post
-
-
-def _settle(identity_pk: int) -> None:
-    """Stator does not run in tests; mark the posts as delivered."""
-    Post.objects.filter(author_id=identity_pk).update(state="fanned_out")
 
 
 @pytest.fixture
@@ -52,17 +44,28 @@ def book():
     return Edition.objects.create(title="Private Book")
 
 
-def test_mark_goes_private_with_its_siblings_and_earlier_posts(user, book):
+@pytest.fixture
+def withdrawn(monkeypatch) -> list[int]:
+    pks: list[int] = []
+    monkeypatch.setattr(Piece, "withdraw_crossposts", lambda self: pks.append(self.pk))
+    return pks
+
+
+def _two_mark_posts(user, book) -> tuple[ShelfMember, Post, Post]:
     mark = Mark(user.identity, book)
     mark.update(ShelfType.WISHLIST, "want it", None, [], 0)
     mark.update(ShelfType.COMPLETE, "loved it", 8, [], 0)
-    _settle(user.identity.pk)
-    post_ids = set(
-        Post.objects.filter(author_id=user.identity.pk).values_list("pk", flat=True)
-    )
-    assert len(post_ids) == 2
+    settle_posts(user.identity.pk)
+    member = mark_member(user, book)
+    latest = latest_post(member)
+    older = Post.objects.filter(author_id=user.identity.pk).exclude(pk=latest.pk).get()
+    return member, latest, older
 
-    member = _member(user, book)
+
+def test_mark_goes_private_with_its_siblings_and_earlier_posts(user, book):
+    member, latest, older = _two_mark_posts(user, book)
+    post_ids = {latest.pk, older.pk}
+
     changed, narrowed = member.make_private()
 
     assert changed
@@ -80,9 +83,9 @@ def test_mark_goes_private_with_its_siblings_and_earlier_posts(user, book):
 
 def test_a_comment_post_makes_the_whole_mark_private(user, book):
     Mark(user.identity, book).update(ShelfType.COMPLETE, "fine", 6, [], 0)
-    _settle(user.identity.pk)
-    member = _member(user, book)
-    post = _latest(member)
+    settle_posts(user.identity.pk)
+    member = mark_member(user, book)
+    post = latest_post(member)
 
     assert make_post_private(post) == [post.pk]
     member.refresh_from_db()
@@ -90,14 +93,10 @@ def test_a_comment_post_makes_the_whole_mark_private(user, book):
     assert Rating.objects.get(owner=user.identity, item=book).visibility == 2
 
 
-def test_a_post_still_being_delivered_is_left_alone(user, book, monkeypatch):
-    withdrawn = []
-    monkeypatch.setattr(
-        Piece, "withdraw_crossposts", lambda self: withdrawn.append(self.pk)
-    )
+def test_a_post_still_being_delivered_is_left_alone(user, book, withdrawn):
     Mark(user.identity, book).update(ShelfType.COMPLETE, "fine", None, [], 0)
-    member = _member(user, book)
-    post = _latest(member)
+    member = mark_member(user, book)
+    post = latest_post(member)
     Post.objects.filter(pk=post.pk).update(state="new")
 
     assert make_post_private(post, withdraw_crossposts=True) == []
@@ -106,17 +105,6 @@ def test_a_post_still_being_delivered_is_left_alone(user, book, monkeypatch):
     member.refresh_from_db()
     assert member.visibility == 0
     assert withdrawn == []
-
-
-def _two_mark_posts(user, book) -> tuple[ShelfMember, Post, Post]:
-    mark = Mark(user.identity, book)
-    mark.update(ShelfType.WISHLIST, "want it", None, [], 0)
-    mark.update(ShelfType.COMPLETE, "loved it", 8, [], 0)
-    _settle(user.identity.pk)
-    member = _member(user, book)
-    latest = _latest(member)
-    older = Post.objects.filter(author_id=user.identity.pk).exclude(pk=latest.pk).get()
-    return member, latest, older
 
 
 def test_an_edit_begun_after_the_check_keeps_the_piece_public(user, book, monkeypatch):
@@ -146,10 +134,8 @@ def test_an_older_post_begun_after_the_check_does_not_hold_the_piece(
 
 
 def test_plain_post_goes_private_alone(user):
-    post = Takahe.post(user.identity.pk, "hello", Takahe.Visibilities.followers)
-    other = Takahe.post(user.identity.pk, "still public", Takahe.Visibilities.public)
-    assert post and other
-    _settle(user.identity.pk)
+    post = _post(user, visibility=Takahe.Visibilities.followers)
+    other = _post(user, "still public")
 
     assert make_post_private(post) == [post.pk]
     post.refresh_from_db()
@@ -159,9 +145,7 @@ def test_plain_post_goes_private_alone(user):
 
 
 def test_only_the_author_posts_are_narrowed(user):
-    post = Takahe.post(user.identity.pk, "hello", Takahe.Visibilities.public)
-    assert post
-    _settle(user.identity.pk)
+    post = _post(user)
     assert Takahe.make_posts_private([post.pk], user.identity.pk + 1) == []
 
 
@@ -175,7 +159,7 @@ def test_withdraw_removes_crosspost_ids(user, book, monkeypatch):
     review.metadata.update(mastodon_id="111", mastodon_url="https://m.test/1")
     review.metadata.update(bluesky_id="at://x", bluesky_cid="c")
     review.save(update_fields=["metadata"], post_when_save=False)
-    _settle(user.identity.pk)
+    settle_posts(user.identity.pk)
 
     review.make_private(withdraw_crossposts=True)
 
@@ -189,29 +173,29 @@ def test_withdraw_removes_crosspost_ids(user, book, monkeypatch):
 def test_editing_a_private_piece_keeps_its_post(user):
     collection = Collection.objects.create(owner=user.identity, title="Mine")
     collection.save(post_when_save=True)
-    _settle(user.identity.pk)
-    post = _latest(collection)
+    settle_posts(user.identity.pk)
+    post = latest_post(collection)
     collection.make_private()
 
     collection = Collection.objects.get(pk=collection.pk)
     collection.title = "Renamed"
     collection.save(post_when_save=True)
 
-    latest = _latest(Collection.objects.get(pk=collection.pk))
+    latest = latest_post(Collection.objects.get(pk=collection.pk))
     assert latest.pk == post.pk
     assert latest.visibility == Takahe.Visibilities.mentioned
 
 
 def test_editing_a_private_mark_keeps_its_post(user, book):
     Mark(user.identity, book).update(ShelfType.COMPLETE, "fine", None, [], 0)
-    _settle(user.identity.pk)
-    member = _member(user, book)
-    post = _latest(member)
+    settle_posts(user.identity.pk)
+    member = mark_member(user, book)
+    post = latest_post(member)
     member.make_private()
 
     Mark(user.identity, book).update(ShelfType.COMPLETE, "better now", None, [], 2)
 
-    latest = _latest(_member(user, book))
+    latest = latest_post(mark_member(user, book))
     assert latest.pk == post.pk
     assert latest.visibility == Takahe.Visibilities.mentioned
     assert latest.state == "made_private"
@@ -219,9 +203,7 @@ def test_editing_a_private_mark_keeps_its_post(user, book):
 
 
 def test_editing_a_copy_loaded_before_narrowing_keeps_it(user):
-    post = Takahe.post(user.identity.pk, "hello", Takahe.Visibilities.public)
-    assert post
-    _settle(user.identity.pk)
+    post = _post(user)
     stale = Post.objects.get(pk=post.pk)
     make_post_private(post)
 
@@ -230,9 +212,6 @@ def test_editing_a_copy_loaded_before_narrowing_keeps_it(user):
     post = Post.objects.get(pk=stale.pk)
     assert post.visibility == Takahe.Visibilities.mentioned
     assert post.state == "made_private"
-    Post.objects.filter(pk=post.pk).update(state="retracted")
-    post.edit_local("edited again", "", "")
-    assert Post.objects.get(pk=post.pk).state == "retracted"
 
 
 def _deferred_deletes(queue: FakeQueue) -> list[tuple]:
@@ -240,10 +219,8 @@ def _deferred_deletes(queue: FakeQueue) -> list[tuple]:
 
 
 def test_delete_waits_for_the_retraction(user, fake_queue):
-    post = Takahe.post(user.identity.pk, "hello", Takahe.Visibilities.public)
-    other = Takahe.post(user.identity.pk, "other", Takahe.Visibilities.public)
-    assert post and other
-    _settle(user.identity.pk)
+    post = _post(user)
+    other = _post(user, "other")
     make_post_private(post)
 
     Takahe.delete_posts([post.pk, other.pk])
@@ -259,9 +236,7 @@ def test_delete_waits_for_the_retraction(user, fake_queue):
 
 
 def test_delete_stops_waiting_after_the_last_attempt(user, fake_queue):
-    post = Takahe.post(user.identity.pk, "hello", Takahe.Visibilities.public)
-    assert post
-    _settle(user.identity.pk)
+    post = _post(user)
     make_post_private(post)
 
     Takahe.delete_posts([post.pk], Takahe.RETRACTION_WAIT_ATTEMPTS)
@@ -271,9 +246,7 @@ def test_delete_stops_waiting_after_the_last_attempt(user, fake_queue):
 
 
 def test_delete_waits_longer_each_time(user, fake_queue):
-    post = Takahe.post(user.identity.pk, "hello", Takahe.Visibilities.public)
-    assert post
-    _settle(user.identity.pk)
+    post = _post(user)
     make_post_private(post)
 
     for attempt in (0, 3, 9):
@@ -286,15 +259,15 @@ def test_delete_waits_longer_each_time(user, fake_queue):
 def test_making_a_private_piece_public_publishes_a_new_post(user, book, fake_queue):
     review = Review.update_item_review(book, user.identity, "Title", "Body", 0)
     assert review
-    _settle(user.identity.pk)
-    old = _latest(review)
+    settle_posts(user.identity.pk)
+    old = latest_post(review)
     review.make_private()
-    Post.objects.filter(pk=old.pk).update(state="retracted")
+    Post.objects.filter(pk=old.pk).update(state="edited_fanned_out")
 
     review = Review.update_item_review(book, user.identity, "Title", "Body", 0)
     assert review
 
-    new = _latest(review)
+    new = latest_post(review)
     assert new.pk != old.pk
     assert new.visibility == Takahe.Visibilities.public
     assert Post.objects.get(pk=old.pk).state == "deleted"
@@ -318,9 +291,8 @@ def clients(user):
 
 def test_menu_offers_make_private_on_own_shared_posts(user, clients):
     author_client, other_client = clients
-    shared = Takahe.post(user.identity.pk, "shared", Takahe.Visibilities.public)
-    hidden = Takahe.post(user.identity.pk, "hidden", Takahe.Visibilities.mentioned)
-    assert shared and hidden
+    shared = _post(user, "shared")
+    hidden = _post(user, "hidden", Takahe.Visibilities.mentioned)
     url = reverse("journal:user_post_list", kwargs={"user_name": user.identity.handle})
     links = _menu_links(author_client.get(url).content)
     assert reverse("journal:post_make_private", args=[shared.pk]) in links
@@ -331,9 +303,7 @@ def test_menu_offers_make_private_on_own_shared_posts(user, clients):
 
 def test_make_private_view(user, clients):
     author_client, other_client = clients
-    post = Takahe.post(user.identity.pk, "hello", Takahe.Visibilities.public)
-    assert post
-    _settle(user.identity.pk)
+    post = _post(user)
     url = reverse("journal:post_make_private", args=[post.pk])
 
     assert other_client.post(url).status_code == 403
@@ -350,24 +320,21 @@ def test_make_private_view(user, clients):
 
 def test_make_private_view_asks_to_retry_while_delivering(user, clients):
     author_client, _ = clients
-    post = Takahe.post(user.identity.pk, "hello", Takahe.Visibilities.public)
-    assert post
+    post = _post(user)
     Post.objects.filter(pk=post.pk).update(state="new")
     response = author_client.post(reverse("journal:post_make_private", args=[post.pk]))
     assert "Try again" in response.content.decode()
 
 
-def test_make_private_view_withdraws_piece_crossposts(user, book, clients, monkeypatch):
+def test_make_private_view_withdraws_piece_crossposts(user, book, clients, withdrawn):
     author_client, _ = clients
-    withdrawn = []
-    monkeypatch.setattr(
-        Piece, "withdraw_crossposts", lambda self: withdrawn.append(self.pk)
-    )
     review = Review.update_item_review(book, user.identity, "Title", "Body", 0)
     assert review
-    _settle(user.identity.pk)
+    settle_posts(user.identity.pk)
 
-    author_client.post(reverse("journal:post_make_private", args=[_latest(review).pk]))
+    author_client.post(
+        reverse("journal:post_make_private", args=[latest_post(review).pk])
+    )
 
     assert withdrawn == [review.pk]
     review.refresh_from_db()

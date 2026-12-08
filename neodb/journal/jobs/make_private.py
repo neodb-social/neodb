@@ -16,12 +16,10 @@ from journal.models import (
     Comment,
     Note,
     Piece,
-    PiecePost,
     Rating,
     Review,
     ShelfMember,
     VisibilityType,
-    narrow_posts,
     reindex_loose_posts,
 )
 from journal.search import JournalIndex
@@ -82,27 +80,29 @@ class MakePostsPrivate(Task):
     STALE_AFTER = timedelta(hours=1)
     INDEX_TRIES = 10
     INDEX_RETRY_BATCH = 200
+    ACTIVE = [Task.States.pending, Task.States.started]
+
+    @property
+    def is_running(self) -> bool:
+        return (
+            self.state in self.ACTIVE
+            and self.edited_time > timezone.now() - self.STALE_AFTER
+        )
 
     @classmethod
     def running(cls, user: User) -> Self | None:
-        return (
-            cls.objects.filter(
-                user=user,
-                state__in=[cls.States.pending, cls.States.started],
-                edited_time__gt=timezone.now() - cls.STALE_AFTER,
-            )
-            .order_by("-created_time")
-            .first()
-        )
+        # start() fails every other active task, so only the latest can run
+        task = cls.latest_task(user)
+        return task if task and task.is_running else None
 
     @classmethod
     def start(cls, user: User, scope: str) -> Self:
         delta = cls.SCOPES[scope]
         cutoff = timezone.now() - delta if delta else timezone.now()
         # a stale task whose job comes back stops at its next step
-        cls.objects.filter(
-            user=user, state__in=[cls.States.pending, cls.States.started]
-        ).update(state=cls.States.failed)
+        cls.objects.filter(user=user, state__in=cls.ACTIVE).update(
+            state=cls.States.failed
+        )
         task = cls.create(user, scope=scope, cutoff=cutoff.isoformat())
         task.message = _("Starting.")
         task.save(update_fields=["message"])
@@ -117,9 +117,9 @@ class MakePostsPrivate(Task):
         return task
 
     def stop(self) -> None:
-        type(self).objects.filter(
-            pk=self.pk, state__in=[self.States.pending, self.States.started]
-        ).update(state=self.States.failed, message=_("Cancelled."))
+        type(self).objects.filter(pk=self.pk, state__in=self.ACTIVE).update(
+            state=self.States.failed, message=_("Cancelled.")
+        )
 
     def enqueue(self) -> Job:
         return self._schedule()
@@ -135,7 +135,7 @@ class MakePostsPrivate(Task):
     @classmethod
     def _step(cls, task_id: int) -> None:
         task = cls.objects.filter(pk=task_id).first()
-        if not task or task.state not in [cls.States.pending, cls.States.started]:
+        if not task or task.state not in cls.ACTIVE:
             return
         task.state = cls.States.started
         activate_language_for_user(task.user)
@@ -159,9 +159,7 @@ class MakePostsPrivate(Task):
         """Returns False when the task was stopped meanwhile."""
         return bool(
             type(self)
-            .objects.filter(
-                pk=self.pk, state__in=[self.States.pending, self.States.started]
-            )
+            .objects.filter(pk=self.pk, state__in=self.ACTIVE)
             .update(
                 state=self.state,
                 metadata=self.metadata,
@@ -273,8 +271,7 @@ class MakePostsPrivate(Task):
                 .exclude(state__in=_GONE)
                 .aggregate(Max("published"))["published__max"]
             )
-            # a newer post keeps the piece public; the posts phase narrows
-            # its older ones
+            # the posts phase narrows its older posts
             if (newest or root.created_time) >= self.cutoff:
                 continue
             went_private, narrowed = root.make_private(batch=True)
@@ -315,16 +312,13 @@ class MakePostsPrivate(Task):
             return False
         meta["cursor"] = batch[-1]
         meta["processed"] += len(batch)
-        piece_ids = PiecePost.objects.filter(post_id__in=batch).values_list(
-            "piece_id", flat=True
-        )
         # a comment or rating keeps its link to an older post of its mark
-        roots = {p.private_root() for p in Piece.objects.filter(pk__in=set(piece_ids))}
+        roots = {p.private_root() for p in Piece.objects.filter(posts__in=batch)}
         kept = {
             r.latest_post_id for r in roots if r.visibility != VisibilityType.Private
         }
         attempt = {pk for pk in batch if pk not in kept}
-        narrowed = narrow_posts(self.user.identity.pk, attempt, reindex=False)
+        narrowed = Takahe.make_posts_private(attempt, self.user.identity.pk)
         self._count(attempt, narrowed)
         return True
 

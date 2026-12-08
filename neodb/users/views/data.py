@@ -413,10 +413,7 @@ def data(request):
 
 
 def _make_private_context(user: User) -> dict:
-    return {
-        "make_private_task": MakePostsPrivate.latest_task(user),
-        "make_private_running": MakePostsPrivate.running(user),
-    }
+    return {"make_private_task": MakePostsPrivate.latest_task(user)}
 
 
 def _make_private_section(request: AuthedHttpRequest) -> HttpResponse:
@@ -495,7 +492,9 @@ def user_task_status(request, task_type: str):
         return render(
             request, "users/user_task_status.html", {"task": task, "compact": True}
         )
-    if task_cls is MakePostsPrivate and not MakePostsPrivate.running(request.user):
+    if task_cls is MakePostsPrivate and not (
+        isinstance(task, MakePostsPrivate) and task.is_running
+    ):
         # finished or stopped: bring the form back in place of the stop button
         response = _make_private_section(request)
         response["HX-Retarget"] = "#make-private-section"

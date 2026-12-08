@@ -1,8 +1,6 @@
 {% load i18n %}
 {% if post.visibility == 3 %}
-  {% if submitted %}
-    <span>{% trans "Made private" %}</span>
-  {% endif %}
+  <span>{% trans "Made private" %}</span>
 {% else %}
   <span hx-target="this" hx-swap="outerHTML">
     {% if submitted %}

@@ -1328,9 +1328,9 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
     ) -> tuple[bool, list[int]]:
         """Narrow this piece and every post it made to the owner, without
         posting again: takahe retracts the posts from other servers. Returns
-        whether the pieces went private, and the ids of the posts narrowed.
-        With batch, the caller updates the index and webhooks for many
-        pieces."""
+        whether anything changed, and the ids of the posts narrowed; False
+        while a latest post being sent keeps the pieces public. With batch,
+        the caller updates the index and webhooks for many pieces."""
         if not self.local:
             raise ValueError(f"{self} is not local")
         post_ids = self.private_post_ids()
@@ -1477,7 +1477,6 @@ def reindex_loose_posts(post_ids: list[int]) -> bool:
     if not loose:
         return True
     try:
-        # replace_docs logs and counts a refused write instead of raising
         return JournalIndex.instance().replace_posts(Takahe.get_posts(loose))
     except Exception as e:
         logger.error(f"Indexing posts {loose} error {e}")

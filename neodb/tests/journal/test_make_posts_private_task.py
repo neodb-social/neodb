@@ -11,7 +11,7 @@ from journal.models import Collection, Mark, PiecePost, Review, ShelfType
 from journal.search import JournalIndex
 from takahe.models import Post
 from takahe.utils import Takahe
-from tests.conftest import FakeQueue
+from tests.conftest import FakeQueue, latest_post, mark_member, settle_posts
 from users.models import User
 
 pytestmark = pytest.mark.django_db(databases="__all__")
@@ -24,11 +24,12 @@ def _age(post: Post | None) -> None:
     Post.objects.filter(pk=post.pk).update(published=timezone.now() - OLD)
 
 
-def _settle(identity_pk: int) -> None:
-    """Stator does not run in tests; finish what it would do."""
-    Post.objects.filter(author_id=identity_pk).exclude(
-        state__in=["deleted", "deleted_fanned_out"]
-    ).update(state="fanned_out")
+def _old_post(user: User, content: str = "old") -> Post:
+    post = Takahe.post(user.identity.pk, content, Takahe.Visibilities.public)
+    assert post
+    _age(post)
+    settle_posts(user.identity.pk)
+    return post
 
 
 def _steps(queue: FakeQueue) -> list[tuple]:
@@ -37,7 +38,7 @@ def _steps(queue: FakeQueue) -> list[tuple]:
 
 def _run(task: MakePostsPrivate) -> MakePostsPrivate:
     for _ in range(50):
-        _settle(task.user.identity.pk)
+        settle_posts(task.user.identity.pk)
         MakePostsPrivate._step(task.pk)
         task.refresh_from_db()
         if task.state != MakePostsPrivate.States.started:
@@ -64,23 +65,21 @@ def test_older_posts_go_private_and_newer_pieces_keep_theirs(user, book, fake_qu
     Review.objects.filter(pk=review.pk).update(created_time=timezone.now() - OLD)
     mark = Mark(identity, book)
     mark.update(ShelfType.WISHLIST, "want it", None, [], 0)
-    wished = mark.shelfmember.latest_post if mark.shelfmember else None
+    wished = latest_post(mark_member(user, book))
     _age(wished)
     Mark(identity, book).update(ShelfType.COMPLETE, "read it", None, [], 0)
-    member = Mark(identity, book).shelfmember
-    assert member
-    completed = member.latest_post
-    assert wished and completed and wished.pk != completed.pk
+    member = mark_member(user, book)
+    completed = latest_post(member)
+    assert wished.pk != completed.pk
     collection = Collection.objects.create(owner=identity, title="Imported")
     # like an imported piece, which never posted
     PiecePost.objects.filter(piece=collection).delete()
     Collection.objects.filter(pk=collection.pk).update(
         created_time=timezone.now() - OLD
     )
-    old_post = Takahe.post(identity.pk, "old", Takahe.Visibilities.public)
+    old_post = _old_post(user)
     new_post = Takahe.post(identity.pk, "new", Takahe.Visibilities.public)
-    _age(old_post)
-    assert old_post and new_post
+    assert new_post
 
     task = _run(MakePostsPrivate.start(user, "1y"))
 
@@ -109,13 +108,11 @@ def test_older_posts_go_private_and_newer_pieces_keep_theirs(user, book, fake_qu
 def test_an_unchanged_comment_does_not_keep_an_old_post(user, book, fake_queue):
     mark = Mark(user.identity, book)
     mark.update(ShelfType.WISHLIST, "same words", 6, [], 0)
-    wished = mark.shelfmember.latest_post if mark.shelfmember else None
+    wished = latest_post(mark_member(user, book))
     _age(wished)
     Mark(user.identity, book).update(ShelfType.COMPLETE, "same words", 6, [], 0)
-    member = Mark(user.identity, book).shelfmember
-    assert member and wished
-    completed = member.latest_post
-    assert completed and completed.pk != wished.pk
+    completed = latest_post(mark_member(user, book))
+    assert completed.pk != wished.pk
 
     _run(MakePostsPrivate.start(user, "1y"))
 
@@ -129,8 +126,7 @@ def test_refused_index_writes_are_retried(user, fake_queue, monkeypatch):
     )
     assert review
     _age(review.latest_post)
-    loose = Takahe.post(user.identity.pk, "loose", Takahe.Visibilities.public)
-    _age(loose)
+    loose = _old_post(user, "loose")
     calls: list[tuple] = []
     replace_docs = JournalIndex.replace_docs
 
@@ -183,15 +179,11 @@ def test_all_posts_includes_recent_ones(user, book, fake_queue):
     assert not Post.objects.filter(author_id=user.identity.pk).exclude(
         visibility=Takahe.Visibilities.mentioned
     )
-    member = Mark(user.identity, book).shelfmember
-    assert member and member.visibility == 2
+    assert mark_member(user, book).visibility == 2
 
 
 def test_next_step_waits_for_the_retraction(user, fake_queue):
-    post = Takahe.post(user.identity.pk, "old", Takahe.Visibilities.public)
-    assert post
-    _age(post)
-    _settle(user.identity.pk)
+    post = _old_post(user)
     task = MakePostsPrivate.start(user, "1y")
     MakePostsPrivate._step(task.pk)
     MakePostsPrivate._step(task.pk)
@@ -209,10 +201,7 @@ def test_next_step_waits_for_the_retraction(user, fake_queue):
 
 
 def test_stopped_task_does_no_more_work(user, fake_queue):
-    post = Takahe.post(user.identity.pk, "old", Takahe.Visibilities.public)
-    assert post
-    _age(post)
-    _settle(user.identity.pk)
+    post = _old_post(user)
     task = MakePostsPrivate.start(user, "1y")
     task.stop()
 
@@ -226,9 +215,7 @@ def test_stopped_task_does_no_more_work(user, fake_queue):
 
 
 def test_a_post_still_being_sent_is_reported(user, fake_queue):
-    post = Takahe.post(user.identity.pk, "old", Takahe.Visibilities.public)
-    assert post
-    _age(post)
+    post = _old_post(user)
     task = MakePostsPrivate.start(user, "1y")
     Post.objects.filter(pk=post.pk).update(state="new")
     MakePostsPrivate._step(task.pk)

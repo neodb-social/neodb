@@ -38,6 +38,15 @@ def _narrow(post: Post) -> Post:
 
 
 @pytest.fixture
+def quiet_mq(monkeypatch):
+    """An edit enqueues a NeoDB job, which these tests do not run."""
+    monkeypatch.setattr(
+        "django.conf.settings.NEODB_MQ",
+        type("Queue", (), {"enqueue": lambda self, *a, **kw: None})(),
+    )
+
+
+@pytest.fixture
 def follower(remote_identity, identity):
     Follow.objects.create(
         source=remote_identity, target=identity, state=str(FollowStates.accepted)
@@ -58,7 +67,7 @@ def test_retraction_reaches_old_audience_with_signed_tombstone(
     post.mentions.add(remote_identity2)
     post = _narrow(post)
 
-    assert PostStates.handle_made_private(post) == PostStates.retracted
+    assert PostStates.handle_made_private(post) == PostStates.edited_fanned_out
 
     fan_outs = FanOut.objects.filter(subject_post=post, type="post_deleted")
     assert {f.identity_id for f in fan_outs} == {follower.pk, remote_identity2.pk}
@@ -98,16 +107,21 @@ def test_retraction_waits_for_a_delivery_in_flight(identity, follower, config_sy
         state="new",
         state_locked_until=timezone.now() + timedelta(minutes=5),
     )
+    unclaimed = FanOut.objects.create(
+        identity=follower, type="post_edited", subject_post=post, state="new"
+    )
     post = _narrow(post)
 
     assert PostStates.handle_made_private(post) is None
 
     sending.refresh_from_db()
+    unclaimed.refresh_from_db()
     assert sending.state == str(FanOutStates.new)
+    assert unclaimed.state == str(FanOutStates.skipped)
     assert not FanOut.objects.filter(subject_post=post, type="post_deleted").exists()
 
     FanOut.objects.filter(pk=sending.pk).update(state="sent", state_locked_until=None)
-    assert PostStates.handle_made_private(post) == PostStates.retracted
+    assert PostStates.handle_made_private(post) == PostStates.edited_fanned_out
     assert FanOut.objects.filter(subject_post=post, type="post_deleted").exists()
 
 
@@ -208,7 +222,7 @@ def test_stator_runs_retraction(identity, follower, stator):
     post = _narrow(_public_post(identity))
     stator.run_single_cycle()
     post.refresh_from_db()
-    assert post.state == str(PostStates.retracted)
+    assert post.state == str(PostStates.edited_fanned_out)
     assert post.visibility == Post.Visibilities.mentioned
     assert FanOut.objects.filter(subject_post=post, type="post_deleted").exists()
 
@@ -232,77 +246,9 @@ def test_streaming_delete_is_routed_as_public_and_spares_author(
 
 
 @pytest.mark.django_db
-def test_edit_keeps_pending_retraction(identity, config_system, monkeypatch):
-    monkeypatch.setattr(
-        "django.conf.settings.NEODB_MQ",
-        type("Queue", (), {"enqueue": lambda self, *a, **kw: None})(),
-    )
-    post = _narrow(_public_post(identity))
-
-    post.edit_local(content="Edited")
-
-    post.refresh_from_db()
-    assert post.state == str(PostStates.made_private)
-    assert "Edited" in post.content
-
-
-@pytest.mark.django_db
-def test_edit_adds_no_one_to_a_narrowed_post(
-    identity, remote_identity, config_system, monkeypatch
-):
-    monkeypatch.setattr(
-        "django.conf.settings.NEODB_MQ",
-        type("Queue", (), {"enqueue": lambda self, *a, **kw: None})(),
-    )
-    post = _narrow(_public_post(identity))
-    Post.objects.filter(pk=post.pk).update(state=str(PostStates.retracted))
-    post.refresh_from_db()
-
-    post.edit_local(content="Hello @test@remote.test")
-
-    assert not post.mentions.exists()
-    shared = _public_post(identity)
-    shared.edit_local(content="Hello @test@remote.test")
-    assert list(shared.mentions.all()) == [remote_identity]
-
-
-@pytest.mark.django_db
-def test_edit_after_retraction_reaches_no_parent_author(
-    identity, remote_identity, config_system, monkeypatch
-):
-    monkeypatch.setattr(
-        "django.conf.settings.NEODB_MQ",
-        type("Queue", (), {"enqueue": lambda self, *a, **kw: None})(),
-    )
-    parent = Post.objects.create(
-        content="<p>Parent</p>",
-        author=remote_identity,
-        local=False,
-        object_uri="https://remote.test/posts/1/",
-    )
-    reply = Post.create_local(
-        author=identity, content="Reply", visibility=0, reply_to=parent
-    )
-    Post.objects.filter(pk=reply.pk).update(state=str(PostStates.fanned_out))
-    reply = _narrow(reply)
-    reply.transition_perform(PostStates.handle_made_private(reply))
-    reply.refresh_from_db()
-    assert remote_identity in reply.get_targets()
-
-    reply.edit_local(content="Edited")
-
-    reply.refresh_from_db()
-    assert reply.state == str(PostStates.retracted)
-
-
-@pytest.mark.django_db
 def test_edit_of_a_copy_loaded_before_narrowing_keeps_it(
-    identity, config_system, monkeypatch
+    identity, config_system, quiet_mq
 ):
-    monkeypatch.setattr(
-        "django.conf.settings.NEODB_MQ",
-        type("Queue", (), {"enqueue": lambda self, *a, **kw: None})(),
-    )
     stale = _public_post(identity)
     _narrow(stale)
 
@@ -316,12 +262,8 @@ def test_edit_of_a_copy_loaded_before_narrowing_keeps_it(
 
 @pytest.mark.django_db
 def test_api_delete_sends_pending_retraction_first(
-    identity, follower, config_system, monkeypatch
+    identity, follower, config_system, quiet_mq
 ):
-    monkeypatch.setattr(
-        "django.conf.settings.NEODB_MQ",
-        type("Queue", (), {"enqueue": lambda self, *a, **kw: None})(),
-    )
     post = _narrow(_public_post(identity))
     FanOut.objects.create(
         identity=follower,

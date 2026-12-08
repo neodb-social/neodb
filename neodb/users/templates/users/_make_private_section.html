@@ -1,6 +1,6 @@
 {% load i18n %}
-{% if make_private_running %}
-  {% include "users/user_task_status.html" with task=make_private_running %}
+{% if make_private_task.is_running %}
+  {% include "users/user_task_status.html" with task=make_private_task %}
   <button type="button"
           hx-post="{% url 'users:make_posts_private_stop' %}"
           hx-target="#make-private-section"

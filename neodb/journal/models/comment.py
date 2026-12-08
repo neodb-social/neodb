@@ -12,7 +12,7 @@ from catalog.models import Item
 from takahe.utils import Takahe
 from users.models import APIdentity
 
-from .common import Content
+from .common import Content, Piece
 from .rating import Rating
 from .renderers import render_post_with_macro, render_spoiler_text, render_text
 from .shelf import ShelfManager, ShelfType
@@ -174,7 +174,7 @@ class Comment(Content):
 
         return ShelfMember.objects.filter(owner=self.owner, item=self.item).first()
 
-    def private_root(self):
+    def private_root(self) -> Piece:
         return self.sibling_shelfmember or self
 
     def update_index(self):
