@@ -1526,12 +1526,13 @@ def prefetch_latest_posts(pieces: Sequence["Piece"]) -> None:
 def pick_post_piece(pieces: list["Piece"]) -> "Piece | None":
     """The piece a post stands for when several are linked to it: a mark post
     also carries the mark's comment and rating, a BookWyrm review post its
-    rating."""
-    from journal.models import Review, ShelfMember
+    rating. An older mark post that a shelf change left with the comment and
+    a visit stands for the visit, as it does with the visit alone."""
+    from journal.models import Checkin, Review, ShelfMember
 
     if len(pieces) == 1:
         return pieces[0]
-    for cls in (ShelfMember, Review):
+    for cls in (ShelfMember, Review, Checkin):
         piece = next((p for p in pieces if p.__class__ == cls), None)
         if piece:
             return piece

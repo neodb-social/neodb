@@ -591,16 +591,11 @@ class ShelfMember(ListMember):
 
     @property
     def embedded_checkin(self) -> "Checkin | None":
-        """The visit that the post of this mark tells about: the latest one
+        """The visit that the post of this mark tells about: the current one
         with the same visibility, never for a wish."""
         from .checkin import Checkin  # checkin.py imports this module
 
-        if self.shelf_type == ShelfType.WISHLIST:
-            return None
-        checkin = Checkin.current_for(self)
-        if checkin and checkin.visibility == self.visibility and checkin.place:
-            return checkin
-        return None
+        return Checkin.embedded_for(self)
 
     def to_indexable_doc(self) -> dict[str, Any]:
         from .tag import Tag

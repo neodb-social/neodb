@@ -16,6 +16,7 @@ from journal.models import (
 )
 from journal.models.checkin import UNCHANGED
 from journal.models.utils import cleanup_deleted_post, reset_journal_visibility_for_user
+from journal.search import JournalIndex
 from takahe.models import Post
 from takahe.utils import Takahe
 from tests.conftest import mark_member, settle_posts
@@ -291,6 +292,70 @@ def test_wish_and_place_items_take_no_place(user, movie, amc, rex):
     Mark(user.identity, movie).update(ShelfType.WISHLIST, "", None, [], 0, place=amc)
     Mark(user.identity, rex).update(ShelfType.COMPLETE, "", None, [], 0, place=amc)
     assert not Checkin.objects.exists()
+
+
+def test_a_wish_has_no_current_visit(user, movie, amc):
+    Mark(user.identity, movie).update(
+        ShelfType.COMPLETE, "great", None, [], 0, place=amc
+    )
+    old_post = mark_member(user, movie).latest_post
+    assert old_post
+    Mark(user.identity, movie).update(ShelfType.WISHLIST, "great", None, [], 0)
+    member = mark_member(user, movie)
+    checkin = Checkin.objects.get(source_id=member.pk)
+    assert checkin.past_visit
+    # (a) the wish is not "at" the place, for anyone
+    assert Checkin.current_for(member) is None
+    assert Checkin.shown_for(member, user) is None
+    assert Checkin.shown_for(mark_member(user, movie), None) is None
+    assert "Checkin" not in _types(member.latest_post)  # type: ignore
+    # the post of the complete mark still tells the visit
+    assert "Checkin" in _types(old_post)
+    # (b) the visit has a doc of its own, keyed by that post, which a
+    # rebuild from the post gives again
+    doc = JournalIndex.piece_to_doc(checkin)
+    assert doc["id"] == str(old_post.pk)
+    assert doc["piece_id"] == [checkin.pk]
+    assert doc["item_id"] == [amc.pk, movie.pk]
+    assert JournalIndex.post_to_doc(Post.objects.get(pk=old_post.pk)) == doc
+    assert member.to_indexable_doc()["item_id"] == [movie.pk]
+    # back to complete starts a new finish, with no place yet
+    Mark(user.identity, movie).update(ShelfType.COMPLETE, "great", None, [], 0)
+    assert Checkin.current_for(mark_member(user, movie)) is None
+
+
+def test_a_private_wish_narrows_its_visits(user, movie, amc):
+    Mark(user.identity, movie).update(ShelfType.COMPLETE, "", None, [], 0, place=amc)
+    fragment = reverse("catalog:checkins", args=["place", amc.uuid])
+    assert "Dune" in Client().get(fragment).content.decode()
+    # (c) one save from a public complete mark to a private wish
+    Mark(user.identity, movie).update(ShelfType.WISHLIST, "", None, [], 2)
+    checkin = Checkin.objects.get(source__isnull=False)
+    assert checkin.past_visit and checkin.visibility == 2
+    assert "Dune" not in Client().get(fragment).content.decode()
+    assert JournalIndex.piece_to_doc(checkin)["visibility"] == 2
+
+
+def test_a_past_visit_is_never_wider_than_its_mark(user, movie, amc):
+    Mark(user.identity, movie).update(ShelfType.COMPLETE, "", None, [], 0, place=amc)
+    Mark(user.identity, movie).update(ShelfType.COMPLETE, "", None, [], 0, again=True)
+    past = Checkin.objects.get(source__isnull=False)
+    assert past.past_visit and past.visibility == 0
+    Mark(user.identity, movie).update(ShelfType.COMPLETE, "", None, [], 1)
+    assert Checkin.objects.get(pk=past.pk).visibility == 1
+    Mark(user.identity, movie).update(ShelfType.COMPLETE, "", None, [], 2)
+    assert Checkin.objects.get(pk=past.pk).visibility == 2
+    # and it does not follow a wider mark again
+    Mark(user.identity, movie).update(ShelfType.COMPLETE, "", None, [], 0)
+    assert Checkin.objects.get(pk=past.pk).visibility == 2
+    review_place = Exhibition.objects.create(
+        localized_title=[{"lang": "en", "text": "Show"}]
+    )
+    Review.update_item_review(review_place, user.identity, "T", "B", 0, place=amc)
+    review = Review.objects.get(owner=user.identity)
+    Checkin.objects.filter(source_id=review.pk).update(past_visit=True)
+    Review.update_item_review(review_place, user.identity, "T", "B", 2)
+    assert Checkin.objects.get(source_id=review.pk).visibility == 2
 
 
 def test_unmark_removes_the_visits(user, movie, amc, rex):

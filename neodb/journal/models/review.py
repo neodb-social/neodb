@@ -137,10 +137,7 @@ class Review(Content):
     def embedded_checkin(self) -> Checkin | None:
         """The visit that the post of this review tells about, when it has
         the same visibility."""
-        checkin = Checkin.current_for(self)
-        if checkin and checkin.visibility == self.visibility and checkin.place:
-            return checkin
-        return None
+        return Checkin.embedded_for(self)
 
     def sync_to_timeline(self, update_mode: int = 0):
         post = super().sync_to_timeline(update_mode)

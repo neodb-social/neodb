@@ -788,9 +788,14 @@ class Mark:
         )
         self._update_rating(rating_grade, normalized_visibility, last_visibility)
         self._update_log_entry(log_entry)
-        if shelf_type != ShelfType.WISHLIST and publish:
-            shelfmember = self.shelfmember
-            assert shelfmember is not None
+        shelfmember = self.shelfmember
+        assert shelfmember is not None
+        if shelf_type == ShelfType.WISHLIST:
+            # a wish tells of no visit: any visit so far is a past one
+            Checkin.update_for_source(
+                shelfmember, UNCHANGED, None, last_visibility, new_visit=True
+            )
+        elif publish:
             latest = shelfmember.latest_post_id
             Checkin.update_for_source(
                 shelfmember,

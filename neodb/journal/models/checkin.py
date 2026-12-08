@@ -138,6 +138,30 @@ class Checkin(PostMediaMixin, Content):
         source = self.source_piece
         return source is not None and source.visibility == self.visibility
 
+    def told_by(self, source: Piece) -> bool:
+        """Whether the current post and the doc of ``source`` tell about this
+        visit: the current one with the same visibility, never for a wish."""
+        if self.past_visit or self.visibility != source.visibility or not self.place:
+            return False
+        return not (
+            isinstance(source, ShelfMember) and source.shelf_type == ShelfType.WISHLIST
+        )
+
+    @classmethod
+    def embedded_for(cls, source: Piece) -> "Checkin | None":
+        """The visit that the current post and the doc of ``source`` tell."""
+        if isinstance(source, ShelfMember) and source.shelf_type == ShelfType.WISHLIST:
+            return None
+        checkin = cls.current_for(source)
+        return checkin if checkin and checkin.told_by(source) else None
+
+    @property
+    def in_source_doc(self) -> bool:
+        """Whether the doc of the source holds this visit; a past visit has a
+        doc of its own, keyed by the older post that tells about it."""
+        source = self.source_piece
+        return source is not None and self.told_by(source)
+
     def private_root(self) -> Piece:
         source = self.source_piece
         return source if source is not None and self.embedded else self
@@ -213,7 +237,7 @@ class Checkin(PostMediaMixin, Content):
         super().delete_from_timeline()
 
     def update_index(self):
-        source = self.source_piece if self.embedded else None
+        source = self.source_piece if self.in_source_doc else None
         if source is None:
             super().update_index()
             return
@@ -377,6 +401,8 @@ class Checkin(PostMediaMixin, Content):
                 checkin.delete()
             elif source and source.latest_post_id == post.pk:
                 cls.objects.filter(pk=checkin.pk).update(past_visit=True)
+                checkin.past_visit = True
+                checkin.update_index()
 
     @staticmethod
     def _source_in_post(
@@ -448,7 +474,7 @@ class Checkin(PostMediaMixin, Content):
         return params
 
     def to_indexable_doc(self) -> dict[str, Any]:
-        if self.embedded:
+        if self.in_source_doc:
             return {}
         items = [self.item]
         if self.related_item:
@@ -604,6 +630,35 @@ class Checkin(PostMediaMixin, Content):
         return getattr(source, SHOWN_CHECKIN_ATTR)
 
     @classmethod
+    def _settle_past_visits(cls, source: Piece, new_visit: bool) -> "Checkin | None":
+        """Make the visits of ``source`` past ones, except its current visit
+        unless ``new_visit``, and make any past visit wider than ``source`` as
+        narrow as it. Returns the current visit, read with one query."""
+        linked = list(cls.objects.filter(source_id=source.pk).order_by("-pk"))
+        current = None
+        if not new_visit:
+            current = next((c for c in linked if not c.past_visit), None)
+        demoted = [c for c in linked if not c.past_visit and c is not current]
+        narrowed = [
+            c for c in linked if c is not current and c.visibility < source.visibility
+        ]
+        if demoted:
+            cls.objects.filter(pk__in=[c.pk for c in demoted]).update(past_visit=True)
+            for c in demoted:
+                c.past_visit = True
+        if narrowed:
+            # as reset_journal_visibility_for_user: never wider than its source
+            cls.objects.filter(pk__in=[c.pk for c in narrowed]).update(
+                visibility=source.visibility
+            )
+            for c in narrowed:
+                c.visibility = source.visibility
+        for c in {c.pk: c for c in demoted + narrowed}.values():
+            c.__dict__["source_piece"] = source
+            c.update_index()
+        return current
+
+    @classmethod
     def update_for_source(
         cls,
         source: "ShelfMember | Review",
@@ -617,12 +672,13 @@ class Checkin(PostMediaMixin, Content):
 
         ``place`` UNCHANGED keeps the current visit and None removes it.
         ``new_visit`` starts one more finish: the visits so far become past
-        visits, which stay as they are. Without ``place_private``, a visit more private
-        than its source stays so, and any other follows the source.
-        ``rerendered`` holds the post that the coming sync renders again.
+        visits, which stay as they are, but never wider than the source.
+        Without ``place_private``, a visit more private than its source stays
+        so, and any other follows the source. ``rerendered`` holds the post
+        that the coming sync renders again.
         """
         if isinstance(source.item, Place):
-            # a mark of a place is not at another place
+            # a mark of a place is not at another place, so it has no visits
             return None
         if (
             place is not UNCHANGED
@@ -630,13 +686,9 @@ class Checkin(PostMediaMixin, Content):
             and not isinstance(place, Place)
         ):
             raise ValueError(_("Only a place can have check-ins."))
-        if new_visit:
-            cls.objects.filter(source_id=source.pk, past_visit=False).update(
-                past_visit=True
-            )
-            if place is UNCHANGED:
-                return None
-        current = None if new_visit else cls.current_for(source)
+        current = cls._settle_past_visits(source, new_visit)
+        if new_visit and place is UNCHANGED:
+            return None
         if place is UNCHANGED:
             if current is None or current.place is None:
                 return current
