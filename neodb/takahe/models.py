@@ -1361,6 +1361,9 @@ class Post(models.Model):
     boosted_by_current_user = None
     # whether the viewer pinned it, when a list loaded it for all its posts
     pinned_by_current_user: bool | None = None
+    # the catalog place that the location of a plain Note of a peer names,
+    # when a list resolved it for all its posts (journal prefetch)
+    note_place: Any = None
     # going and maybe counts, and the viewer's answer, of an Event post
     rsvp_summary: dict[str, Any] | None = None
     # replies loaded with the post for a nested thread view
@@ -2008,6 +2011,30 @@ class Post(models.Model):
             return ""
         obj = self.type_data.get("object")
         return _as_text(obj.get("name"))[:500] if isinstance(obj, dict) else ""
+
+    @property
+    def note_locations(self) -> list[dict[str, str]]:
+        """The locations of a plain Note of a peer, as takahe keeps them: of
+        each, its type, id, url and name, as plain text and http URLs."""
+        if (
+            self.local
+            or self.type != self.Types.note
+            or not isinstance(self.type_data, dict)
+        ):
+            return []
+        locations = self.type_data.get("location")
+        if not isinstance(locations, list):
+            return []
+        return [loc for loc in locations if isinstance(loc, dict)]
+
+    @property
+    def note_location_name(self) -> str:
+        """The name of the first named location of a plain Note of a peer."""
+        for loc in self.note_locations:
+            name = loc.get("name")
+            if isinstance(name, str) and name:
+                return name
+        return ""
 
     @property
     def converted_text(self) -> str:

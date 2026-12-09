@@ -248,6 +248,50 @@ def _place_at(url: str, may_fetch: bool) -> Place | None:
     )
 
 
+# what the location of a plain Note of a peer resolved to: a place id, or 0
+_NOTE_PLACE_KEY = "note_place:"
+_NOTE_PLACE_TTL = 3600
+
+
+def resolve_note_places(posts: "list[Post]") -> None:
+    """Sets ``note_place`` of each plain Note of a peer whose location names
+    a place of the catalog by its id or url, as the location of a peer's
+    event does; never fetched, and no row is made. What a location resolved
+    to is kept for _NOTE_PLACE_TTL, so a page of posts costs one cache read
+    and one query for its places."""
+    keys: dict[int, str] = {}
+    for post in posts:
+        if post.__dict__.get("piece") is not None:
+            continue
+        urls = [
+            loc[k]
+            for loc in post.note_locations[:_AP_LOCATIONS]
+            for k in ("id", "url")
+            if isinstance(loc.get(k), str)
+        ]
+        if urls:
+            digest = hashlib.sha256("\n".join(urls).encode()).hexdigest()
+            keys[post.pk] = _NOTE_PLACE_KEY + digest
+    if not keys:
+        return
+    known: dict[str, int] = cache.get_many(list(set(keys.values())))
+    for post in posts:
+        key = keys.get(post.pk)
+        if key is None or key in known:
+            continue
+        place = Event.place_from_ap_location(post.note_locations, may_fetch=False)
+        known[key] = place.pk if place else 0
+        cache.set(key, known[key], _NOTE_PLACE_TTL)
+    place_ids = {pk for pk in known.values() if pk}
+    places = (
+        {p.pk: p for p in Place.objects.filter(pk__in=place_ids)} if place_ids else {}
+    )
+    for post in posts:
+        key = keys.get(post.pk)
+        if key is not None:
+            post.note_place = _live_place(places.get(known.get(key) or 0))
+
+
 def _fetched_once(ref: str, fetch: Callable[[], Item | None]) -> Item | None:
     """The item that ``fetch`` gives for a place or an item that a peer's
     event names, by a ``ref`` that is the same for each URL of it; fetched at

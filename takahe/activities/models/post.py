@@ -199,6 +199,37 @@ def _as_place_address(address: Any) -> str:
     return _as_text(address)
 
 
+# the locations of a plain Note that are kept, and the length of each value
+_NOTE_LOCATIONS = 3
+_NOTE_LOCATION_NAME = 200
+_NOTE_LOCATION_URL = 2048
+
+
+def _note_locations(value: Any) -> list[dict[str, str]]:
+    """The locations of a Note that is not a NeoDB piece, which NeoDB shows
+    under the post: of each, its type, id, url and name, as plain text and
+    http URLs; nothing else of a peer's object is kept."""
+    found: list[dict[str, str]] = []
+    for loc in (value if isinstance(value, list) else [value])[: _NOTE_LOCATIONS * 2]:
+        if not isinstance(loc, dict) or loc.get("type") == "VirtualLocation":
+            continue
+        kept: dict[str, str] = {}
+        if isinstance(loc.get("type"), str):
+            kept["type"] = loc["type"][:50]
+        for key in ("id", "url"):
+            url = _as_http_url(loc.get(key))
+            if url and len(url) <= _NOTE_LOCATION_URL:
+                kept[key] = url
+        name = _as_text(loc.get("name"))[:_NOTE_LOCATION_NAME]
+        if name:
+            kept["name"] = name
+        if kept.keys() - {"type"}:
+            found.append(kept)
+        if len(found) >= _NOTE_LOCATIONS:
+            break
+    return found
+
+
 def _attach_preview_card(post_pk: int, content: str) -> None:
     """
     Extracts the first URL from post HTML content, strips tracking params,
@@ -2194,6 +2225,10 @@ class Post(StatorModel):
                 # metadata, while presenting the object as a normal status to
                 # Mastodon clients.
                 post.type_data = {"object": data}
+            elif post.type == cls.Types.note and (
+                locations := _note_locations(data.get("location"))
+            ):
+                post.type_data = {"location": locations}
             else:
                 post.type_data = None
             if post.type in cls.CONVERTED_TYPES:

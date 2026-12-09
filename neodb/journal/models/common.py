@@ -1600,6 +1600,9 @@ def prefetch_pieces_for_posts(
         item_id = getattr(piece, "item_id", None) if piece else None
         if item_id:
             item_ids.add(item_id)
+    from journal.models.event import resolve_note_places
+
+    resolve_note_places(posts)
     # Batch-fetch items
     items_by_id = {i.pk: i for i in Item.objects.filter(pk__in=item_ids)}
     for post, piece in zip(posts, all_pieces):
