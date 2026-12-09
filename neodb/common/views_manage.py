@@ -92,6 +92,7 @@ ENV_VARS_WITH_SITE_SETTING: dict[str, str] = {
     "TVDB_API_KEY": "tvdb_api_key",
     "NEODB_NOMINATIM_URL": "nominatim_url",
     "NEODB_PHOTON_URL": "photon_url",
+    "NEODB_CONSTELLATION_URL": "constellation_url",
     "STEAM_API_KEY": "steam_api_key",
     "DEEPL_API_KEY": "deepl_api_key",
     "LT_API_URL": "lt_api_url",
@@ -1121,6 +1122,14 @@ class APIKeysSettings(SiteConfigSettingsPage):
                 "places. Place search is disabled when empty."
             ),
         },
+        "constellation_url": {
+            "title": _("Constellation URL"),
+            "help_text": _(
+                "Base URL of the Constellation backlink index that counts the "
+                "answers to a public event from other ATProto apps. The count "
+                "is not shown when empty."
+            ),
+        },
         "steam_api_key": {
             "title": _("Steam API key"),
             "help_text": _(
@@ -1177,6 +1186,7 @@ class APIKeysSettings(SiteConfigSettingsPage):
             "tvdb_api_key",
             "nominatim_url",
             "photon_url",
+            "constellation_url",
             "steam_api_key",
         ],
         _("Translation"): [

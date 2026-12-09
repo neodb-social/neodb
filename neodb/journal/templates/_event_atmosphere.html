@@ -1,0 +1,9 @@
+{% load i18n %}
+{% if count %}
+  <p class="event-atmosphere">
+    <i class="fa-brands fa-bluesky"></i>
+    <a href="{{ uri }}" title="{% trans 'ATProto record' %}">
+      {% blocktrans count counter=count %}{{ counter }} answer on the Atmosphere{% plural %}{{ counter }} answers on the Atmosphere{% endblocktrans %}
+    </a>
+  </p>
+{% endif %}

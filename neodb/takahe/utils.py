@@ -4,6 +4,7 @@ import mimetypes
 import re
 from collections.abc import Iterable
 from datetime import timedelta
+from functools import partial
 from typing import TYPE_CHECKING, Any, TypeVar
 
 import django_rq
@@ -1211,6 +1212,9 @@ class Takahe:
 
     RSVP_ANSWERS = ("going", "maybe", "declined")
     _LIVE_INTERACTION = ["new", "fanned_out"]
+    # in the metadata of an answer: the key and repository of its
+    # community.lexicon.calendar.rsvp record
+    ANSWER_RECORD_KEY = "atproto_rsvp"
 
     @staticmethod
     def event_object(post: Post) -> dict[str, Any]:
@@ -1225,7 +1229,8 @@ class Takahe:
     ) -> PostInteraction | None:
         """Give, change or, with None, take back the answer of a member to
         an event post; the stator sends what a peer is owed. One answer per
-        member and post, changed in place."""
+        member and post, changed in place. The ATProto record of an answer
+        to a local event follows after the commit (queue_answer_record)."""
         if answer is not None and answer not in Takahe.RSVP_ANSWERS:
             raise ValueError(f"Unknown answer {answer}")
         with transaction.atomic(using="takahe"):
@@ -1244,9 +1249,14 @@ class Takahe:
                 .first()
             )
             live = row is not None and row.state in Takahe._LIVE_INTERACTION
+            had_record = row is not None and bool(
+                (row.metadata or {}).get(Takahe.ANSWER_RECORD_KEY)
+            )
             if answer is None:
-                if row is not None and live:
-                    Takahe.update_state(row, "undone")
+                if row is not None and (live or had_record):
+                    if live:
+                        Takahe.update_state(row, "undone")
+                    Takahe._answer_changed(post, identity_pk, had_record)
                 return row
             if row is not None and live and row.value == answer:
                 return row
@@ -1256,7 +1266,43 @@ class Takahe:
             row.published = timezone.now()
             row.save()
             Takahe.update_state(row, "new")
+            Takahe._answer_changed(post, identity_pk, had_record)
             return row
+
+    @staticmethod
+    def _answer_changed(post: Post, identity_pk: int, had_record: bool) -> None:
+        # an event of a peer has no ATProto record to answer
+        if post.local:
+            transaction.on_commit(
+                partial(Takahe.queue_answer_record, post.pk, identity_pk, had_record),
+                using="takahe",
+                robust=True,
+            )
+
+    @staticmethod
+    def queue_answer_record(post_pk: int, identity_pk: int, had_record: bool) -> None:
+        """Have the community.lexicon.calendar.rsvp record of an answer to a
+        local event written, changed or deleted by a job
+        (journal.models.event.sync_answer_record), for a member who
+        publishes records or has one to take back. Never raises: the answer
+        stands without its record."""
+        try:
+            if not had_record:
+                # inline, as mastodon.models imports this module
+                from mastodon.models import BlueskyAccount
+
+                if not BlueskyAccount.objects.filter(
+                    user__identity__pk=identity_pk,
+                    user__preference__bluesky_publish_records=True,
+                ).exists():
+                    return
+            django_rq.get_queue("mastodon").enqueue(
+                "journal.models.event.sync_answer_record", post_pk, identity_pk
+            )
+        except Exception as e:
+            logger.warning(
+                f"queue answer record of {identity_pk} on post {post_pk} error {e}"
+            )
 
     @staticmethod
     def local_rsvps(post_pk: int) -> list[PostInteraction]:

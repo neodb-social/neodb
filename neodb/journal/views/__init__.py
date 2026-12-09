@@ -27,6 +27,7 @@ from .collection import (
 from .common import generate_upload_path, piece_delete, upload_image
 from .event import (
     calendar_link,
+    event_atmosphere,
     event_cancel,
     event_edit,
     event_ics,
@@ -109,6 +110,7 @@ from .wrapped import (
 __all__ = [
     "ArticleFeed",
     "article_edit",
+    "event_atmosphere",
     "event_cancel",
     "event_edit",
     "event_ics",

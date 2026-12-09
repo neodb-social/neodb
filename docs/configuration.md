@@ -283,6 +283,7 @@ The following settings can still be set in `.env` for bootstrap or backward-comp
  - `STEAM_API_KEY`
  - `NEODB_NOMINATIM_URL` - Nominatim service for OpenStreetMap places, default `https://nominatim.openstreetmap.org`; the public instance allows one request per second, see its [usage policy](https://operations.osmfoundation.org/policies/nominatim/)
  - `NEODB_PHOTON_URL` - Photon service for searching OpenStreetMap places, default `https://photon.komoot.io`; set it empty to turn place search off
+ - `NEODB_CONSTELLATION_URL` - [Constellation](https://constellation.microcosm.blue) backlink index that counts the answers to a public event from other ATProto apps, default `https://constellation.microcosm.blue`; set it empty to turn the count off. Only the `at://` URI of the public event record is sent.
 
 ### Scraping providers
  - `NEODB_DOWNLOADER_PROVIDERS`

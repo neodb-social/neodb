@@ -1,9 +1,13 @@
+import hashlib
+import logging
 import secrets
 from datetime import timedelta
 from typing import Any
 
+import httpx
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
+from django.core.cache import cache
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import QuerySet
 from django.core.paginator import Paginator
@@ -17,6 +21,7 @@ from django.views.decorators.http import require_http_methods
 
 from catalog.models import Item, Place
 from catalog.models.place_events import area_venues
+from common.models import SiteConfig
 from common.sentry import record_activity
 from common.utils import AuthedHttpRequest, get_uuid_or_404
 from takahe.utils import Takahe
@@ -25,10 +30,61 @@ from users.models import APIdentity, Preference, User
 from ..forms import EventForm, post_language_initial
 from ..ical import ICAL_MEDIA_TYPE, calendar
 from ..models import Event, q_piece_visible_to_user, zone_of
+from ..models.atproto import RSVP_NSID
 from ..models.attending import calendar_entries, event_entries
 from ..models.common import prefetch_pieces_for_posts
 from ..models.event import ends_bound
 from .article import _parse_tags
+
+logger = logging.getLogger(__name__)
+
+# the count of answers on the Atmosphere is asked for at most this often
+ATMOSPHERE_CACHE_TTL = 900
+ATMOSPHERE_FAILURE_TTL = 300
+ATMOSPHERE_TIMEOUT = 3
+_ATMOSPHERE_KEY = "event_atmosphere:"
+
+
+def constellation_url() -> str:
+    return (SiteConfig.system.constellation_url or "").rstrip("/")
+
+
+def atmosphere_answer_total(uri: str) -> int | None:
+    """How many ``community.lexicon.calendar.rsvp`` records in any
+    repository point at the event record ``uri``, by the Constellation
+    backlink index; None when it is off or does not answer. Only the
+    ``at://`` uri of a public record is sent."""
+    base = constellation_url()
+    if not base:
+        return None
+    key = _ATMOSPHERE_KEY + hashlib.sha256(uri.encode()).hexdigest()
+    cached = cache.get(key)
+    if cached is not None:
+        return cached if cached >= 0 else None
+    total = None
+    try:
+        response = httpx.get(
+            f"{base}/xrpc/blue.microcosm.links.getBacklinksCount",
+            params={"subject": uri, "source": f"{RSVP_NSID}:subject.uri"},
+            headers={
+                "User-Agent": settings.NEODB_USER_AGENT,
+                "Accept": "application/json",
+            },
+            timeout=ATMOSPHERE_TIMEOUT,
+        )
+        response.raise_for_status()
+        value = response.json().get("total")
+        if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+            total = value
+    except Exception as e:
+        logger.warning(f"Constellation count of {uri} error {e}")
+    # a failure is kept too, so that an index that is down does not hold
+    # every page view for the timeout
+    if total is None:
+        cache.set(key, -1, ATMOSPHERE_FAILURE_TTL)
+    else:
+        cache.set(key, total, ATMOSPHERE_CACHE_TTL)
+    return total
 
 
 def default_time_zone(request: HttpRequest) -> str:
@@ -198,7 +254,31 @@ def event_retrieve(request: HttpRequest, event_uuid: str) -> HttpResponse:
             "when": event.when_text(zone),
             "attendees": event.attendees(identity),
             "invited": event.invited(identity),
+            "atmosphere": bool(constellation_url())
+            and event.atproto_record_ref is not None,
         },
+    )
+
+
+@require_http_methods(["GET"])
+def event_atmosphere(request: HttpRequest, event_uuid: str) -> HttpResponse:
+    """The line of the event page that tells how many answered the event
+    with other ATProto apps, loaded after the page; empty without a record,
+    a count or such an answer. Answers of members here with a record are
+    shown on the page already, so they are not counted again."""
+    event = get_object_or_404(
+        Event.objects.select_related("owner"), uid=get_uuid_or_404(event_uuid)
+    )
+    viewer = request.user if isinstance(request.user, User) else None
+    if not event.is_visible_to(viewer):
+        raise PermissionDenied(_("Insufficient permission"))
+    ref = event.atproto_record_ref
+    total = atmosphere_answer_total(ref["uri"]) if ref else None
+    count = max(0, total - event.answer_record_count()) if ref and total else 0
+    return render(
+        request,
+        "_event_atmosphere.html",
+        {"count": count, "uri": ref["uri"] if ref else ""},
     )
 
 

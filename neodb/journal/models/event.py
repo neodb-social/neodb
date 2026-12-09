@@ -6,6 +6,7 @@ of an article is the article.
 """
 
 import hashlib
+import io
 import logging
 import mimetypes
 import re
@@ -17,11 +18,12 @@ from typing import TYPE_CHECKING, Any, Self, TypeGuard
 from urllib.parse import urlparse, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo, available_timezones
 
+import django_rq
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
 from django.core.files.base import File
-from django.db import models
+from django.db import models, transaction
 from django.db.models import ExpressionWrapper, F
 from django.db.models.functions import Coalesce
 from django.urls import reverse
@@ -32,6 +34,7 @@ from django.utils.text import Truncator
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 from markdownify import markdownify as md
+from PIL import Image
 
 from catalog.models import Item, Place
 from catalog.models.place import place_from_ref
@@ -52,8 +55,9 @@ from common.utils import (
     get_file_absolute_url,
     json_ld_dumps,
 )
+from mastodon.models import BlueskyAccount
 from takahe.models import Identity as TakaheIdentity
-from takahe.models import ap_event_status
+from takahe.models import PostInteraction, ap_event_status
 from takahe.utils import Takahe
 from users.models import APIdentity
 
@@ -63,7 +67,15 @@ if TYPE_CHECKING:
     from takahe.models import Post
     from users.models import User
 
-from .article import _normalize_tags
+from .article import _COVER_BLOB_MAX_SIZE, _normalize_tags
+from .atproto import (
+    EVENT_NSID,
+    RSVP_NSID,
+    RSVP_STATUS,
+    build_answer_record,
+    build_answer_rkey,
+    build_event_record,
+)
 from .attachment import Attachment, link_attachments_to_piece
 from .common import Piece, VisibilityType, q_piece_visible_to_user
 from .renderers import cached_body_property, render_md, sanitize_md_images
@@ -78,6 +90,11 @@ PLACE_EVENTS_LIMIT = 200
 RSVP_LIST_LIMIT = 60
 # people an organizer may invite to one event
 INVITEE_LIMIT = 50
+# answer records deleted at most when an event stops being public or goes
+ANSWER_RECORD_CLEANUP_LIMIT = 500
+# event and answer records deleted at most from a repository being unlinked
+# (each of the two), as the unlink request waits for them
+UNLINK_RECORD_LIMIT = 50
 _NO_RSVP: dict[str, Any] = {"going": 0, "maybe": 0, "mine": None, "approval": None}
 # the end of the local start day is at most this long after the start
 _LONGEST_DAY = timedelta(hours=26)
@@ -414,6 +431,8 @@ class Event(Piece):
     _rsvp_summary: dict[str, Any] | None = None
     # the invitees of an event being saved, for its post; None keeps them
     _invitees_when_save: list[APIdentity] | None = None
+    # pixels of the cover read for the ATProto record
+    _atproto_cover_size: tuple[int, int] | None = None
 
     owner = models.ForeignKey(APIdentity, on_delete=models.PROTECT)
     visibility = models.PositiveSmallIntegerField(
@@ -621,6 +640,8 @@ class Event(Piece):
             Takahe.carry_rsvps(
                 post.pk, [a for a in answers if a.identity_id in viewers], notices
             )
+        if update_mode == 1 and self.visibility != VisibilityType.Public:
+            self.drop_answer_records()
         return post
 
     def attendees(
@@ -1186,6 +1207,91 @@ class Event(Piece):
         content = f"##obj##\n{self.when_and_where_text()}\n##obj_link_if_plain##"
         return {"content": content, "obj": self}
 
+    def atproto_document_collections(self) -> set[str]:
+        """A local event has a ``community.lexicon.calendar.event`` record,
+        kept on the path of ``site.standard.document``: a TID key frozen in
+        the metadata with the DID and the cid of the last write."""
+        return {EVENT_NSID} if self.local else set()
+
+    def to_atproto_document(self) -> dict[str, Any] | None:
+        if not self.local or self.visibility != VisibilityType.Public:
+            return None
+        return build_event_record(self)
+
+    def atproto_document_cover_image(self) -> bytes | None:
+        """The cover for the ``media`` of the record, unless it is larger
+        than the blobs of the other records; its size in pixels is kept for
+        ``aspect_ratio``."""
+        self._atproto_cover_size = None
+        if is_missing_cover(self.cover) or not self.cover.name:
+            return None
+        try:
+            f = self.cover.storage.open(self.cover.name, "rb")
+            try:
+                data = f.read()
+            finally:
+                f.close()
+        except Exception as e:
+            logger.warning(f"{self} cover read error {e}")
+            return None
+        if not data or len(data) > _COVER_BLOB_MAX_SIZE:
+            return None
+        try:
+            with Image.open(io.BytesIO(data)) as image:
+                self._atproto_cover_size = image.size
+        except Exception:
+            pass
+        return data
+
+    def atproto_document_with_cover(
+        self, document: dict[str, Any], blob: dict[str, Any]
+    ) -> dict[str, Any]:
+        media: dict[str, Any] = {"content": blob, "role": "header"}
+        size = getattr(self, "_atproto_cover_size", None)
+        if size and size[0] > 0 and size[1] > 0:
+            media["aspect_ratio"] = {"width": size[0], "height": size[1]}
+        return {**document, "media": [media]}
+
+    @property
+    def atproto_record_ref(self) -> dict[str, str] | None:
+        """Strong ref (uri and cid) of the event record in the organizer's
+        repository, which answers point at; None while the event has none:
+        not local, not public, never written, or written to an account that
+        is no longer linked."""
+        uri = self.atproto_document_uri
+        cid = (self.metadata or {}).get("atproto_document_cid")
+        return {"uri": uri, "cid": cid} if uri and cid else None
+
+    def delete_crossposts(self) -> None:
+        super().delete_crossposts()
+        self.drop_answer_records()
+
+    def make_private(
+        self, withdraw_crossposts: bool = False, batch: bool = False
+    ) -> tuple[bool, list[int]]:
+        changed, narrowed = super().make_private(withdraw_crossposts, batch)
+        if changed:
+            self.drop_answer_records()
+        return changed, narrowed
+
+    def drop_answer_records(self) -> None:
+        """Have the answer records that members here published to this event
+        deleted from their repositories."""
+        if self.local and self.pk:
+            drop_answer_records(self.all_post_ids)
+
+    def answer_record_count(self) -> int:
+        """How many answers of members here to this event have a record."""
+        post_ids = self.all_post_ids
+        if not post_ids:
+            return 0
+        return PostInteraction.objects.filter(
+            post_id__in=post_ids,
+            type="rsvp",
+            state__in=Takahe._LIVE_INTERACTION,
+            metadata__has_key=Takahe.ANSWER_RECORD_KEY,
+        ).count()
+
     @classmethod
     def visible_at(
         cls,
@@ -1387,3 +1493,172 @@ class Event(Piece):
             doc["item_class"] = [i.__class__.__name__ for i in items]
             doc["item_title"] = [t for i in items for t in i.to_indexable_titles()]
         return doc
+
+
+def _forget_answer_records(row_pks: list[int]) -> None:
+    with transaction.atomic(using="takahe"):
+        for row in PostInteraction.objects.select_for_update().filter(pk__in=row_pks):
+            metadata = dict(row.metadata or {})
+            if metadata.pop(Takahe.ANSWER_RECORD_KEY, None) is not None:
+                row.metadata = metadata or None
+                row.save(update_fields=["metadata"])
+
+
+def drop_answer_records(post_ids: list[int]) -> None:
+    """Have the answer records of members here to the event posts
+    ``post_ids`` deleted from their repositories, by the job that deletes
+    the records of a piece: once, best effort, at most
+    ANSWER_RECORD_CLEANUP_LIMIT, the newest first. The answers stay. A record
+    in a repository that its member no longer links is left, as no
+    credentials for it remain."""
+    if not post_ids:
+        return
+    rows = list(
+        PostInteraction.objects.filter(
+            post_id__in=post_ids,
+            type="rsvp",
+            metadata__has_key=Takahe.ANSWER_RECORD_KEY,
+        ).order_by("-pk")[:ANSWER_RECORD_CLEANUP_LIMIT]
+    )
+    if not rows:
+        return
+    users = dict(
+        APIdentity.objects.filter(
+            pk__in={r.identity_id for r in rows}, user__isnull=False
+        ).values_list("pk", "user_id")
+    )
+    dids = dict(
+        BlueskyAccount.objects.filter(user_id__in=users.values()).values_list(
+            "user_id", "uid"
+        )
+    )
+    refs: dict[int, set[str]] = {}
+    for row in rows:
+        ref = (row.metadata or {}).get(Takahe.ANSWER_RECORD_KEY)
+        user_pk = users.get(row.identity_id)
+        if (
+            isinstance(ref, dict)
+            and user_pk
+            and ref.get("rkey")
+            and dids.get(user_pk) == ref.get("did")
+        ):
+            refs.setdefault(user_pk, set()).add(ref["rkey"])
+    _forget_answer_records([r.pk for r in rows])
+    queue = django_rq.get_queue("mastodon")
+    for user_pk, rkeys in refs.items():
+        queue.enqueue(
+            Piece._delete_crossposts,
+            user_pk,
+            {},
+            [[RSVP_NSID, rkey] for rkey in sorted(rkeys)],
+        )
+
+
+def sync_answer_record(post_pk: int, identity_pk: int) -> None:
+    """Write, change or delete the ``community.lexicon.calendar.rsvp``
+    record of a member's answer to a local event, in the member's
+    repository; queued by Takahe.set_rsvp. It is written while the event is
+    public and has a record, and the member links an account and publishes
+    records; else a record written before is deleted. A failure is logged:
+    the answer stands without its record."""
+    try:
+        _sync_answer_record(post_pk, identity_pk)
+    except Exception as e:
+        logger.warning(f"answer record of {identity_pk} on post {post_pk} error {e}")
+
+
+def _sync_answer_record(post_pk: int, identity_pk: int) -> None:
+    event = Event.get_by_post_id(post_pk)
+    if event is None or not event.local:
+        return
+    identity = APIdentity.objects.filter(pk=identity_pk, local=True).first()
+    user = identity.user if identity else None
+    account = user.bluesky if user else None
+    publish = bool(user and account and user.preference.bluesky_publish_records)
+    subject = event.atproto_record_ref
+    # the row stays locked while the repository is written, as a piece is
+    # in _sync_bluesky_records, so that two jobs of one answer take turns
+    with transaction.atomic(using="takahe"):
+        row = (
+            PostInteraction.objects.select_for_update()
+            .filter(type="rsvp", identity_id=identity_pk, post_id=post_pk)
+            .order_by("-pk")
+            .first()
+        )
+        if row is None:
+            return
+        metadata = dict(row.metadata or {})
+        ref = metadata.get(Takahe.ANSWER_RECORD_KEY)
+        live = row.state in Takahe._LIVE_INTERACTION and row.value in RSVP_STATUS
+        if live and subject and publish and account:
+            rkey = build_answer_rkey(event, identity_pk)
+            record = build_answer_record(subject, row.value or "", row.published)
+            account.put_record(RSVP_NSID, rkey, record)
+            metadata[Takahe.ANSWER_RECORD_KEY] = {"rkey": rkey, "did": account.uid}
+        elif isinstance(ref, dict):
+            if account and ref.get("rkey") and account.uid == ref.get("did"):
+                account.delete_record(RSVP_NSID, ref["rkey"])
+            metadata.pop(Takahe.ANSWER_RECORD_KEY)
+        else:
+            return
+        row.metadata = metadata or None
+        row.save(update_fields=["metadata"])
+
+
+def drop_records_of_account(account: BlueskyAccount) -> None:
+    """Delete from the repository of an account being unlinked the event
+    records and the answer records written to it, at most
+    UNLINK_RECORD_LIMIT of each, the newest first, and have the answers of
+    others to those events deleted too: none of them could be changed or
+    deleted later. Best effort; runs in the unlink request."""
+    user_pk = account.user.pk if account.user else None
+    did = account.uid
+    if not user_pk or not did:
+        return
+    if BlueskyAccount.objects.filter(user_id=user_pk, uid=did).exists():
+        # the same repository is still linked
+        return
+    identity = APIdentity.objects.filter(user_id=user_pk).first()
+    if identity is None:
+        return
+    events = Event.objects.filter(
+        owner=identity, local=True, metadata__atproto_document_did=did
+    ).order_by("-start_time")[:UNLINK_RECORD_LIMIT]
+    for event in events:
+        try:
+            account.delete_record(EVENT_NSID, event.atproto_document_rkey())
+        except Exception as e:
+            logger.warning(f"{event} unlink record delete error {e}")
+            continue
+        with transaction.atomic():
+            locked = Event.objects.select_for_update().filter(pk=event.pk).first()
+            if locked is not None:
+                for key in (
+                    "atproto_document_rkey",
+                    "atproto_document_did",
+                    "atproto_document_cid",
+                ):
+                    locked.metadata.pop(key, None)
+                locked.save(
+                    update_fields=["metadata"],
+                    post_when_save=False,
+                    index_when_save=False,
+                )
+        event.drop_answer_records()
+    rows = PostInteraction.objects.filter(
+        type="rsvp",
+        identity_id=identity.pk,
+        **{f"metadata__{Takahe.ANSWER_RECORD_KEY}__did": did},
+    ).order_by("-pk")[:UNLINK_RECORD_LIMIT]
+    deleted: list[int] = []
+    for row in rows:
+        ref = (row.metadata or {}).get(Takahe.ANSWER_RECORD_KEY) or {}
+        try:
+            if ref.get("rkey"):
+                account.delete_record(RSVP_NSID, ref["rkey"])
+        except Exception as e:
+            logger.warning(f"answer {row.pk} unlink record delete error {e}")
+            continue
+        deleted.append(row.pk)
+    if deleted:
+        _forget_answer_records(deleted)

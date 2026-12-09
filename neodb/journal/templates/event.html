@@ -86,6 +86,11 @@
           </p>
         {% endif %}
         {% include "_event_attendees.html" %}
+        {% if atmosphere %}
+          <div hx-get="{% url 'journal:event_atmosphere' event.uuid %}"
+               hx-trigger="load delay:0.1s"
+               hx-swap="outerHTML"></div>
+        {% endif %}
         {% if invited %}
           <section class="event-attendees event-invited">
             <h6>

@@ -143,6 +143,9 @@ env = environ.FileAwareEnv(
     # an empty Photon URL turns place search off
     NEODB_NOMINATIM_URL=(str, "https://nominatim.openstreetmap.org"),
     NEODB_PHOTON_URL=(str, "https://photon.komoot.io"),
+    # backlink index of the Atmosphere, for the answers to an event there;
+    # empty turns the count off
+    NEODB_CONSTELLATION_URL=(str, "https://constellation.microcosm.blue"),
     # DeepL
     DEEPL_API_KEY=(str, ""),
     # LibreTranslate
@@ -323,6 +326,7 @@ MAL_API_CLIENT_ID = env("MAL_API_CLIENT_ID")
 TVDB_API_KEY = env("TVDB_API_KEY")
 NOMINATIM_URL = env("NEODB_NOMINATIM_URL").rstrip("/")
 PHOTON_URL = env("NEODB_PHOTON_URL").rstrip("/")
+CONSTELLATION_URL = env("NEODB_CONSTELLATION_URL").rstrip("/")
 DEEPL_API_KEY = env("DEEPL_API_KEY")
 LT_API_URL = env("LT_API_URL").rstrip("/")
 LT_API_KEY = env("LT_API_KEY")

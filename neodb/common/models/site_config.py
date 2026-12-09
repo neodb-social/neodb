@@ -178,6 +178,7 @@ class SiteConfig(models.Model):
         tvdb_api_key: str = ""
         nominatim_url: str = "https://nominatim.openstreetmap.org"
         photon_url: str = "https://photon.komoot.io"
+        constellation_url: str = "https://constellation.microcosm.blue"
 
         # API Keys - Services
         steam_api_key: str = ""
@@ -394,6 +395,9 @@ class SiteConfig(models.Model):
                 settings, "NOMINATIM_URL", "https://nominatim.openstreetmap.org"
             ),
             "photon_url": getattr(settings, "PHOTON_URL", "https://photon.komoot.io"),
+            "constellation_url": getattr(
+                settings, "CONSTELLATION_URL", "https://constellation.microcosm.blue"
+            ),
             # API Keys - Services
             "steam_api_key": getattr(settings, "STEAM_API_KEY", ""),
             "deepl_api_key": getattr(settings, "DEEPL_API_KEY", ""),

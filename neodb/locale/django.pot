@@ -8985,7 +8985,7 @@ msgstr ""
 
 #: users/templates/users/preferences.html:140
 #: users/templates/users/register.html:93
-msgid "Always publish my public marks, reviews and articles as data records to my PDS."
+msgid "Always publish my public marks, reviews, articles and events, and my answers to public events, as data records to my PDS."
 msgstr ""
 
 #: users/templates/users/preferences.html:145
@@ -13411,3 +13411,22 @@ msgstr ""
 #: social/templates/event/event_reminder.html:2
 msgid "organizes an event you responded to, which starts within a day"
 msgstr ""
+
+#: common/views_manage.py:1126
+msgid "Constellation URL"
+msgstr ""
+
+#: common/views_manage.py:1128
+msgid "Base URL of the Constellation backlink index that counts the answers to a public event from other ATProto apps. The count is not shown when empty."
+msgstr ""
+
+#: journal/templates/_event_atmosphere.html:5
+msgid "ATProto record"
+msgstr ""
+
+#: journal/templates/_event_atmosphere.html:6
+#, python-format
+msgid "%(counter)s answer on the Atmosphere"
+msgid_plural "%(counter)s answers on the Atmosphere"
+msgstr[0] ""
+msgstr[1] ""

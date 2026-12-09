@@ -9096,8 +9096,8 @@ msgstr "这种方式可能产生重复帖文，且其他人对新帖的回应、
 
 #: users/templates/users/preferences.html:140
 #: users/templates/users/register.html:93
-msgid "Always publish my public marks, reviews and articles as data records to my PDS."
-msgstr "始终将公开的标记、评论和文章作为数据记录发布到我的个人数据服务器；转发开关仅控制是否发布 Bluesky 时间轴帖文。"
+msgid "Always publish my public marks, reviews, articles and events, and my answers to public events, as data records to my PDS."
+msgstr "始终将公开的标记、评论、文章和活动，以及我对公开活动的回复，作为数据记录发布到我的个人数据服务器；转发开关仅控制是否发布 Bluesky 时间轴帖文。"
 
 #: users/templates/users/preferences.html:145
 msgid "Append tags when posting to timeline"
@@ -13465,3 +13465,21 @@ msgstr "可能参加你的活动 <a href=\"%(event_url)s\">%(event_title)s</a>"
 #: social/templates/event/event_reminder.html:2
 msgid "organizes an event you responded to, which starts within a day"
 msgstr "组织的、你回应过的活动将在一天内开始"
+
+#: common/views_manage.py:1126
+msgid "Constellation URL"
+msgstr "Constellation URL"
+
+#: common/views_manage.py:1128
+msgid "Base URL of the Constellation backlink index that counts the answers to a public event from other ATProto apps. The count is not shown when empty."
+msgstr "Constellation 反向链接索引的基础 URL，用于统计其他 ATProto 应用对公开活动的回复数。留空则不显示该数量。"
+
+#: journal/templates/_event_atmosphere.html:5
+msgid "ATProto record"
+msgstr "ATProto 记录"
+
+#: journal/templates/_event_atmosphere.html:6
+#, python-format
+msgid "%(counter)s answer on the Atmosphere"
+msgid_plural "%(counter)s answers on the Atmosphere"
+msgstr[0] "Atmosphere 上有 %(counter)s 个回复"

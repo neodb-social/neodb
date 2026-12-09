@@ -101,6 +101,11 @@ urlpatterns = [
         name="event_ics",
     ),
     re_path(
+        r"^event/(?P<event_uuid>[A-Za-z0-9]{21,22})/atmosphere$",
+        event_atmosphere,
+        name="event_atmosphere",
+    ),
+    re_path(
         r"^event/place/(?P<place_uuid>[A-Za-z0-9]{21,22})\.ics$",
         place_events_ics,
         name="place_events_ics",
