@@ -33,6 +33,7 @@ from django.conf import settings
 from django.utils.text import Truncator
 
 from catalog.models import IdealIdTypes
+from common.models import SiteConfig
 
 if TYPE_CHECKING:
     from catalog.models import Item
@@ -391,9 +392,10 @@ def build_event_record(event: "Event") -> dict[str, Any]:
     locations = build_event_locations(event)
     if locations:
         record["locations"] = locations
-    record["uris"] = [
-        {"uri": event.absolute_url, "name": settings.SITE_INFO["site_name"]}
-    ]
+    page: dict[str, str] = {"uri": event.absolute_url}
+    if SiteConfig.system.site_name:
+        page["name"] = SiteConfig.system.site_name
+    record["uris"] = [page]
     record["rsvpExpected"] = event.rsvp_enabled
     return record
 

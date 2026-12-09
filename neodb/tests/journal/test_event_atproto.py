@@ -306,7 +306,7 @@ class TestEventRecordBuilder:
             },
         ]
         assert record["uris"] == [
-            {"uri": event.absolute_url, "name": settings.SITE_INFO["site_name"]}
+            {"uri": event.absolute_url, "name": SiteConfig.system.site_name}
         ]
         assert record["rsvpExpected"] is True
         assert "media" not in record
