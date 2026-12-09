@@ -2,7 +2,7 @@
 
 ## Index Management
 
-The journal index holds the searchable marks, reviews, notes, collections, articles, check-ins, events and posts of each user.
+The journal index holds the searchable marks, reviews, notes, collections, articles, check-ins, events and posts of each user. Answers to events (going, maybe, not going) are not in it.
 
 - `neodb-manage journal idx-info`: Show information about the search index
 

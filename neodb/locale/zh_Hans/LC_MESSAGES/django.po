@@ -13286,3 +13286,75 @@ msgstr "移除封面图片"
 #: journal/models/event.py:510
 msgid "The online link must be an http or https URL."
 msgstr "线上链接须为 http 或 https 网址。"
+
+#: social/templates/_event_rsvp.html:14
+#, python-format
+msgid "%(going)s going, %(maybe)s maybe"
+msgstr "%(going)s 人参加，%(maybe)s 人可能参加"
+
+#: social/templates/_event_rsvp.html:16
+#, python-format
+msgid "%(going)s going, %(maybe)s maybe on %(site)s"
+msgstr "%(site)s 上 %(going)s 人参加，%(maybe)s 人可能参加"
+
+#: journal/forms.py:309
+msgid "Allow people to RSVP"
+msgstr "允许他人报名"
+
+#: journal/templates/event.html:136
+#, python-format
+msgid "And %(more)s more."
+msgstr "还有 %(more)s 人。"
+
+#: journal/models/event.py:535 social/templates/_event_rsvp.html:27
+msgid "Going"
+msgstr "参加"
+
+#: journal/models/event.py:535 social/templates/_event_rsvp.html:33
+msgid "Maybe"
+msgstr "可能参加"
+
+#: journal/models/event.py:537 social/templates/_event_rsvp.html:38
+msgid "Not going"
+msgstr "不参加"
+
+#: journal/forms.py:310
+msgid "Members here and on other servers can say they are going"
+msgstr "本站及其它服务器上的用户可以表示是否参加"
+
+#: social/templates/_event_rsvp.html:49
+msgid "RSVP on the event page"
+msgstr "在活动页面报名"
+
+#: social/templates/_event_rsvp.html:26 social/templates/_event_rsvp.html:32
+#: social/templates/_event_rsvp.html:37
+msgid "Take back your answer"
+msgstr "撤回你的回复"
+
+#: social/templates/_event_rsvp.html:44
+msgid "The organizer declined"
+msgstr "主办方已拒绝"
+
+#: journal/models/event.py:293
+msgid "The organizer does not answer their own event."
+msgstr "主办方无需回复自己的活动。"
+
+#: journal/models/event.py:298
+msgid "This event is over or cancelled."
+msgstr "此活动已结束或已取消。"
+
+#: journal/models/event.py:296
+msgid "This event takes no answers here."
+msgstr "此活动不接受在本站回复。"
+
+#: journal/models/event.py:287
+msgid "This is not an event."
+msgstr "这不是活动。"
+
+#: social/templates/_event_rsvp.html:42
+msgid "Waiting for the organizer"
+msgstr "等待主办方确认"
+
+#: social/templates/_event_rsvp.html:21
+msgid "You are the host"
+msgstr "你是主办方"

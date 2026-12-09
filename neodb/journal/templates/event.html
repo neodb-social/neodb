@@ -133,7 +133,7 @@
                 {% endfor %}
               </ul>
               {% if group.more %}
-                <small>{% blocktranslate count counter=group.more %}And {{ counter }} more.{% plural %}And {{ counter }} more.{% endblocktranslate %}</small>
+                <small>{% blocktranslate with more=group.more %}And {{ more }} more.{% endblocktranslate %}</small>
               {% endif %}
             {% endfor %}
           </section>

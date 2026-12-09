@@ -13228,3 +13228,75 @@ msgstr ""
 #: journal/models/event.py:510
 msgid "The online link must be an http or https URL."
 msgstr ""
+
+#: social/templates/_event_rsvp.html:14
+#, python-format
+msgid "%(going)s going, %(maybe)s maybe"
+msgstr ""
+
+#: social/templates/_event_rsvp.html:16
+#, python-format
+msgid "%(going)s going, %(maybe)s maybe on %(site)s"
+msgstr ""
+
+#: journal/forms.py:309
+msgid "Allow people to RSVP"
+msgstr ""
+
+#: journal/templates/event.html:136
+#, python-format
+msgid "And %(more)s more."
+msgstr ""
+
+#: journal/models/event.py:535 social/templates/_event_rsvp.html:27
+msgid "Going"
+msgstr ""
+
+#: journal/models/event.py:535 social/templates/_event_rsvp.html:33
+msgid "Maybe"
+msgstr ""
+
+#: journal/models/event.py:537 social/templates/_event_rsvp.html:38
+msgid "Not going"
+msgstr ""
+
+#: journal/forms.py:310
+msgid "Members here and on other servers can say they are going"
+msgstr ""
+
+#: social/templates/_event_rsvp.html:49
+msgid "RSVP on the event page"
+msgstr ""
+
+#: social/templates/_event_rsvp.html:26 social/templates/_event_rsvp.html:32
+#: social/templates/_event_rsvp.html:37
+msgid "Take back your answer"
+msgstr ""
+
+#: social/templates/_event_rsvp.html:44
+msgid "The organizer declined"
+msgstr ""
+
+#: journal/models/event.py:293
+msgid "The organizer does not answer their own event."
+msgstr ""
+
+#: journal/models/event.py:298
+msgid "This event is over or cancelled."
+msgstr ""
+
+#: journal/models/event.py:296
+msgid "This event takes no answers here."
+msgstr ""
+
+#: journal/models/event.py:287
+msgid "This is not an event."
+msgstr ""
+
+#: social/templates/_event_rsvp.html:42
+msgid "Waiting for the organizer"
+msgstr ""
+
+#: social/templates/_event_rsvp.html:21
+msgid "You are the host"
+msgstr ""

@@ -156,6 +156,9 @@ events change, a JSON document is POSTed to the URL with
 - On `delete`, `object` only identifies the piece: `{"uuid": "..."}`, or
   `{"item": {"uuid": "..."}}` for a mark, since marks are addressed by item.
 
+An answer to an event (`POST /api/event/{uuid}/rsvp`) is not a change to
+the user's pieces, so it sends no webhook.
+
 One delivery is sent per change: editing a mark's shelf, comment, rating and
 tags together yields one `mark` `update`. Delivery is one attempt, without
 retry or signature. After 100 consecutive failures (counted over a week) the
