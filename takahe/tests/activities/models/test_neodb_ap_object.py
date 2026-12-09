@@ -1023,6 +1023,51 @@ def test_event_terms_reach_the_wire(identity: Identity, config_system):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("trusted", [None, False, True])
+def test_peer_event_is_stored_as_neodb_reads_it(
+    identity: Identity, remote_identity: Identity, config_system, monkeypatch, trusted
+):
+    """The Event of a NeoDB peer, read as delivered (plain keys) or
+    canonicalised as a relayed copy is, keeps in type_data the keys that the
+    NeoDB mirror reads: times, zone, flags, status and the place URLs."""
+    monkeypatch.setattr(
+        "django.conf.settings.NEODB_MQ",
+        type("Queue", (), {"enqueue": lambda self, *a, **kw: None})(),
+    )
+    local = Post.create_local(author=identity, content="<p>Book club</p>")
+    local.type = Post.Types.event
+    local.type_data = {"object": _EVENT_AP}
+    local.save()
+    wire = canonicalise(copy.deepcopy(local.to_create_ap()), include_security=True)
+    if trusted is not None:
+        wire = canonicalise(copy.deepcopy(wire), outbound=False, trusted=trusted)
+    obj = dict(
+        wire["object"],
+        id="https://remote.test/events/9",
+        attributedTo=remote_identity.actor_uri,
+    )
+    post = Post.by_ap(obj, create=True)
+    assert post.type == Post.Types.event
+    assert post.type_data is not None
+    stored = post.type_data["object"]
+    for key in (
+        "startTime",
+        "endTime",
+        "timezone",
+        "isAllDayEvent",
+        "displayEndTime",
+        "eventStatus",
+        "ical:status",
+        "location",
+    ):
+        assert stored[key] == _EVENT_AP[key], key
+    assert stored["location"][0]["id"] == _PLACE_URL
+    assert stored["location"][0]["alsoKnownAs"] == (
+        "https://www.openstreetmap.org/node/1"
+    )
+
+
+@pytest.mark.django_db
 def test_event_address_stays_undefined_outside_a_location(config_system):
     """The trusted context gives address its Schema.org IRI within a location
     only."""

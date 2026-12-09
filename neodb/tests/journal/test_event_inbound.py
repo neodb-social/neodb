@@ -119,12 +119,14 @@ class TestEventInbound:
         post_deleted(post.pk, False, obj)
         assert not Event.objects.filter(pk=event.pk).exists()
 
-    def test_osm_place_and_mobilizon_shape(self):
+    def test_osm_url_in_also_known_as(self):
+        # the shape NeoDB sends; Mobilizon and Gancio send no OSM URL, so
+        # their places do not match
         obj = self._obj(
             location=[
                 {
                     "type": "Place",
-                    "id": "https://mobilizon.example/address/3f2a",
+                    "id": "https://unknown.example/address/3f2a",
                     "name": "Cafe",
                     "alsoKnownAs": ["https://www.openstreetmap.org/node/1"],
                 },
@@ -192,3 +194,51 @@ class TestEventInbound:
             )
         )
         assert [e.end_time for e in Event.objects.all()] == [None, None]
+
+    def test_document_of_a_neodb_peer(self):
+        local = Event.update_local_event(
+            User.register(email="evpeer@test.com", username="evpeer").identity,
+            title="Peer meetup",
+            start_time=datetime(2026, 12, 12, 19, 0, tzinfo=UTC),
+            timezone="Europe/Paris",
+            place=self.place,
+            online_url="https://meet.example/room",
+            related_item=self.book,
+        )
+        obj = dict(
+            local.ap_object,
+            id="https://remote.example/event/9",
+            attributedTo=self.identity.actor_uri,
+        )
+        self._fetch(obj)
+        event = Event.objects.get(owner=self.identity)
+        assert event.place == self.place
+        assert event.related_item == self.book
+        assert event.start_time == local.start_time
+        assert event.end_time is None
+        assert event.timezone == "Europe/Paris"
+        assert event.online_url == "https://meet.example/room"
+
+    def test_which_place_urls_are_fetched(self):
+        peer = "peer.example"
+        urls = {
+            # an OpenStreetMap element not yet in the catalog
+            "https://www.openstreetmap.org/node/99": True,
+            "https://places.pub/way/7": True,
+            # a place page of a NeoDB peer
+            f"https://{peer}/place/0abcdefghijklmnopqrstu": True,
+            # another page of a peer, or any other site
+            f"https://{peer}/book/0abcdefghijklmnopqrstu": False,
+            "https://other.example/place/0abcdefghijklmnopqrstu": False,
+            "https://mobilizon.example/address/3f2a": False,
+        }
+        with (
+            patch("catalog.models.Item.get_by_ap_object", return_value=None) as fetch,
+            patch("takahe.utils.Takahe.get_neodb_peers", return_value=[peer]),
+        ):
+            for url, fetched in urls.items():
+                fetch.reset_mock()
+                assert (
+                    Event.place_from_ap_location({"type": "Place", "id": url}) is None
+                )
+                assert fetch.called == fetched, url

@@ -724,3 +724,20 @@ section.replies section.replies {
 #image-attachments .image-attachment {
   margin-bottom: 0.5em;
 }
+
+.event-owner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5em;
+  margin-top: 0.5em;
+
+  form {
+    margin: 0;
+  }
+
+  [role="button"],
+  button {
+    width: auto;
+    margin: 0;
+  }
+}

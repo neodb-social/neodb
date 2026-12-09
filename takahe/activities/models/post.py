@@ -368,8 +368,11 @@ class PostStates(StateGraph):
         # It must have no local interactions
         if instance.interactions.filter(identity__local=True).exists():
             return
-        # OK, delete it!
-        instance.notify_neodb_deleted()
+        # OK, delete it! Other pieces outlive the prune, matched again by
+        # their AP id when the post is fetched again; an event that is over
+        # leaves the place page
+        if instance.type == Post.Types.event:
+            instance.notify_neodb_deleted()
         instance.delete()
         return cls.deleted_fanned_out
 
