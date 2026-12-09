@@ -1,3 +1,4 @@
+import secrets
 from datetime import timedelta
 from typing import Any
 
@@ -5,8 +6,10 @@ from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import QuerySet
+from django.core.paginator import Paginator
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.translation import gettext as _
 from django.utils.cache import patch_cache_control
@@ -16,11 +19,14 @@ from catalog.models import Item, Place
 from catalog.models.place_events import area_venues
 from common.sentry import record_activity
 from common.utils import AuthedHttpRequest, get_uuid_or_404
-from users.models import APIdentity, User
+from takahe.utils import Takahe
+from users.models import APIdentity, Preference, User
 
 from ..forms import EventForm, post_language_initial
 from ..ical import ICAL_MEDIA_TYPE, calendar
 from ..models import Event, q_piece_visible_to_user, zone_of
+from ..models.attending import calendar_entries, event_entries
+from ..models.common import prefetch_pieces_for_posts
 from ..models.event import ends_bound
 from .article import _parse_tags
 
@@ -275,3 +281,86 @@ def user_events_ics(request: HttpRequest, user_name: str) -> HttpResponse:
         f"events-{owner.username}.ics",
         FEED_MAX_AGE,
     )
+
+
+MY_EVENTS_PAGE_SIZE = 20
+# events in a private calendar feed, those to come first
+PRIVATE_FEED_LIMIT = 500
+
+
+@login_required
+@require_http_methods(["GET"])
+def my_events(request: AuthedHttpRequest) -> HttpResponse:
+    """The events the member organizes or answered going or maybe to, those
+    to come or those past, with the link of its private calendar feed."""
+    identity = request.user.identity
+    past = request.GET.get("tab") == "past"
+    upcoming, over = event_entries(identity)
+    page = Paginator(over if past else upcoming, MY_EVENTS_PAGE_SIZE).get_page(
+        request.GET.get("page")
+    )
+    entries = list(page.object_list)
+    posts = {p.pk: p for p in Takahe.get_posts([e.post_id for e in entries])}
+    rows = [
+        {"post": posts[e.post_id], "answer": e.answer}
+        for e in entries
+        if e.post_id in posts
+    ]
+    shown = [r["post"] for r in rows]
+    prefetch_pieces_for_posts(shown, identity)
+    Takahe.prefetch_interaction_flags(shown, identity.pk)
+    token = request.user.preference.calendar_token
+    return render(
+        request,
+        "my_events.html",
+        {
+            "rows": rows,
+            "page": page,
+            "past": past,
+            "calendar_url": request.build_absolute_uri(
+                reverse("journal:private_events_ics", args=[token])
+            )
+            if token
+            else None,
+        },
+    )
+
+
+@login_required
+@require_http_methods(["POST"])
+def calendar_link(request: AuthedHttpRequest) -> HttpResponse:
+    """Makes the secret link of the member's private calendar feed, or a new
+    one in place of the old, which then stops working."""
+    preference = request.user.preference
+    if request.POST.get("reset") or not preference.calendar_token:
+        preference.calendar_token = secrets.token_urlsafe(32)
+        preference.save(update_fields=["calendar_token"])
+    return redirect(reverse("journal:my_events"))
+
+
+@require_http_methods(["GET", "HEAD"])
+def private_events_ics(request: HttpRequest, token: str) -> HttpResponse:
+    """The private calendar feed of a member, by its secret link: the events
+    it organizes, of every visibility, and those it answered going or maybe
+    to. A link that is not one gives the same 404 as any missing page."""
+    preference = (
+        Preference.objects.filter(calendar_token=token).select_related("user").first()
+        if token
+        else None
+    )
+    user = preference.user if preference else None
+    identity = user.identity if user and user.is_active else None
+    if identity is None or identity.deleted:
+        raise Http404()
+    upcoming, past = event_entries(identity)
+    entries = [*upcoming, *past][:PRIVATE_FEED_LIMIT]
+    response = _ics_response(
+        calendar(
+            calendar_entries(entries),
+            identity.display_name or identity.username or "",
+        ),
+        "events.ics",
+    )
+    response["Cache-Control"] = "private, no-store"
+    response["X-Robots-Tag"] = "noindex, nofollow"
+    return response

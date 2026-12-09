@@ -1,5 +1,6 @@
 """iCalendar (RFC 5545) for events, written by hand."""
 
+import re
 from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 
@@ -20,8 +21,15 @@ _STATUS = {
 }
 
 
+# control characters that a TEXT value may not hold, of which a peer may send
+# any; line breaks are escaped instead
+_CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
 def escape_text(text: str) -> str:
-    """A TEXT value: backslash, semicolon, comma and line breaks escaped."""
+    """A TEXT value: backslash, semicolon, comma and line breaks escaped,
+    other control characters dropped."""
+    text = _CONTROL.sub("", text)
     text = text.replace("\\", "\\\\").replace(";", "\\;").replace(",", "\\,")
     return text.replace("\r\n", "\\n").replace("\r", "\\n").replace("\n", "\\n")
 
@@ -53,11 +61,24 @@ def _location(event: Event) -> str:
     return ", ".join(p for p in parts if p)
 
 
-def vevent(event: Event, stamp: datetime) -> list[str]:
-    """The lines of one VEVENT; UID and SEQUENCE let a calendar update it."""
+def _uri(value: str | None) -> str | None:
+    """A URI that a content line can hold: http or https, with no space or
+    control character, as a peer's link may have."""
+    if not value or not value.startswith(("https://", "http://")):
+        return None
+    if _CONTROL.search(value) or any(c.isspace() for c in value):
+        return None
+    return value
+
+
+def vevent(
+    event: Event, stamp: datetime, uid: str | None = None, url: str | None = None
+) -> list[str]:
+    """The lines of one VEVENT; UID and SEQUENCE let a calendar update it.
+    ``uid`` and ``url`` replace those of the event page, for a peer's event."""
     lines = [
         "BEGIN:VEVENT",
-        f"UID:{event.uuid}@{settings.SITE_DOMAIN}",
+        f"UID:{escape_text(uid or f'{event.uuid}@{settings.SITE_DOMAIN}')}",
         f"SEQUENCE:{event.sequence}",
         f"DTSTAMP:{_utc(stamp)}",
         f"CREATED:{_utc(event.created_time)}",
@@ -82,13 +103,19 @@ def vevent(event: Event, stamp: datetime) -> list[str]:
     if place is not None and place.has_coordinates:
         # RFC 5545 asks for at most six decimals
         lines.append(f"GEO:{place.latitude:.6f};{place.longitude:.6f}")
-    lines.append(f"URL:{event.absolute_url}")
+    link = _uri(url) if uid else event.absolute_url
+    if link:
+        lines.append(f"URL:{link}")
     lines.append(f"STATUS:{_STATUS[EventStatus(event.status)]}")
     lines.append("END:VEVENT")
     return lines
 
 
-def calendar(events: Iterable[Event], name: str = "") -> str:
+def calendar(
+    events: Iterable[Event | tuple[Event, str | None, str | None]], name: str = ""
+) -> str:
+    """A calendar of events, each an Event, or an Event with the UID and URL
+    of a peer's event (see vevent)."""
     lines = [
         "BEGIN:VCALENDAR",
         "VERSION:2.0",
@@ -99,7 +126,10 @@ def calendar(events: Iterable[Event], name: str = "") -> str:
     if name:
         lines.append(f"X-WR-CALNAME:{escape_text(name)}")
     stamp = timezone.now()
-    for event in events:
-        lines += vevent(event, stamp)
+    for entry in events:
+        if isinstance(entry, tuple):
+            lines += vevent(entry[0], stamp, entry[1], entry[2])
+        else:
+            lines += vevent(entry, stamp)
     lines.append("END:VCALENDAR")
     return "".join(fold(line) + "\r\n" for line in lines)

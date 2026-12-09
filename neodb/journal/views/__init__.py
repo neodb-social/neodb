@@ -26,11 +26,14 @@ from .collection import (
 )
 from .common import generate_upload_path, piece_delete, upload_image
 from .event import (
+    calendar_link,
     event_cancel,
     event_edit,
     event_ics,
     event_retrieve,
+    my_events,
     place_events_ics,
+    private_events_ics,
     user_events_ics,
 )
 from .mark import (
@@ -112,6 +115,9 @@ __all__ = [
     "event_retrieve",
     "place_events_ics",
     "user_events_ics",
+    "my_events",
+    "calendar_link",
+    "private_events_ics",
     "article_retrieve",
     "article_translate",
     "user_article_list",

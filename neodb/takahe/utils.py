@@ -973,13 +973,14 @@ class Takahe:
             PostInteraction.objects.filter(
                 identity_id=identity_id,
                 post_id__in=post_ids,
-                type__in=["like", "boost"],
+                type__in=["like", "boost", "pin"],
                 state__in=["new", "fanned_out"],
             ).values_list("post_id", "type")
         )
         for post in post_list:
             post.liked_by_current_user = (post.pk, "like") in interactions
             post.boosted_by_current_user = (post.pk, "boost") in interactions
+            post.pinned_by_current_user = (post.pk, "pin") in interactions
         Takahe.prefetch_rsvp(post_list, identity_id)
 
     @staticmethod

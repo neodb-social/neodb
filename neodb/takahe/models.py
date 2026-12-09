@@ -1359,6 +1359,8 @@ class Post(models.Model):
 
     liked_by_current_user = None
     boosted_by_current_user = None
+    # whether the viewer pinned it, when a list loaded it for all its posts
+    pinned_by_current_user: bool | None = None
     # going and maybe counts, and the viewer's answer, of an Event post
     rsvp_summary: dict[str, Any] | None = None
     # replies loaded with the post for a nested thread view

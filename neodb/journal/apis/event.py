@@ -31,6 +31,7 @@ from ..models import (
     rsvp_refusal,
     zone_of,
 )
+from ..models.attending import entry_events, event_entries
 from ..models.common import prefetch_latest_posts
 from .article import cover_from_upload
 from .checkin import prefetch_for_item_schema
@@ -276,6 +277,85 @@ def list_events(request):
         .select_related("owner", "place")
         .order_by("-start_time", "-pk")
     )
+
+
+class AttendingEventSchema(Schema):
+    post_id: int
+    uuid: str | None = Field(
+        description="for the other event endpoints; null for an event of a peer not kept here"
+    )
+    url: str = Field(
+        description="the event page here, or on the server of a peer's event"
+    )
+    title: str
+    start_time: datetime
+    end_time: datetime | None = Field(
+        description="for an all-day event, midnight after its last day"
+    )
+    timezone: str
+    all_day: bool
+    status: str = Field(description="confirmed, tentative or cancelled")
+    local: bool
+    organizer: UserIdentitySchema
+    my_rsvp: str | None = Field(
+        description="going or maybe; null for an event the user organizes"
+    )
+
+
+class AttendingPagination(PageNumberPagination):
+    """Pagination of the event entries of a member, which reads the events
+    of a page only."""
+
+    def paginate_queryset(
+        self,
+        queryset: Any,
+        pagination: PageNumberPagination.Input,
+        request: HttpRequest,
+        **params: Any,
+    ):
+        val = super().paginate_queryset(queryset, pagination, request, **params)
+        val["data"] = [
+            {
+                "post_id": post.pk,
+                "uuid": event.uuid if kept else None,
+                "url": event.absolute_url if kept else post.url or post.object_uri,
+                "title": event.title,
+                "start_time": event.start_time,
+                "end_time": event.end_time,
+                "timezone": event.timezone,
+                "all_day": event.all_day,
+                "status": event.status,
+                "local": post.local,
+                "organizer": {
+                    "username": post.author.handle
+                    if not post.author.local
+                    else post.author.username,
+                    "url": post.author.url,
+                    "display_name": post.author.name or post.author.username or "",
+                    "avatar": post.author.local_icon_url(),
+                },
+                "my_rsvp": entry.answer,
+            }
+            for entry, post, event, kept in entry_events(list(val["data"]))
+        ]
+        return val
+
+
+@api.get(
+    "/me/event/attending",
+    response={200: list[AttendingEventSchema], 401: Result, 403: Result},
+    tags=["event"],
+)
+@paginate(AttendingPagination)
+def list_attending_events(request, past: bool = False):
+    """
+    Get the events of current user: those it organizes, of every visibility,
+    and those it answered going or maybe to, here and on other servers.
+    Those not over yet, the soonest first; with `past`, those over, the
+    latest first.
+    """
+    upcoming, over = event_entries(request.user.identity)
+    return over if past else upcoming
 
 
 @api.get(

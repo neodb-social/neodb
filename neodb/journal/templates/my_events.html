@@ -1,0 +1,110 @@
+{% load static %}
+{% load i18n %}
+{% load mastodon %}
+{% get_current_language as LANGUAGE_CODE %}
+<!DOCTYPE html>
+<html lang="{{ LANGUAGE_CODE }}" class="classic-page">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex">
+    <title>{{ site_name }} - {% trans "My events" %}</title>
+    {% include "common_libs.html" %}
+  </head>
+  <body>
+    {% include "_header.html" %}
+    <main>
+      <div class="grid__main">
+        <header class="dc-mh">
+          <h1>{% trans "My events" %}</h1>
+          <span class="action">
+            <a class="dc-nav"
+               title="{% trans 'Create an event' %}"
+               href="{% url 'journal:event_compose' %}">
+              <i class="fa-regular fa-calendar-plus"></i>
+            </a>
+          </span>
+        </header>
+        <nav class="dc-chips" aria-label="{% trans 'My events' %}">
+          <ul>
+            <li>
+              {% if past %}
+                <a href="{% url 'journal:my_events' %}">{% trans "Upcoming" %}</a>
+              {% else %}
+                <a class="on" aria-current="page">{% trans "Upcoming" %}</a>
+              {% endif %}
+            </li>
+            <li>
+              {% if past %}
+                <a class="on" aria-current="page">{% trans "Past" %}</a>
+              {% else %}
+                <a href="{% url 'journal:my_events' %}?tab=past">{% trans "Past" %}</a>
+              {% endif %}
+            </li>
+          </ul>
+        </nav>
+        <div class="feed my-events">
+          {% for row in rows %}
+            <div class="my-event">
+              <small class="my-event-answer">
+                {% if row.answer == "going" %}
+                  <i class="fa-solid fa-circle-check"></i> {% trans "Going" %}
+                {% elif row.answer == "maybe" %}
+                  <i class="fa-solid fa-circle-question"></i> {% trans "Maybe" %}
+                {% else %}
+                  <i class="fa-solid fa-user-pen"></i> {% trans "You organize" %}
+                {% endif %}
+              </small>
+              {% include "_event_post.html" with post=row.post piece=row.post.piece %}
+            </div>
+          {% empty %}
+            <div class="dc-empty">
+              <p>{% trans "Nothing so far." %}</p>
+            </div>
+          {% endfor %}
+          {% if page.has_previous or page.has_next %}
+            <nav class="post-list-nav">
+              {% if page.has_previous %}
+                <a href="?{% if past %}tab=past&amp;{% endif %}page={{ page.previous_page_number }}">{% trans "Previous" %}</a>
+              {% endif %}
+              {% if page.has_next %}
+                <a href="?{% if past %}tab=past&amp;{% endif %}page={{ page.next_page_number }}">{% trans "Next" %}</a>
+              {% endif %}
+            </nav>
+          {% endif %}
+        </div>
+        <section class="calendar-link">
+          <h6>{% trans "Calendar feed" %}</h6>
+          <p>
+            <small>{% trans "A private link that calendar apps can subscribe to: your events and those you are going to. Keep it to yourself; anyone with it sees these events." %}</small>
+          </p>
+          {% if calendar_url %}
+            <input type="text"
+                   readonly
+                   value="{{ calendar_url }}"
+                   aria-label="{% trans 'Calendar feed' %}"
+                   _="on click call me.select()">
+            <span class="action inline">
+              <a href="{{ calendar_url }}" download><i class="fa-regular fa-calendar"></i> {% trans "Download" %}</a>
+            </span>
+            {% trans "Reset the link? The old one stops working." as reset_prompt %}
+            <form method="post"
+                  action="{% url 'journal:calendar_link' %}"
+                  _="on submit if not confirm('{{ reset_prompt|escapejs }}') halt the event">
+              {% csrf_token %}
+              <input type="hidden" name="reset" value="1">
+              <button type="submit" class="outline secondary">{% trans "Reset link" %}</button>
+            </form>
+          {% else %}
+            <form method="post" action="{% url 'journal:calendar_link' %}">
+              {% csrf_token %}
+              <button type="submit" class="outline">{% trans "Get calendar link" %}</button>
+            </form>
+          {% endif %}
+        </section>
+      </div>
+      {% include "_sidebar.html" with show_profile=1 identity=request.user.identity %}
+    </main>
+    {% include "_footer.html" %}
+  </body>
+</html>

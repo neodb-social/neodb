@@ -80,6 +80,13 @@ urlpatterns = [
         name="save_as_dynamic_collection",
     ),
     path("event/compose", event_edit, name="event_compose"),
+    path("event/mine", my_events, name="my_events"),
+    path("event/calendar_link", calendar_link, name="calendar_link"),
+    re_path(
+        r"^calendar/(?P<token>[A-Za-z0-9_\-]{1,64})\.ics$",
+        private_events_ics,
+        name="private_events_ics",
+    ),
     path("event/edit/<str:event_uuid>", event_edit, name="event_edit"),
     path("event/cancel/<str:event_uuid>", event_cancel, name="event_cancel"),
     path("event/delete/<str:piece_uuid>", piece_delete, name="event_delete"),
