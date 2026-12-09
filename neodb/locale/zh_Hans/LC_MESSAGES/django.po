@@ -13548,3 +13548,19 @@ msgstr "地图样式 URL"
 #: common/views_manage.py:1129
 msgid "MapLibre style of the maps on place, event and check-in pages. A map and its tiles load only when a visitor presses Show map. Maps are disabled when empty."
 msgstr "地点、活动和签到页面上地图所用的 MapLibre 样式。只有访客点击“显示地图”后才会加载地图及其瓦片。留空则停用地图。"
+
+#: catalog/templates/_place_map.html:12
+msgid "Use Ctrl + scroll to zoom the map"
+msgstr "按住 Ctrl 并滚动以缩放地图"
+
+#: catalog/templates/_place_map.html:13
+msgid "Use ⌘ + scroll to zoom the map"
+msgstr "按住 ⌘ 并滚动以缩放地图"
+
+#: catalog/templates/_place_map.html:14
+msgid "Use two fingers to move the map"
+msgstr "用两根手指移动地图"
+
+#: catalog/templates/_place_map.html:21
+msgid "Hide map"
+msgstr "隐藏地图"

@@ -2,6 +2,7 @@ import json
 import re
 from datetime import UTC, date, datetime
 from unittest.mock import patch
+from urllib.parse import unquote
 
 import pytest
 from django.conf import settings
@@ -221,6 +222,53 @@ class TestNearbyPage:
         html = _get(reverse("catalog:place_nearby"), lat="10", lon="10").content
         assert public.url in html.decode()
         assert b"Secret reading" not in html
+
+    def test_decimal_comma_language(self):
+        _place("Hall", 1.001, 2.0)
+        html = _get(
+            reverse("catalog:place_nearby"), lat="1", lon="2", lang="de"
+        ).content.decode()
+        assert 'lang="de"' in html
+        # the values that Near me puts back in the address still parse
+        radius = re.search(r'data-radius="([^"]*)"', html)
+        assert radius and parse_nearby("1", "2", radius[1], None, 1, 1)[2] == 2000
+        for value in re.findall(r'data-map-[a-z-]+="([^"]*)"', html):
+            assert not re.search(r"\d,\d", value)
+        assert _markers(html)
+        place = _place("Rex", 48.8705334, 2.3476486)
+        html = _get(place.url, lang="de").content.decode()
+        link = re.search(r'place/nearby\?lat=([^&"]+)&amp;lon=([^&"]+)"', html)
+        assert link and parse_nearby(link[1], link[2], None, None, 1, 1)[:2] == (
+            48.8705334,
+            2.3476486,
+        )
+        assert re.search(r'data-map-[a-z-]+="[^"]*"', html)
+
+    def test_login_link_leaves_the_position_out(self):
+        html = _get(
+            reverse("catalog:place_nearby"), lat="48.8574", lon="2.35"
+        ).content.decode()
+        nexts = [unquote(n) for n in re.findall(r'[?&]next=([^"&]*)', html)]
+        assert "/place/nearby" in nexts
+        assert not [n for n in nexts if "48.8574" in n]
+
+    def test_event_lists_are_capped(self, monkeypatch):
+        monkeypatch.setattr("catalog.views.place.NEARBY_EVENTS_SHOWN", 2)
+        hall = _place("Hall", 10.0, 10.0)
+        for i in range(3):
+            Exhibition.objects.create(
+                localized_title=[{"lang": "en", "text": f"Show {i}"}],
+                venue=hall,
+                opening_date=date(2026, 6, 1),
+                closing_date=date(2026, 7, 1 + i),
+            )
+        with patch("catalog.models.place_events.timezone.now", return_value=TODAY):
+            html = _get(
+                reverse("catalog:place_nearby"), lat="10", lon="10"
+            ).content.decode()
+        assert "Show 0" in html and "Show 1" in html
+        assert "Show 2" not in html
+        assert "2 of 3 items shown." in html
 
     def test_head(self):
         r = Client().head(reverse("catalog:place_nearby"), {"lat": "1", "lon": "1"})

@@ -9,10 +9,21 @@ if TYPE_CHECKING:
 MetricAttributes = Mapping[str, str | int | float | bool | None]
 
 # The default EventScrubber matches keys exactly, so OAuth form fields need
-# their own entries. takahe/takahe/settings.py keeps a copy of these helpers.
-SENTRY_EXTRA_DENYLIST = ["access_token", "client_secret", "refresh_token"]
+# their own entries, and so does a position of "Near me" or of a nearby
+# query, which is never kept. takahe/takahe/settings.py keeps a copy of these
+# helpers.
+SENTRY_EXTRA_DENYLIST = [
+    "access_token",
+    "client_secret",
+    "refresh_token",
+    "lat",
+    "lon",
+    "latitude",
+    "longitude",
+]
 _SECRET_QUERY = re.compile(
-    r"(?:^|[?&;])(?:api_key|access_token|client_secret|key|token)=", re.IGNORECASE
+    r"(?:^|[?&;])(?:api_key|access_token|client_secret|key|token|lat|lon)=",
+    re.IGNORECASE,
 )
 
 

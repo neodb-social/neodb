@@ -1,6 +1,7 @@
 {% load static %}
 {% load i18n %}
 {% load place_map %}
+{% load l10n %}
 {% get_current_language as LANGUAGE_CODE %}
 <!DOCTYPE html>
 <html lang="{{ LANGUAGE_CODE }}" class="classic-page">
@@ -21,7 +22,7 @@
         <p>
           <button type="button"
                   class="outline secondary place-near-me"
-                  data-radius="{{ radius|default:'' }}"
+                  data-radius="{{ radius|default:''|unlocalize }}"
                   data-error="{% trans 'Your browser did not share its position.' %}"
                   hidden>
             <i class="fa-solid fa-location-crosshairs" aria-hidden="true"></i> {% trans "Near me" %}
@@ -62,16 +63,26 @@
               <p class="empty">{% trans "Nothing so far." %}</p>
             {% endif %}
           </section>
-          {% if events.on_now %}
+          {% if on_now %}
             <section>
               <h5>{% trans "On now" %}</h5>
-              {% include "_place_events.html" with events=events.on_now %}
+              {% include "_place_events.html" with events=on_now %}
+              {% if on_now_count > on_now|length %}
+                <p>
+                  <small>{% blocktranslate with shown=on_now|length count counter=on_now_count %}{{ shown }} of {{ counter }} item shown.{% plural %}{{ shown }} of {{ counter }} items shown.{% endblocktranslate %}</small>
+                </p>
+              {% endif %}
             </section>
           {% endif %}
-          {% if events.upcoming %}
+          {% if upcoming %}
             <section>
               <h5>{% trans "Upcoming" %}</h5>
-              {% include "_place_events.html" with events=events.upcoming %}
+              {% include "_place_events.html" with events=upcoming %}
+              {% if upcoming_count > upcoming|length %}
+                <p>
+                  <small>{% blocktranslate with shown=upcoming|length count counter=upcoming_count %}{{ shown }} of {{ counter }} item shown.{% plural %}{{ shown }} of {{ counter }} items shown.{% endblocktranslate %}</small>
+                </p>
+              {% endif %}
             </section>
           {% endif %}
         {% endif %}

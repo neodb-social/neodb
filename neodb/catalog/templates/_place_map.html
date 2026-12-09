@@ -8,11 +8,18 @@
        data-map-css="{{ css }}"
        data-map-label="{{ map.label }}"
        data-zoom-in="{% trans 'Zoom in' %}"
-       data-zoom-out="{% trans 'Zoom out' %}">
+       data-zoom-out="{% trans 'Zoom out' %}"
+       data-help-windows="{% trans 'Use Ctrl + scroll to zoom the map' %}"
+       data-help-mac="{% trans 'Use ⌘ + scroll to zoom the map' %}"
+       data-help-mobile="{% trans 'Use two fingers to move the map' %}">
     {{ map.geojson|json_script }}
     <div class="place-map-controls" hidden>
-      <button type="button" class="outline secondary place-map-show">
-        <i class="fa-solid fa-map" aria-hidden="true"></i> {% trans "Show map" %}
+      <button type="button"
+              class="outline secondary place-map-show"
+              aria-expanded="false"
+              data-show-label="{% trans 'Show map' %}"
+              data-hide-label="{% trans 'Hide map' %}">
+        <i class="fa-solid fa-map" aria-hidden="true"></i> <span>{% trans "Show map" %}</span>
       </button>
       <label>
         <input type="checkbox" class="place-map-always">

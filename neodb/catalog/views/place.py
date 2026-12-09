@@ -28,6 +28,8 @@ NEARBY_SECTION_LIMIT = 8
 # the nearby page
 NEARBY_PAGE_RADIUS_M = 2000
 NEARBY_RADIUS_CHOICES = [500, 1000, 2000, 5000, 10_000, 50_000]
+# events on now, and events to come, shown on the nearby page
+NEARBY_EVENTS_SHOWN = 50
 
 __all__ = ["place_nearby", "place_nearby_section", "nearby_url"]
 
@@ -47,7 +49,8 @@ def nearby_url(latitude: float, longitude: float, radius: float | None = None) -
 def place_nearby(request: HttpRequest) -> HttpResponse:
     """Places, events and exhibitions near the point of the query string."""
     params = request.GET
-    context: dict = {"radius_choices": NEARBY_RADIUS_CHOICES}
+    # the login link of the header leaves the position out
+    context: dict = {"login_next": reverse("catalog:place_nearby")}
     if params.get("lat") or params.get("lon"):
         try:
             lat, lon, radius, _limit = parse_nearby(
@@ -60,6 +63,8 @@ def place_nearby(request: HttpRequest) -> HttpResponse:
             )
         except ValueError:
             raise BadRequest(_("Invalid parameter"))
+        if request.method == "HEAD":
+            return HttpResponse()
         places = Place.nearby(lat, lon, radius, NEARBY_LIMIT_MAX)
         viewer = request.user if isinstance(request.user, User) else None
         events = PlaceEvents.at_venues(
@@ -71,7 +76,10 @@ def place_nearby(request: HttpRequest) -> HttpResponse:
                 "position": True,
                 "radius": radius,
                 "places": places,
-                "events": events,
+                "on_now": events.on_now[:NEARBY_EVENTS_SHOWN],
+                "on_now_count": len(events.on_now),
+                "upcoming": events.upcoming[:NEARBY_EVENTS_SHOWN],
+                "upcoming_count": len(events.upcoming),
                 "place_map": PlaceMap.of_places(places, _("Map of places nearby")),
                 "radius_links": [
                     (r, nearby_url(lat, lon, r), r == radius)

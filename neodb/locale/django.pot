@@ -13495,3 +13495,19 @@ msgstr ""
 #: common/views_manage.py:1129
 msgid "MapLibre style of the maps on place, event and check-in pages. A map and its tiles load only when a visitor presses Show map. Maps are disabled when empty."
 msgstr ""
+
+#: catalog/templates/_place_map.html:12
+msgid "Use Ctrl + scroll to zoom the map"
+msgstr ""
+
+#: catalog/templates/_place_map.html:13
+msgid "Use ⌘ + scroll to zoom the map"
+msgstr ""
+
+#: catalog/templates/_place_map.html:14
+msgid "Use two fingers to move the map"
+msgstr ""
+
+#: catalog/templates/_place_map.html:21
+msgid "Hide map"
+msgstr ""

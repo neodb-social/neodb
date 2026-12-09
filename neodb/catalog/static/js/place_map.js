@@ -72,16 +72,35 @@
     return el;
   }
 
+  function setOpen(box, open) {
+    const button = box.querySelector(".place-map-show");
+    box.querySelector(".place-map-canvas").hidden = !open;
+    button.setAttribute("aria-expanded", open ? "true" : "false");
+    button.querySelector("span").textContent = open
+      ? button.dataset.hideLabel
+      : button.dataset.showLabel;
+  }
+
+  function failed(box) {
+    if (box.placeMap) box.placeMap.remove();
+    box.placeMap = null;
+    setOpen(box, false);
+    box.querySelector(".place-map-error").hidden = false;
+  }
+
   function render(box) {
     const data = JSON.parse(box.querySelector('script[type="application/json"]').textContent);
     const canvas = box.querySelector(".place-map-canvas");
+    const error = box.querySelector(".place-map-error");
     const points = positions(data.features);
-    canvas.hidden = false;
+    setOpen(box, true);
     const options = {
       container: canvas,
       style: (isDark() && box.dataset.mapStyleDark) || box.dataset.mapStyle,
       attributionControl: { compact: false },
-      scrollZoom: false,
+      // one finger and the wheel scroll the page; two fingers, or the wheel
+      // with a modifier key, move the map
+      cooperativeGestures: true,
       dragRotate: false,
       pitchWithRotate: false,
       touchPitch: false,
@@ -90,6 +109,9 @@
         "Map.Title": box.dataset.mapLabel,
         "NavigationControl.ZoomIn": box.dataset.zoomIn,
         "NavigationControl.ZoomOut": box.dataset.zoomOut,
+        "CooperativeGesturesHandler.WindowsHelpText": box.dataset.helpWindows,
+        "CooperativeGesturesHandler.MacHelpText": box.dataset.helpMac,
+        "CooperativeGesturesHandler.MobileHelpText": box.dataset.helpMobile,
       },
     };
     if (points.length === 1) {
@@ -102,6 +124,15 @@
       options.fitBoundsOptions = { padding: 40, maxZoom: 15 };
     }
     const map = new maplibregl.Map(options);
+    box.placeMap = map;
+    // a style that does not load leaves no map; a tile that does not load
+    // names its source, and the rest of the map stays
+    let loaded = false;
+    map.once("load", () => { loaded = true; });
+    map.on("error", (e) => {
+      error.hidden = false;
+      if (!loaded && !e.sourceId) failed(box);
+    });
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }));
     data.features.forEach((f, i) => {
       new maplibregl.Marker({ element: markerElement(f.properties), anchor: "bottom" })
@@ -110,25 +141,25 @@
     });
   }
 
-  function show(box) {
-    if (box.dataset.shown) return;
-    box.dataset.shown = "1";
+  // the button stays, and keeps the focus, as "Hide map" once the map shows
+  function toggle(box) {
     const button = box.querySelector(".place-map-show");
-    const error = box.querySelector(".place-map-error");
-    button.disabled = true;
+    if (box.placeMap) {
+      const open = box.querySelector(".place-map-canvas").hidden;
+      setOpen(box, open);
+      if (open) box.placeMap.resize();
+      return;
+    }
+    if (box.dataset.loading) return;
+    box.dataset.loading = "1";
     button.setAttribute("aria-busy", "true");
-    error.hidden = true;
+    box.querySelector(".place-map-error").hidden = true;
     loadLibrary(box)
-      .then(() => {
-        render(box);
-        button.hidden = true;
-      })
-      .catch(() => {
-        delete box.dataset.shown;
-        box.querySelector(".place-map-canvas").hidden = true;
-        button.disabled = false;
+      .then(() => render(box))
+      .catch(() => failed(box))
+      .finally(() => {
+        delete box.dataset.loading;
         button.removeAttribute("aria-busy");
-        error.hidden = false;
       });
   }
 
@@ -156,12 +187,12 @@
       const always = box.querySelector(".place-map-always");
       always.checked = remembered();
       box.querySelector(".place-map-controls").hidden = false;
-      box.querySelector(".place-map-show").addEventListener("click", () => show(box));
+      box.querySelector(".place-map-show").addEventListener("click", () => toggle(box));
       always.addEventListener("change", () => {
         remember(always.checked);
-        if (always.checked) show(box);
+        if (always.checked && !box.placeMap) toggle(box);
       });
-      if (always.checked) show(box);
+      if (always.checked) toggle(box);
     });
   }
 
