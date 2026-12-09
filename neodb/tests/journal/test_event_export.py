@@ -1,6 +1,6 @@
 import json
 import zipfile
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -77,7 +77,9 @@ class TestEventExportImport:
         assert party.online_url == "https://meet.example/party"
         if full:
             assert meeting.visibility == 1
-            assert meeting.created_time == self.meeting.created_time
+            # the AS time has milliseconds
+            delta = meeting.created_time - self.meeting.created_time
+            assert abs(delta) < timedelta(milliseconds=1)
             assert meeting.sequence == self.meeting.sequence
 
     def test_ndjson_round_trip(self):

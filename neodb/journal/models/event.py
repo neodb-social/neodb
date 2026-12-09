@@ -149,7 +149,8 @@ def _is_http_url(value: Any) -> TypeGuard[str]:
 
 
 def _ap_utc(value: datetime) -> str:
-    return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    """In milliseconds with a Z, as takahe writes the times of every post."""
+    return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
 def _ap_time(value: Any) -> datetime | None:
