@@ -7,7 +7,7 @@ from functools import lru_cache
 from typing import Any
 from zoneinfo import ZoneInfo, available_timezones
 
-# an event counts as over at most this long after its start
+# a prune counts an event as over at most this long after its start
 LONGEST_EVENT = datetime.timedelta(days=31)
 # without a usable start, an event post counts as over this long after it was
 # made; a start further than this after the post is not usable either
@@ -64,15 +64,20 @@ class EventTimes:
 
     @property
     def over_at(self) -> datetime.datetime:
-        """When the event is over: at its end, or without one at the end of
-        its start day, and at most LONGEST_EVENT after its start."""
-        if self.end is not None:
-            end = self.end
-        else:
-            end = datetime.datetime.combine(
-                self.start.date(), datetime.time(23, 59, 59), self.start.tzinfo
+        """When the event is over, as NeoDB keeps it (Event.ends_at): at its
+        shown end, else at the end of its start day; an all-day event at the
+        midnight after its last day as written. Days are those of the event
+        zone, or of UTC when it names none, as NeoDB stores such an event."""
+        zone = self.zone or datetime.UTC
+        if self.all_day:
+            last = (self.end or self.start).date()
+            return datetime.datetime.combine(
+                last + datetime.timedelta(days=1), datetime.time(0), zone
             )
-        return min(end, self.start + LONGEST_EVENT)
+        if self.end is not None and self.end_shown:
+            return self.end
+        day = self.start.astimezone(zone).date()
+        return datetime.datetime.combine(day, datetime.time(23, 59, 59), zone)
 
 
 def read_event_times(obj: dict[str, Any]) -> EventTimes | None:
@@ -101,12 +106,13 @@ def read_event_times(obj: dict[str, Any]) -> EventTimes | None:
 def event_over_at(
     obj: dict[str, Any], created: datetime.datetime | None
 ) -> datetime.datetime | None:
-    """When the event of a post counts as over, for keeping it from a prune.
-    Without a usable start, NO_START_KEPT after ``created``; None when that
-    is unknown too."""
+    """When the event of a post counts as over, for keeping it from a prune:
+    as it is shown, but at most LONGEST_EVENT after its start. Without a
+    usable start, NO_START_KEPT after ``created``; None when that is unknown
+    too."""
     times = read_event_times(obj)
     if times is not None and (
         created is None or times.start <= created + NO_START_KEPT
     ):
-        return times.over_at
+        return min(times.over_at, times.start + LONGEST_EVENT)
     return created + NO_START_KEPT if created is not None else None

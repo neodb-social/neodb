@@ -65,16 +65,52 @@ def test_read_event_times():
     assert times is not None
     assert times.end is None and times.zone is None
     assert times.start.utcoffset() == datetime.timedelta(hours=-5)
-    assert times.over_at == datetime.datetime(
-        2026, 12, 12, 23, 59, 59, tzinfo=times.start.tzinfo
-    )
+    # without a zone, the day of UTC, as NeoDB stores the event
+    assert times.over_at == datetime.datetime(2026, 12, 13, 23, 59, 59, tzinfo=UTC)
     assert read_event_times({"startTime": "soon"}) is None
+
+
+def test_over_at_all_day_and_hidden_end():
+    tokyo = ZoneInfo("Asia/Tokyo")
+    # all day: the midnight after the last day as written
+    times = read_event_times(
+        {
+            "startTime": "2026-12-12T00:00:00+09:00",
+            "endTime": "2026-12-13T23:59:59+09:00",
+            "isAllDayEvent": True,
+        }
+    )
+    assert times is not None
+    assert times.over_at == datetime.datetime(2026, 12, 14, tzinfo=UTC)
+    times = read_event_times(
+        {
+            "startTime": "2026-12-12T00:00:00+09:00",
+            "isAllDayEvent": True,
+            "timezone": "Asia/Tokyo",
+        }
+    )
+    assert times is not None
+    assert times.over_at == datetime.datetime(2026, 12, 13, tzinfo=tokyo)
+    # an end that is not shown counts as none
+    times = read_event_times(
+        {
+            "startTime": "2026-12-12T19:00:00+09:00",
+            "endTime": "2026-12-20T00:00:00+09:00",
+            "displayEndTime": False,
+            "timezone": "Asia/Tokyo",
+        }
+    )
+    assert times is not None
+    assert times.over_at == datetime.datetime(2026, 12, 12, 23, 59, 59, tzinfo=tokyo)
 
 
 def test_event_over_at_caps():
     created = datetime.datetime(2026, 1, 1, tzinfo=UTC)
     start = datetime.datetime(2026, 2, 1, tzinfo=UTC)
     far = {"startTime": start.isoformat(), "endTime": "8000-01-01T00:00:00Z"}
+    # shown as it is, kept from a prune only for LONGEST_EVENT
+    times = read_event_times(far)
+    assert times is not None and times.over_at.year == 8000
     assert event_over_at(far, created) == start + LONGEST_EVENT
     assert event_over_at({}, created) == created + NO_START_KEPT
     assert event_over_at({}, None) is None

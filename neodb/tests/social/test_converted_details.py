@@ -9,6 +9,7 @@ from django.test import RequestFactory
 from django.utils import translation
 from django.utils.timezone import now as timezone_now
 
+from common.event_time import event_over_at
 from takahe.models import Post, PreviewCard
 from users.models import User
 
@@ -192,6 +193,44 @@ def test_event_empty_name_and_malformed_times():
         "zone_abbr": "UTC",
         "over": True,
     }
+
+
+def test_long_event_is_not_past_while_it_runs():
+    now = timezone_now()
+    obj = dict(
+        GANCIO_EVENT,
+        startTime=(now - timedelta(days=35)).isoformat(),
+        endTime=(now + timedelta(days=5)).isoformat(),
+    )
+    details = _details(obj)
+    assert not details["over"]
+    # a prune still counts it as over 31 days after its start
+    over_at = event_over_at(obj, now - timedelta(days=36))
+    assert over_at is not None and over_at < now
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_entities_are_decoded_once():
+    owner = User.register(email="entity@example.com", username="entityowner")
+    obj = dict(
+        GANCIO_EVENT,
+        content="<p>&lt;script&gt; Tom &amp; Jerry</p>",
+        location={
+            "type": "Place",
+            "name": "Cafe &amp; Bar",
+            "address": "1 &lt;Main&gt; St",
+        },
+    )
+    post = _remote_post(owner, obj)
+    assert post.converted_text == "<script> Tom & Jerry"
+    details = post.converted_details
+    assert details is not None
+    assert details["venue"] == "Cafe & Bar"
+    assert details["address"] == "1 <Main> St"
+    # the template escapes it once
+    html = _render(post)
+    assert "Cafe &amp; Bar" in html and "&amp;amp;" not in html
+    assert "1 &lt;Main&gt; St" in html and "<Main>" not in html
 
 
 def test_venue_links_only_to_a_local_place_page(settings):

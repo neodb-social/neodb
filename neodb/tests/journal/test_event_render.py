@@ -158,6 +158,15 @@ class TestEventCard:
         assert "Sat, Dec. 12, 2026 · 7 p.m." in html
         assert "Your time" not in html
 
+    def test_entities_are_decoded_once(self):
+        event = _event(self.user.identity, place=self.place, body="Tom & <Jerry>")
+        assert event.plain_content == "Tom & <Jerry>"
+        html = Client().get(event.url).content.decode()
+        assert 'content="Sat, Dec. 12' in html
+        assert "Tom &amp; &lt;Jerry&gt;" in html and "&amp;amp;" not in html
+        text = Client().get(reverse("journal:event_ics", args=[event.uuid]))
+        assert "DESCRIPTION:Tom & <Jerry>" in text.content.decode()
+
     def test_event_page_schema_org(self):
         event = _event(
             self.user.identity,

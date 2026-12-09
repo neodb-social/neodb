@@ -5,7 +5,7 @@ from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 from tqdm import tqdm
 
-from common.event_time import event_over_at
+from common.event_time import LONGEST_EVENT, NO_START_KEPT, event_over_at
 from common.management.base import SiteCommand
 from common.models import SiteConfig
 from journal.models import cleanup_deleted_post
@@ -18,7 +18,11 @@ def running_event_ids(cutoff: datetime.datetime) -> list[int]:
     as takahe reads it (common.event_time)."""
     now = timezone.now()
     events = Post.objects.filter(
-        local=False, created__lt=cutoff, type=Post.Types.event
+        local=False,
+        created__lt=cutoff,
+        # anything older is over, whatever it says
+        created__gt=now - NO_START_KEPT - LONGEST_EVENT,
+        type=Post.Types.event,
     ).values_list("pk", "type_data", "created")
     running = []
     for pk, type_data, created in events.iterator():

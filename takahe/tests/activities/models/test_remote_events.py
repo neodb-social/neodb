@@ -145,7 +145,7 @@ def test_is_over_event():
 
     assert not over(startTime="2026-06-02T00:00:00Z")
     assert over(startTime="2026-05-31T00:00:00Z")
-    # without an end, at the end of its start day in its zone
+    # without an end, at the end of its start day in its zone, or in UTC
     assert not over(startTime="2026-06-01T01:00:00Z")
     assert not over(startTime="2026-06-01T02:00:00-05:00")
     assert over(startTime="2026-05-31T20:00:00Z")

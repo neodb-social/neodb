@@ -9,6 +9,7 @@ import hashlib
 import logging
 import mimetypes
 import re
+from collections.abc import Callable
 from html import unescape
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from functools import lru_cache
@@ -55,7 +56,7 @@ if TYPE_CHECKING:
     from users.models import User
 
 from .article import _normalize_tags
-from .attachment import link_attachments_to_piece
+from .attachment import Attachment, link_attachments_to_piece
 from .common import Piece, VisibilityType, q_piece_visible_to_user
 from .renderers import cached_body_property, render_md, sanitize_md_images
 from .tag import Tag as TagModel
@@ -154,9 +155,9 @@ def _postal_address(address: dict[str, str]) -> dict[str, str] | None:
 # how much of the location of an event from a peer is read
 _AP_LOCATIONS = 5
 _AP_LOCATION_URLS = 2
-# a place URL that a peer's event names is fetched at most once in this time
-_PLACE_FETCH_KEY = "event_place_fetch:"
-_PLACE_FETCH_TTL = 3600
+# a URL that a peer's event names is fetched at most once in this time
+_FETCH_KEY = "event_ref_fetch:"
+_FETCH_TTL = 3600
 _PEER_PLACE_PATH = re.compile(r"^/place/[A-Za-z0-9]{21,22}/?$")
 _STATUS_FROM_AP = {
     "EventTentative": EventStatus.TENTATIVE,
@@ -224,17 +225,28 @@ def _place_at(url: str, may_fetch: bool) -> Place | None:
         return known
     if not may_fetch:
         return None
-    key = _PLACE_FETCH_KEY + hashlib.sha256(url.encode()).hexdigest()
+    return _live_place(
+        _fetched_once(
+            url,
+            lambda: _live_place(Item.get_by_ap_object({"type": "Place", "href": url})),
+        )
+    )
+
+
+def _fetched_once(url: str, fetch: Callable[[], Item | None]) -> Item | None:
+    """The item that ``fetch`` gives for a URL that a peer's event names; a
+    URL is fetched at most once in _FETCH_TTL, whether it resolved or not."""
+    key = _FETCH_KEY + hashlib.sha256(url.encode()).hexdigest()
     fetched = cache.get(key)
     if fetched is not None:
-        return _live_place(Item.objects.filter(pk=fetched).first()) if fetched else None
+        return Item.objects.filter(pk=fetched).first() if fetched else None
     try:
-        place = _live_place(Item.get_by_ap_object({"type": "Place", "href": url}))
+        item = fetch()
     except Exception as e:
-        logger.warning(f"unable to resolve place {url}: {e}")
-        place = None
-    cache.set(key, place.pk if place else 0, _PLACE_FETCH_TTL)
-    return place
+        logger.warning(f"unable to resolve {url}: {e}")
+        item = None
+    cache.set(key, item.pk if item else 0, _FETCH_TTL)
+    return item
 
 
 def related_item_at(url: Any, may_fetch: bool) -> Item | None:
@@ -247,10 +259,7 @@ def related_item_at(url: Any, may_fetch: bool) -> Item | None:
     else:
         item = Item.get_by_remote_url(url)
         if item is None and may_fetch:
-            try:
-                item = Item.get_by_ap_object({"href": url})
-            except Exception as e:
-                logger.warning(f"unable to resolve {url}: {e}")
+            item = _fetched_once(url, lambda: Item.get_by_ap_object({"href": url}))
     if item is None or item.is_deleted or isinstance(item, Place):
         return None
     return item
@@ -586,6 +595,12 @@ class Event(Piece):
 
     def _delete_cover_file(self, name: str | None) -> None:
         if not name or name == self.cover.name:
+            return
+        # a stored path can be named by more than one row
+        if (
+            Event.objects.filter(cover=name).exists()
+            or Attachment.objects.filter(file=name).exists()
+        ):
             return
         try:
             self.cover.storage.delete(name)

@@ -1,4 +1,4 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 from unittest.mock import patch
@@ -10,7 +10,8 @@ from django.test import Client
 from django.utils import timezone
 
 from catalog.models import Edition, IdType, Place
-from journal.models import Event, EventStatus
+from common.event_time import read_event_times
+from journal.models import Event, EventStatus, local_times
 from takahe.ap_handlers import post_deleted, post_fetched
 from takahe.models import Follow, Post
 from tests.journal.test_shelf_federation import _make_remote_identity
@@ -342,6 +343,20 @@ class TestEventInbound:
         assert fetch.call_count == 1
         assert Event.objects.get(owner=self.identity).title == "Book club 2"
 
+    def test_unknown_related_item_is_fetched_once(self):
+        self._follow()
+        n = uuid4().int % 10**9
+        obj = self._obj(
+            location={"type": "Place", "id": self.place.absolute_url},
+            relatedItem=f"https://books.example/book/{n}",
+        )
+        with patch("catalog.models.Item.get_by_ap_object", return_value=None) as fetch:
+            post = self._fetch(obj)
+            self._fetch({**obj, "name": "Book club 2"}, post)
+        assert fetch.call_count == 1
+        event = Event.objects.get(owner=self.identity)
+        assert event.title == "Book club 2" and event.related_item is None
+
     def test_unreadable_times_make_no_request(self):
         self._follow()
         with patch("catalog.models.Item.get_by_ap_object") as fetch:
@@ -412,6 +427,68 @@ class TestEventInbound:
         # over at the end of its start day in its zone, for both
         day_end = datetime(2026, 12, 12, 23, 59, 59, tzinfo=ZoneInfo(event.timezone))
         assert event.ends_at == day_end
+
+    def test_card_mirror_and_prune_agree_when_an_event_is_over(self):
+        here = {"type": "Place", "id": self.place.absolute_url}
+        cases: list[dict[str, Any]] = [
+            {},
+            {"endTime": None},
+            {"endTime": None, "timezone": None},
+            {"endTime": "2026-12-20T00:00:00-05:00", "displayEndTime": False},
+            {
+                "startTime": "2026-12-12T00:00:00-05:00",
+                "endTime": "2026-12-13T23:59:59-05:00",
+                "isAllDayEvent": True,
+            },
+            {
+                "startTime": "2026-12-12T00:00:00+09:00",
+                "endTime": "2026-12-13T23:59:59+09:00",
+                "isAllDayEvent": True,
+                "timezone": None,
+            },
+            {
+                "startTime": "2026-12-12T00:00:00+09:00",
+                "endTime": None,
+                "isAllDayEvent": True,
+                "timezone": None,
+            },
+        ]
+        for case in cases:
+            obj = {
+                k: v
+                for k, v in self._obj(location=here, **case).items()
+                if v is not None
+            }
+            post = self._fetch(obj)
+            event = Event.get_by_post_id(post.pk)
+            assert event is not None, case
+            times = read_event_times(obj)
+            assert times is not None
+            assert event.ends_at == times.over_at, case
+
+    def test_all_day_event_of_a_peer_keeps_its_days(self):
+        for zone in ("America/New_York", "Asia/Tokyo"):
+            start, end = local_times(
+                date(2026, 12, 24), None, date(2026, 12, 25), None, ZoneInfo(zone), True
+            )
+            local = Event.update_local_event(
+                User.register(
+                    email=f"ad{zone[-3:]}@test.com", username=f"ad{zone[-3:]}"
+                ).identity,
+                title="Fair",
+                start_time=start,
+                end_time=end,
+                all_day=True,
+                timezone=zone,
+                place=self.place,
+            )
+            post = local.latest_post
+            assert post is not None
+            fields = Event.fields_from_ap_event(post, local.ap_object)
+            assert fields is not None
+            assert fields["all_day"] and fields["timezone"] == zone
+            assert fields["start_time"] == local.start_time
+            assert fields["end_time"] == local.end_time
 
     def test_prune_keeps_events_until_over_and_removes_mirrors(self, settings):
         over_obj = self._obj(

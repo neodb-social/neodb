@@ -7,12 +7,17 @@ from django.db.models import Q
 from django.utils import timezone
 
 from activities.models import Post
+from core.event_time import LONGEST_EVENT, NO_START_KEPT
 
 
 def running_event_ids(cutoff: datetime.datetime) -> list[int]:
     """Remote Event posts made before ``cutoff`` that are not over."""
     events = Post.objects.filter(
-        local=False, created__lt=cutoff, type=Post.Types.event
+        local=False,
+        created__lt=cutoff,
+        # anything older is over, whatever it says
+        created__gt=timezone.now() - NO_START_KEPT - LONGEST_EVENT,
+        type=Post.Types.event,
     ).only("id", "type", "type_data", "created")
     return [post.id for post in events.iterator() if not post.is_over_event()]
 
