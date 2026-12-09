@@ -4,7 +4,7 @@ The following external sites are supported for importing catalog items.
 
 | Site | Media types | Import archive |
 | ---- | ----------- | -------------- |
-| Anchor (ATProto) | *(venues are matched to OpenStreetMap places)* | Yes, check-ins in the repository of your linked ATProto account |
+| Anchor (ATProto) | *(venues are matched to OpenStreetMap places)* | Yes, Anchor has closed; this reads the check-ins that remain in the repository of your linked ATProto account |
 | AniList | Movie · TV (Season) · Book (Edition) | |
 | Apple Music | Music (Album) | |
 | Apple Podcasts | Podcast | |

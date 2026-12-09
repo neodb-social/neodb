@@ -1,23 +1,39 @@
 """Import check-ins from Anchor (dropanchor.app), an app on ATProto.
 
-Anchor keeps each check-in as an ``app.dropanchor.checkin`` record, keyed by
-a TID, in the repository of its member. The published lexicon has ``text``
-(at most 3000 characters), ``createdAt``, ``address`` (``name``, ``street``,
-``locality``, ``region``, ``postalCode``, ``country``), ``geo``
-(``latitude`` and ``longitude`` as strings) and, optionally, ``fsq``
-(``fsqPlaceId``), ``image`` and ``category``. Older records have
-``coordinates`` in place of ``geo``, at times with numbers, and an
-``addressRef``, a strong ref to a ``community.lexicon.location.address``
-record in the same repository, in place of ``address``.
+Anchor has closed. This import reads the check-ins that remain in the
+member's own ATProto repository, once. Its lexicon is no longer served, so
+the shapes of its records are pinned here, as Anchor published them, and
+nothing is resolved at run time.
+
+A record of ``app.dropanchor.checkin`` has ``createdAt``, the time of the
+visit (its key, a TID, is not), and ``text``, which may be "". Its venue
+comes in one of three shapes, and any key may be missing:
+
+1. ``geo`` (``latitude`` and ``longitude`` as strings), ``address``
+   (``name``, ``street``, ``locality``, ``region``, ``postalCode``,
+   ``country``) and at times ``fsq`` (``fsqPlaceId``, ``name``,
+   ``latitude``, ``longitude``), ``image`` and ``category``;
+2. older records: ``coordinates`` (strings or numbers) and ``addressRef``,
+   a strong ref to a ``community.lexicon.location.address`` record, which
+   is read only from the same repository;
+3. older records: ``locations``, a list of such geo and address objects.
+
+The name of the venue is ``address.name``, else ``fsq.name``, else
+``geo.name``. Its point is that of ``geo``, else of ``fsq``: the point of
+the venue, not of the member.
 
 Only the repository of the ATProto account linked to the member is read, by
 its DID, never one named by a handle that a member types, so nobody imports
 the visits of another person. It is read with an unauthenticated
-``com.atproto.repo.listRecords`` on its PDS, page by page.
+``com.atproto.repo.listRecords`` on its PDS, page by page; a page is read as
+a stream of at most PAGE_BYTES in at most REQUEST_SECONDS, and no redirect
+is followed.
 """
 
 import datetime
+import json
 import logging
+import time
 from typing import Any
 
 import httpx
@@ -36,7 +52,9 @@ from .checkin import (
     CheckinSourceError,
     Venue,
     Visit,
+    full_key,
     plain_text,
+    source_name,
 )
 
 logger = logging.getLogger(__name__)
@@ -46,7 +64,12 @@ ADDRESS_COLLECTION = "community.lexicon.location.address"
 PAGE_SIZE = 100
 # pages of one collection; with PAGE_SIZE this holds MAX_VISITS records
 MAX_PAGES = MAX_VISITS // PAGE_SIZE
-REQUEST_TIMEOUT = 30
+# bytes of one page, and seconds to read it, so that a slow or hostile PDS
+# holds no worker for long
+PAGE_BYTES = 8 * 1024 * 1024
+REQUEST_SECONDS = 60
+REQUEST_TIMEOUT = 15
+_ADDRESS_KEYS = ("street", "locality", "region", "postalCode", "country")
 
 
 def resolve_pds(did: str, fallback: str | None = None) -> str:
@@ -66,17 +89,33 @@ def resolve_pds(did: str, fallback: str | None = None) -> str:
 
 
 def get_json(url: str, params: dict[str, Any]) -> dict[str, Any]:
-    response = httpx.get(
-        url,
-        params=params,
-        headers={
-            "User-Agent": settings.NEODB_USER_AGENT,
-            "Accept": "application/json",
-        },
-        timeout=REQUEST_TIMEOUT,
-    )
-    response.raise_for_status()
-    data = response.json()
+    """The JSON object a GET of ``url`` answers, read as a stream of at most
+    PAGE_BYTES in at most REQUEST_SECONDS."""
+    deadline = time.monotonic() + REQUEST_SECONDS
+    chunks: list[bytes] = []
+    size = 0
+    with httpx.Client(timeout=REQUEST_TIMEOUT, follow_redirects=False) as client:
+        with client.stream(
+            "GET",
+            url,
+            params=params,
+            headers={
+                "User-Agent": settings.NEODB_USER_AGENT,
+                "Accept": "application/json",
+            },
+        ) as response:
+            response.raise_for_status()
+            declared = response.headers.get("Content-Length", "")
+            if declared.isdigit() and int(declared) > PAGE_BYTES:
+                raise ValueError("answer too large")
+            for chunk in response.iter_bytes():
+                size += len(chunk)
+                if size > PAGE_BYTES:
+                    raise ValueError("answer too large")
+                if time.monotonic() > deadline:
+                    raise TimeoutError("answer too slow")
+                chunks.append(chunk)
+    data = json.loads(b"".join(chunks))
     if not isinstance(data, dict):
         raise ValueError("unexpected answer")
     return data
@@ -85,9 +124,9 @@ def get_json(url: str, params: dict[str, Any]) -> dict[str, Any]:
 def list_records(pds: str, did: str, collection: str) -> list[dict[str, Any]]:
     """The records of a collection in a repository, at most MAX_VISITS.
 
-    A repository without the collection has none. Raises CheckinSourceError
-    for more records than that, and the error of the request for a failed
-    one.
+    A repository without the collection has none. Paging stops at a page
+    with no records or no cursor. Raises CheckinSourceError for more records
+    than MAX_VISITS, and the error of the request for a failed one.
     """
     records: list[dict[str, Any]] = []
     cursor: str | None = None
@@ -118,10 +157,6 @@ def list_records(pds: str, did: str, collection: str) -> list[dict[str, Any]]:
     )
 
 
-def _text(value: Any, limit: int = 500) -> str:
-    return value.strip()[:limit] if isinstance(value, str) else ""
-
-
 def _dict(value: Any) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
@@ -134,6 +169,30 @@ def parse_time(value: Any) -> datetime.datetime | None:
     except ValueError:
         return None
     return dt if dt.tzinfo else dt.replace(tzinfo=datetime.UTC)
+
+
+def _point(d: dict[str, Any]) -> tuple[float, float] | None:
+    point = coerce_coordinates(d.get("latitude"), d.get("longitude"))
+    return None if point == (0.0, 0.0) else point
+
+
+def _locations(value: dict[str, Any]) -> tuple[dict, dict, dict]:
+    """The geo, address and fsq objects of a record of the third shape."""
+    geo: dict[str, Any] = {}
+    address: dict[str, Any] = {}
+    fsq: dict[str, Any] = {}
+    locations = value.get("locations")
+    for loc in locations if isinstance(locations, list) else []:
+        loc = _dict(loc)
+        kind = loc.get("$type")
+        kind = kind.rsplit(".", 1)[-1] if isinstance(kind, str) else ""
+        if kind == "fsq" or "fsqPlaceId" in loc:
+            fsq = fsq or loc
+        elif kind == "address" or (not kind and any(k in loc for k in _ADDRESS_KEYS)):
+            address = address or loc
+        elif kind == "geo" or "latitude" in loc:
+            geo = geo or loc
+    return geo, address, fsq
 
 
 def parse_record(
@@ -154,32 +213,36 @@ def parse_record(
     when = parse_time(value.get("createdAt"))
     if when is None:
         raise ValueError("no time")
-    geo = _dict(value.get("geo")) or _dict(value.get("coordinates"))
-    point = coerce_coordinates(geo.get("latitude"), geo.get("longitude"))
-    address = _dict(value.get("address"))
+    geo, address, fsq = _locations(value)
+    geo = _dict(value.get("geo")) or _dict(value.get("coordinates")) or geo
+    address = _dict(value.get("address")) or address
+    fsq = _dict(value.get("fsq")) or fsq
     if not address:
         ref = _dict(value.get("addressRef")).get("uri")
-        if isinstance(ref, str) and ref.startswith(f"at://{did}/"):
+        if isinstance(ref, str) and ref.startswith(f"at://{did}/{ADDRESS_COLLECTION}/"):
             address = addresses.get(ref, {})
-    fsq = _dict(value.get("fsq"))
+    point = _point(geo) or _point(fsq)
     name = next(
-        (n for n in (_text(d.get("name")) for d in (address, geo, fsq)) if n), ""
+        (n for n in (source_name(d.get("name")) for d in (address, fsq, geo)) if n),
+        "",
     )
-    fsq_id = _text(fsq.get("fsqPlaceId"), 100)
-    if fsq_id:
-        key = f"fsq:{fsq_id}"
-    elif name and point:
-        key = f"anchor:{name}|{point[0]:.4f},{point[1]:.4f}"
+    key = full_key(name)
+    if key and point:
+        # one name may be a chain with venues in many cities
+        venue_key = f"anchor:{key}|{point[0]:.4f},{point[1]:.4f}"
+        cache_key = venue_key
     else:
-        key = f"anchor-visit:{uri}"
+        venue_key = f"anchor-visit:{uri}"
+        cache_key = None
     return Visit(
         ref=uri,
         time=when,
         venue=Venue(
-            key=key,
+            key=venue_key,
             name=name,
             latitude=point[0] if point else None,
             longitude=point[1] if point else None,
+            cache_key=cache_key,
         ),
         text=plain_text(value.get("text")),
     )
@@ -194,8 +257,8 @@ def _needs_addresses(records: list[dict[str, Any]]) -> bool:
 
 
 class AnchorImporter(CheckinImportMixin, BaseImporter):
-    """Import the check-ins in the repository of the linked ATProto account
-    (see the module)."""
+    """Import the check-ins that remain in the repository of the linked
+    ATProto account (see the module)."""
 
     class Meta:
         app_label = "journal"  # workaround bug in TypedModel

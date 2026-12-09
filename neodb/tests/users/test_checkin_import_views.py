@@ -1,7 +1,10 @@
+import datetime
+
 import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client
 from django.urls import reverse
+from django.utils import timezone
 from lxml import html
 
 from common.models import SiteConfig
@@ -56,6 +59,7 @@ def test_anchor_tile_only_with_a_linked_account(client, user):
     _link(user)
     content = client.get(reverse("users:data")).content.decode()
     assert reverse("users:import_anchor") in content
+    assert "Closed; reads what remains in your repository" in content
 
 
 def test_anchor_page_without_account_has_no_form(client):
@@ -70,13 +74,14 @@ def test_anchor_page_with_account(client, user):
     _link(user)
     content = client.get(reverse("users:import_anchor")).content.decode()
     assert "@views.example.com" in content
+    assert "Anchor has closed; this reads the check-ins that remain" in content
     assert _checked(content) == ["v_visibility_2"]
 
 
 def test_swarm_page_defaults_to_mentioned_only(client):
     content = client.get(reverse("users:import_swarm")).content.decode()
     assert _checked(content) == ["v_visibility_2"]
-    assert "rounded to 3 decimals" in content
+    assert "rounded to 2 decimals" in content
 
 
 def test_swarm_page_without_place_search(client):
@@ -95,11 +100,53 @@ def test_swarm_upload(client, user, _no_queue):
     zipped = swarm_zip({"checkins1.json": swarm_file([swarm_checkin()])})
     response = client.post(reverse("users:import_swarm"), {"file": _upload(zipped)})
     assert response.status_code == 302
+    assert response["Location"] == reverse("users:import_swarm")
     task = SwarmImporter.latest_task(user)
     assert task is not None
     assert task.metadata["visibility"] == 2
     assert task.metadata["file"]
     assert _no_queue == [task]
+    # the page the form swaps its section from has the status and cancel
+    page = html.fromstring(client.get(response["Location"]).content)
+    (section,) = page.xpath('//*[@id="checkin-import"]')
+    assert section.xpath(".//*[contains(@class, 'task-status')]")
+    assert section.xpath(f'.//form[@action="{reverse("users:import_swarm_cancel")}"]')
+    assert not section.xpath('.//input[@type="file"]')
+
+
+@pytest.mark.parametrize("running", [SwarmImporter, AnchorImporter])
+def test_second_checkin_import_refused(client, user, running, tmp_path):
+    _link(user)
+    if running is SwarmImporter:
+        running.create(user, visibility=2, file=str(tmp_path / "a.zip"))
+    else:
+        running.create(user, visibility=2, did=DID)
+    zipped = swarm_zip({"checkins1.json": swarm_file([swarm_checkin()])})
+    response = client.post(reverse("users:import_swarm"), {"file": _upload(zipped)})
+    assert response.status_code == 400
+    response = client.post(reverse("users:import_anchor"), {"visibility": "2"})
+    assert response.status_code == 400
+    assert Task.objects.filter(user=user).count() == 1
+    for name in ("users:import_swarm", "users:import_anchor"):
+        page = client.get(reverse(name)).content.decode()
+        assert 'name="visibility"' not in page
+    other = "users:import_anchor" if running is SwarmImporter else "users:import_swarm"
+    assert (
+        "An import of check-ins is running"
+        in client.get(reverse(other)).content.decode()
+    )
+
+
+def test_stale_checkin_import_does_not_block(client, user, tmp_path):
+    task = SwarmImporter.create(user, visibility=2, file=str(tmp_path / "a.zip"))
+    Task.objects.filter(pk=task.pk).update(
+        state=Task.States.started,
+        edited_time=timezone.now() - datetime.timedelta(hours=2),
+    )
+    zipped = swarm_zip({"checkins1.json": swarm_file([swarm_checkin()])})
+    response = client.post(reverse("users:import_swarm"), {"file": _upload(zipped)})
+    assert response.status_code == 302
+    assert SwarmImporter.objects.filter(user=user).count() == 2
 
 
 def test_swarm_upload_of_one_file(client, user):
@@ -148,6 +195,7 @@ def test_anchor_import_uses_the_linked_did(client, user, _no_queue):
         reverse("users:import_anchor"), {"visibility": "1", "did": "did:plc:other"}
     )
     assert response.status_code == 302
+    assert response["Location"] == reverse("users:import_anchor")
     task = AnchorImporter.latest_task(user)
     assert task is not None
     assert task.metadata["did"] == DID
@@ -207,7 +255,7 @@ def test_cancel_needs_post(client):
 def test_status_lists_places_not_found(client, user):
     task = SwarmImporter.create(user, visibility=2)
     task.metadata["unresolved_items"] = [
-        "Lost Diner | 2018-02-03 | 11.00000, 20.00010 | place not found"
+        "Lost Diner | 2018-02-03 | https://foursquare.com/v/lost | place not found"
     ]
     Task.objects.filter(pk=task.pk).update(
         metadata=task.metadata, state=Task.States.complete
@@ -215,9 +263,13 @@ def test_status_lists_places_not_found(client, user):
     response = client.get(
         reverse("users:user_task_status", args=["journal.swarmimporter"])
     )
+    # the poll of an ended import swaps the form back in
+    assert response["HX-Retarget"] == "#checkin-import"
+    assert response["HX-Reselect"] == "#checkin-import"
     content = response.content.decode()
     assert "Places not found" in content
-    assert "Lost Diner | 2018-02-03" in content
+    assert "Lost Diner | 2018-02-03 | https://foursquare.com/v/lost" in content
+    assert 'type="file"' in content
     page = client.get(reverse("users:import_swarm")).content.decode()
     assert "Lost Diner" in page
     assert reverse("users:import_swarm_cancel") not in page
@@ -227,3 +279,8 @@ def test_running_import_shows_cancel(client, user):
     SwarmImporter.create(user, visibility=2)
     page = client.get(reverse("users:import_swarm")).content.decode()
     assert reverse("users:import_swarm_cancel") in page
+    assert 'type="file"' not in page
+    response = client.get(
+        reverse("users:user_task_status", args=["journal.swarmimporter"])
+    )
+    assert "HX-Retarget" not in response

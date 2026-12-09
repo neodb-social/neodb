@@ -1,16 +1,25 @@
 """Import check-ins from the data export of Foursquare Swarm.
 
 The export is a zip with ``checkins1.json``, ``checkins2.json`` and so on
-(older ones have one ``checkins.json``), next to photos, tips, lists and the
-like, which are not read. Each check-in file is ``{"count": n, "items":
-[...]}``. A check-in has ``id``; ``createdAt``, a UTC time such as
-``2024-11-14 05:00:09.000000`` (a number of seconds in old exports);
-``timeZoneOffset``, the local zone in minutes; ``venue`` with ``id``,
-``name`` and ``url``; ``shout``, its text; ``visibility`` (public, friends,
-closeFriends or private); and in most exports ``lat`` and ``lng``.
+(older ones have one ``checkins.json``), at its top or in a folder, next to
+photos, tips, lists, CSV copies and the like, which are not read. Each
+check-in file is ``{"count": n, "items": [...]}``. A check-in has ``id``;
+``createdAt``, a UTC time such as ``2024-11-14 05:00:09.000000`` (whole
+seconds in exports of 2019); ``timeZoneOffset``, minutes east of UTC;
+``type``, where ``venueless`` and ``shout`` have no venue; ``venue`` with
+``id``, ``name`` and ``url``; ``shout``, its text; ``visibility`` (public,
+friends, closeFriends or private) or ``private``; and, in exports made after
+December 2024, ``lat``, ``lng`` and ``hacc``.
 
-The zip is read in memory, never extracted, and only the check-in files at
-its top or in one folder are opened.
+``lat`` and ``lng`` are where the phone was, ``hacc`` how sure it was, in
+metres. They are used in memory only, to find the place of the venue near
+them (checkin.phone_radius), and are kept nowhere: not in a check-in, the
+task, a cache, a log line or an error. Nor is ``canonicalUrl`` or ``url``
+kept: a check-in keeps ``swarm:<id>`` of its visit, and the places found
+are kept by ``swarm:<id>`` of the venue.
+
+The zip is read in memory, never extracted, and only its check-in files are
+opened.
 """
 
 import datetime
@@ -18,6 +27,8 @@ import json
 import posixpath
 import re
 import zipfile
+import zlib
+from dataclasses import dataclass, field
 from typing import Any
 
 from django.utils.dateparse import parse_datetime
@@ -30,21 +41,40 @@ from journal.models.common import VisibilityType
 from .base import BaseImporter
 from .checkin import (
     MAX_VISITS,
+    PHONE_MAX_RADIUS_M,
+    VENUE_RADIUS_M,
     CheckinImportMixin,
     CheckinSourceError,
     Venue,
     Visit,
+    phone_radius,
     plain_text,
+    source_name,
+    source_text,
 )
 
 _CHECKIN_FILE = re.compile(r"^checkins\d*\.json$", re.IGNORECASE)
 # a zip holds photos too, so its members are many
 MAX_ZIP_MEMBERS = 100_000
 MAX_CHECKIN_FILES = 100
-# uncompressed size of one check-in file
+# uncompressed size of one check-in file, and of all of them
 MAX_CHECKIN_FILE_SIZE = 64 * 1024 * 1024
+MAX_CHECKIN_TOTAL_SIZE = 256 * 1024 * 1024
 # a zone offset beyond this is not one
 _MAX_OFFSET_MINUTES = 18 * 60
+_NO_VENUE_TYPES = frozenset({"venueless", "shout"})
+_VENUE_ID = re.compile(r"[0-9A-Za-z_-]{1,64}")
+_VENUE_PAGE = re.compile(r"^https?://(?:www\.)?foursquare\.com/v/", re.IGNORECASE)
+# what an unreadable zip raises
+_ZIP_ERRORS = (
+    zipfile.BadZipFile,
+    zipfile.LargeZipFile,
+    NotImplementedError,
+    RuntimeError,
+    EOFError,
+    OSError,
+    zlib.error,
+)
 
 _VISIBILITY = {
     "public": VisibilityType.Public,
@@ -66,29 +96,31 @@ def _unsafe_name(name: str) -> bool:
 
 
 def checkin_members(zf: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
-    """The check-in files of an export, in name order.
+    """The check-in files of an export, at any depth, in name order.
 
     Raises CheckinSourceError for a zip that names a file outside it, has
-    too many files, or has a check-in file that is too large.
+    too many files, or has check-in files that are too large.
     """
     infos = zf.infolist()
     if len(infos) > MAX_ZIP_MEMBERS:
         raise CheckinSourceError(_("The zip file has too many files."))
     found = []
+    total = 0
     for info in infos:
         if _unsafe_name(info.filename):
             raise CheckinSourceError(_("The zip file names a file outside of it."))
         if info.is_dir() or not _CHECKIN_FILE.match(posixpath.basename(info.filename)):
             continue
-        if info.filename.count("/") > 1:
-            continue
         if info.file_size > MAX_CHECKIN_FILE_SIZE:
             raise CheckinSourceError(
                 _("{name} is too large.").format(name=info.filename)
             )
+        total += info.file_size
         found.append(info)
     if len(found) > MAX_CHECKIN_FILES:
         raise CheckinSourceError(_("The zip file has too many check-in files."))
+    if total > MAX_CHECKIN_TOTAL_SIZE:
+        raise CheckinSourceError(_("The check-in files in the zip file are too large."))
 
     def order(info: zipfile.ZipInfo) -> tuple[str, int]:
         number = re.sub(r"\D", "", posixpath.basename(info.filename))
@@ -113,127 +145,182 @@ def _items(raw: bytes, name: str) -> list[Any]:
 
 def parse_time(value: Any, offset: Any) -> datetime.datetime | None:
     """The time of a check-in, aware and in its local zone when known."""
-    dt: datetime.datetime | None = None
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        try:
+    try:
+        dt: datetime.datetime | None = None
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
             dt = datetime.datetime.fromtimestamp(value, datetime.UTC)
-        except OverflowError, OSError, ValueError:
-            return None
-    elif isinstance(value, str) and value.strip():
-        try:
+        elif isinstance(value, str) and value.strip():
             dt = parse_datetime(value.strip())
-        except ValueError:
+            if dt is not None and dt.tzinfo is None:
+                dt = dt.replace(tzinfo=datetime.UTC)
+        if dt is None:
             return None
-        if dt is not None and dt.tzinfo is None:
-            dt = dt.replace(tzinfo=datetime.UTC)
-    if dt is None:
+        if (
+            isinstance(offset, int)
+            and not isinstance(offset, bool)
+            and abs(offset) <= _MAX_OFFSET_MINUTES
+        ):
+            # a time near year 1 or 9999 has no local time in some zones
+            dt = dt.astimezone(datetime.timezone(datetime.timedelta(minutes=offset)))
+        return dt
+    except OverflowError, OSError, ValueError:
         return None
-    if (
-        isinstance(offset, int)
-        and not isinstance(offset, bool)
-        and abs(offset) <= _MAX_OFFSET_MINUTES
-    ):
-        dt = dt.astimezone(datetime.timezone(datetime.timedelta(minutes=offset)))
-    return dt
 
 
-def _text(value: Any, limit: int = 500) -> str:
-    return value.strip()[:limit] if isinstance(value, str) else ""
+def _visibility(item: dict[str, Any]) -> int:
+    """The narrowest visibility the check-in asks for: one marked private,
+    or with a visibility not known here, is private; one with none leaves it
+    to the form."""
+    if item.get("private") is True:
+        return VisibilityType.Private
+    value = item.get("visibility")
+    if value is None:
+        return VisibilityType.Public
+    if not isinstance(value, str):
+        return VisibilityType.Private
+    return _VISIBILITY.get(value.strip().lower(), VisibilityType.Private)
+
+
+def _accuracy(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    return float(value) if 0 <= value < 1e6 else 0.0
 
 
 def parse_checkin(item: Any) -> Visit | None:
     """A visit from one item of a check-in file.
 
-    None for an item that is not a check-in. Raises ValueError for a
-    check-in without an id or a time.
+    None for a check-in with no venue. Raises ValueError for an item that is
+    not a check-in, or one without an id or a time.
     """
     if not isinstance(item, dict):
         raise ValueError("not an object")
     kind = item.get("type")
-    if isinstance(kind, str) and kind.lower() != "checkin":
+    venue = item.get("venue")
+    if (
+        isinstance(kind, str) and kind.strip().lower() in _NO_VENUE_TYPES
+    ) or not isinstance(venue, dict):
         return None
-    checkin_id = _text(item.get("id"), 100)
+    checkin_id = source_text(item.get("id"), 100)
     if not checkin_id:
         raise ValueError("no id")
     when = parse_time(item.get("createdAt"), item.get("timeZoneOffset"))
     if when is None:
         raise ValueError("no time")
-    venue = item.get("venue") if isinstance(item.get("venue"), dict) else {}
-    assert isinstance(venue, dict)
-    name = _text(venue.get("name"))
-    venue_id = _text(venue.get("id"), 100)
+    name = source_name(venue.get("name"))
+    venue_id = source_text(venue.get("id"), 100)
+    if not _VENUE_ID.fullmatch(venue_id):
+        venue_id = ""
+    if not name and not venue_id:
+        return None
     point = coerce_coordinates(item.get("lat"), item.get("lng"))
-    if point is None:
+    catalog_radius = search_radius = float(PHONE_MAX_RADIUS_M)
+    if point is not None:
+        catalog_radius = phone_radius(_accuracy(item.get("hacc")))
+    else:
         location = venue.get("location")
         if isinstance(location, dict):
+            # the point of the venue itself
             point = coerce_coordinates(location.get("lat"), location.get("lng"))
+            catalog_radius = search_radius = float(VENUE_RADIUS_M)
     if point == (0.0, 0.0):
         point = None
-    visibility = _VISIBILITY.get(_text(item.get("visibility")).lower(), 0)
-    if item.get("private") is True:
-        visibility = VisibilityType.Private
-    if venue_id:
-        key = f"swarm:{venue_id}"
-    elif name and point:
-        # one name may be a chain with venues in many cities
-        key = f"swarm-name:{name}|{point[0]:.2f},{point[1]:.2f}"
-    else:
-        key = f"swarm-visit:{checkin_id}"
+    url = venue.get("url")
+    link = (
+        f"https://foursquare.com/v/{venue_id}"
+        if venue_id and isinstance(url, str) and _VENUE_PAGE.match(url)
+        else ""
+    )
     return Visit(
         ref=f"swarm:{checkin_id}",
         time=when,
         venue=Venue(
-            key=key,
+            key=f"swarm:{venue_id}" if venue_id else f"swarm-visit:{checkin_id}",
             name=name,
             latitude=point[0] if point else None,
             longitude=point[1] if point else None,
+            catalog_radius_m=catalog_radius,
+            search_radius_m=search_radius,
+            cache_key=f"swarm:{venue_id}" if venue_id else None,
+            link=link,
         ),
         text=plain_text(item.get("shout")),
-        visibility=int(visibility),
+        visibility=_visibility(item),
     )
 
 
-def read_export(path: str) -> tuple[list[Visit], int]:
-    """The visits of an export zip or of one check-in file, and the number
-    of check-ins that could not be read."""
-    raw_files: list[tuple[str, list[Any]]] = []
-    if zipfile.is_zipfile(path):
-        with zipfile.ZipFile(path) as zf:
-            members = checkin_members(zf)
-            if not members:
-                raise CheckinSourceError(_("The zip file has no check-in files."))
-            for info in members:
-                with zf.open(info) as f:
-                    raw = f.read(MAX_CHECKIN_FILE_SIZE + 1)
-                if len(raw) > MAX_CHECKIN_FILE_SIZE:
-                    raise CheckinSourceError(
-                        _("{name} is too large.").format(name=info.filename)
-                    )
-                raw_files.append((info.filename, _items(raw, info.filename)))
-    else:
-        with open(path, "rb") as f:
-            raw = f.read(MAX_CHECKIN_FILE_SIZE + 1)
-        if len(raw) > MAX_CHECKIN_FILE_SIZE:
-            raise CheckinSourceError(_("The file is too large."))
-        raw_files.append(("checkins.json", _items(raw, "checkins.json")))
-    if sum(len(items) for _name, items in raw_files) > MAX_VISITS:
-        raise CheckinSourceError(
-            _("The export has more than {count} check-ins.").format(count=MAX_VISITS)
-        )
-    visits: list[Visit] = []
-    bad = 0
-    seen: set[str] = set()
-    for _name, items in raw_files:
+@dataclass
+class Export:
+    """What an export holds: its visits, and the check-ins it could not
+    read or that have no venue."""
+
+    visits: list[Visit] = field(default_factory=list)
+    bad: int = 0
+    no_venue: int = 0
+    _count: int = 0
+    _seen: set[str] = field(default_factory=set)
+
+    def add(self, items: list[Any]) -> None:
+        self._count += len(items)
+        if self._count > MAX_VISITS:
+            raise CheckinSourceError(
+                _("The export has more than {count} check-ins.").format(
+                    count=MAX_VISITS
+                )
+            )
         for item in items:
             try:
                 visit = parse_checkin(item)
             except ValueError:
-                bad += 1
+                self.bad += 1
                 continue
-            if visit and visit.ref not in seen:
-                seen.add(visit.ref)
-                visits.append(visit)
-    return visits, bad
+            if visit is None:
+                self.no_venue += 1
+            elif visit.ref not in self._seen:
+                self._seen.add(visit.ref)
+                self.visits.append(visit)
+
+
+def _read_zip(path: str, export: Export) -> None:
+    with zipfile.ZipFile(path) as zf:
+        members = checkin_members(zf)
+        if not members:
+            raise CheckinSourceError(_("The zip file has no check-in files."))
+        total = 0
+        for info in members:
+            with zf.open(info) as f:
+                raw = f.read(MAX_CHECKIN_FILE_SIZE + 1)
+            total += len(raw)
+            if len(raw) > MAX_CHECKIN_FILE_SIZE:
+                raise CheckinSourceError(
+                    _("{name} is too large.").format(name=info.filename)
+                )
+            if total > MAX_CHECKIN_TOTAL_SIZE:
+                raise CheckinSourceError(
+                    _("The check-in files in the zip file are too large.")
+                )
+            # each file is read into visits before the next one is opened
+            export.add(_items(raw, info.filename))
+            del raw
+
+
+def read_export(path: str) -> Export:
+    """The visits of an export zip or of one check-in file."""
+    export = Export()
+    try:
+        if zipfile.is_zipfile(path):
+            _read_zip(path, export)
+            return export
+        with open(path, "rb") as f:
+            raw = f.read(MAX_CHECKIN_FILE_SIZE + 1)
+    except CheckinSourceError:
+        raise
+    except _ZIP_ERRORS:
+        raise CheckinSourceError(_("The file cannot be read."))
+    if len(raw) > MAX_CHECKIN_FILE_SIZE:
+        raise CheckinSourceError(_("The file is too large."))
+    export.add(_items(raw, "checkins.json"))
+    return export
 
 
 class SwarmImporter(CheckinImportMixin, BaseImporter):
@@ -263,15 +350,25 @@ class SwarmImporter(CheckinImportMixin, BaseImporter):
                 pass
 
     def read_visits(self) -> list[Visit]:
-        visits, bad = read_export(self.local_path())
-        self.metadata["failed"] += bad
-        self.metadata["processed"] += bad
-        if bad:
-            self.metadata["failed_items"].append(
+        export = read_export(self.local_path())
+        m = self.metadata
+        m["failed"] += export.bad
+        m["skipped"] += export.no_venue
+        m["processed"] += export.bad + export.no_venue
+        if export.bad:
+            m["failed_items"].append(
                 ngettext(
                     "{count} check-in in the file has no id or time.",
                     "{count} check-ins in the file have no id or time.",
-                    bad,
-                ).format(count=bad)
+                    export.bad,
+                ).format(count=export.bad)
             )
-        return visits
+        if export.no_venue:
+            m["notes"].append(
+                ngettext(
+                    "{count} check-in has no venue and was skipped.",
+                    "{count} check-ins have no venue and were skipped.",
+                    export.no_venue,
+                ).format(count=export.no_venue)
+            )
+        return export.visits

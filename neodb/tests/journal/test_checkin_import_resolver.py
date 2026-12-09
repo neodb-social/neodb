@@ -1,5 +1,8 @@
+import datetime
+
 import httpx
 import pytest
+from django.core.cache import cache
 
 from catalog.common import ResourceContent
 from catalog.models import Place, PlaceKind
@@ -7,16 +10,23 @@ from catalog.sites.osm import OpenStreetMap, PhotonPlace
 from common.models import SiteConfig
 from journal.importers import checkin as checkin_import
 from journal.importers.checkin import (
+    LIMITER_WAIT,
     MAX_FAILURES_IN_A_ROW,
+    PHONE_MAX_RADIUS_M,
     Found,
-    Pacer,
     PlaceResolver,
     Venue,
+    Visit,
     distance_m,
+    full_key,
+    group_venues,
     name_keys,
     names_match,
+    phone_radius,
+    source_name,
+    source_text,
 )
-from journal.models import Checkin
+from journal.models import Checkin, Mark, ShelfType
 from users.models import User
 
 pytestmark = pytest.mark.django_db(databases="__all__")
@@ -32,12 +42,14 @@ def _isolated(isolated_cache, monkeypatch):
 
 
 @pytest.fixture
-def limiter(monkeypatch) -> list[int]:
-    calls: list[int] = []
+def limiter(monkeypatch) -> list[float]:
+    waits: list[float] = []
     monkeypatch.setattr(
-        checkin_import.nominatim_limiter, "acquire", lambda *a, **k: calls.append(1)
+        checkin_import.geocoder_limiter,
+        "acquire",
+        lambda timeout=15.0: waits.append(timeout),
     )
-    return calls
+    return waits
 
 
 @pytest.fixture
@@ -82,26 +94,6 @@ def owner():
     return User.register(email="resolver@example.com", username="resolver").identity
 
 
-class FakeClock:
-    def __init__(self) -> None:
-        self.now = 1000.0
-        self.slept: list[float] = []
-
-    def clock(self) -> float:
-        return self.now
-
-    def sleep(self, seconds: float) -> None:
-        self.slept.append(seconds)
-        self.now += seconds
-
-
-def _resolver(owner, **kwargs) -> PlaceResolver:
-    fake = FakeClock()
-    return PlaceResolver(
-        owner, pacer=Pacer(clock=fake.clock, sleep=fake.sleep), **kwargs
-    )
-
-
 def _place(name: str, lat: float | None = LAT, lon: float | None = LON, **kw) -> Place:
     return Place.objects.create(
         localized_title=[{"lang": "en", "text": name}],
@@ -126,9 +118,20 @@ def _candidate(
 
 
 def _venue(
-    name: str = "Café Synthétique", key: str = "v1", point: bool = True
+    name: str = "Café Synthétique",
+    key: str = "v1",
+    point: bool = True,
+    cache_key: str | None = None,
+    **kw,
 ) -> Venue:
-    return Venue(key, name, LAT if point else None, LON if point else None)
+    return Venue(
+        key,
+        name,
+        LAT if point else None,
+        LON if point else None,
+        cache_key=cache_key,
+        **kw,
+    )
 
 
 @pytest.mark.parametrize(
@@ -141,11 +144,13 @@ def _venue(
         ("Tokyo Station (東京駅)", "東京駅"),
         ("Tokyo Station (東京駅)", "Tokyo Station"),
         ("Starbucks (Terminal 2)", "Starbucks"),
+        ("スターバックス (Starbucks)", "Starbucks"),
         ("ｃａｆé", "CAFE"),
     ],
 )
 def test_names_match(a, b):
     assert names_match(a, [b])
+    assert names_match(b, [a])
 
 
 @pytest.mark.parametrize(
@@ -159,57 +164,85 @@ def test_names_match(a, b):
         ("Park", "Park Hyatt"),
         ("Starbucks (Terminal 2)", "Terminal 2"),
         ("星巴克 (国贸店)", "国贸店"),
+        # two names whose only common words are in brackets
+        ("Café One (東京駅)", "Bar Two (東京駅)"),
+        ("Tokyo Station (東京駅)", "Kyoto Station (東京駅)"),
     ],
 )
 def test_names_differ(a, b):
     assert not names_match(a, [b])
+    assert not names_match(b, [a])
 
 
 def test_name_keys_rule():
-    assert name_keys("The Café (Ünïcode) Ltd.") == {"cafeunicode", "cafe"}
-    assert name_keys("スターバックス (Starbucks)") == {
-        "スターバックスstarbucks",
-        "スターバックス",
-        "starbucks",
-    }
-    assert name_keys(None) == set()
+    keys = name_keys("The Café (Ünïcode) Ltd.")
+    assert keys.whole == {"cafeunicode", "cafe"} and not keys.inner
+    keys = name_keys("スターバックス (Starbucks)")
+    assert keys.whole == {"スターバックスstarbucks", "スターバックス"}
+    assert keys.inner == {"starbucks"}
+    assert not name_keys(None).whole
+    assert full_key("The Café (Paris)") == "cafeparis"
+    assert full_key("-") == ""
+
+
+def test_source_text_drops_what_a_database_cannot_store():
+    assert source_text("a\x00b\ud800c\x07\td\n") == "abc\td"
+    assert source_name(" Café \n\x00 Two ") == "Café Two"
+    assert source_text(5) == ""
 
 
 def test_distance():
     assert 110 < distance_m(LAT, LON, LAT + 0.001, LON) < 112
 
 
+def test_phone_radius():
+    assert phone_radius(None) == 150
+    assert phone_radius(65) == 215
+    assert phone_radius(5000) == PHONE_MAX_RADIUS_M
+
+
 def test_existing_place_within_range(owner, photon):
-    place = _place("Café Synthétique", LAT + 0.0005, LON)
+    place = _place("Café Synthétique", LAT + 0.0012, LON)
     _place("Café Synthétique", LAT + 0.01, LON)
-    r = _resolver(owner).resolve(_venue())
+    r = PlaceResolver(owner).resolve(_venue())
     assert r.found == Found.PLACE and r.place == place
     assert photon["calls"] == []
 
 
 def test_existing_place_out_of_range_or_other_name(owner, photon):
-    _place("Café Synthétique", LAT + 0.001, LON)
+    _place("Café Synthétique", LAT + 0.002, LON)
     _place("Other Café", LAT, LON)
     _place("Café Synthétique", LAT, LON, kind=PlaceKind.CITY)
-    r = _resolver(owner).resolve(_venue())
+    r = PlaceResolver(owner).resolve(_venue())
     assert r.found == Found.NOT_FOUND
     assert len(photon["calls"]) == 1
 
 
-def test_photon_hit_accepted(owner, photon, nominatim):
+def test_phone_point_is_matched_within_its_radius(owner, photon):
+    # about 250 m from where the phone was
+    place = _place("Café Synthétique", LAT + 0.00225, LON)
+    near = _venue(catalog_radius_m=phone_radius(30))
+    assert PlaceResolver(owner).resolve(near).found == Found.NOT_FOUND
+    wide = _venue(key="v2", catalog_radius_m=phone_radius(200))
+    assert PlaceResolver(owner).resolve(wide).place == place
+
+
+def test_photon_hit_accepted(owner, photon, nominatim, limiter):
     photon["answer"] = [
         _candidate(lat=LAT + 0.0005, osm="node/123"),
         _candidate(lat=LAT + 0.0001, osm="node/9", name="Other"),
     ]
-    resolver = _resolver(owner)
-    r = resolver.resolve(_venue())
+    r = PlaceResolver(owner).resolve(_venue())
     assert r.found == Found.PLACE and isinstance(r.place, Place)
     assert r.place.osm_id == "node/123"
     assert nominatim == ["https://www.openstreetmap.org/node/123"]
-    name, lat, lon = photon["calls"][0]
-    assert (name, lat, lon) == ("Café Synthétique", LAT, LON)
+    assert photon["calls"] == [("Café Synthétique", LAT, LON)]
+    # the search and the lookup each wait for the slot of the site
+    assert limiter == [LIMITER_WAIT, LIMITER_WAIT]
     # an OSM place already in the catalog is not read again
-    r2 = _resolver(owner).resolve(_venue(key="v2", name="Café Synthetique"))
+    r2 = PlaceResolver(owner).resolve(
+        _venue(key="v2", name="Café Synthetique", catalog_radius_m=10)
+    )
     assert r2.place == r.place
     assert len(nominatim) == 1
 
@@ -225,15 +258,21 @@ def test_photon_hit_accepted(owner, photon, nominatim):
 )
 def test_photon_hit_refused(owner, photon, nominatim, candidate):
     photon["answer"] = [candidate]
-    r = _resolver(owner).resolve(_venue())
+    r = PlaceResolver(owner).resolve(_venue())
     assert r.found == Found.NOT_FOUND
     assert nominatim == []
     assert not Place.objects.exists()
 
 
+def test_photon_hit_further_for_a_phone(owner, photon, nominatim):
+    photon["answer"] = [_candidate(lat=LAT + 0.0025)]  # about 278 m
+    venue = _venue(search_radius_m=PHONE_MAX_RADIUS_M, catalog_radius_m=150)
+    assert PlaceResolver(owner).resolve(venue).found == Found.PLACE
+
+
 def test_photon_off(owner, photon):
     SiteConfig.system.photon_url = ""
-    resolver = _resolver(owner)
+    resolver = PlaceResolver(owner)
     assert not resolver.search_on
     assert resolver.resolve(_venue()).found == Found.NOT_FOUND
     assert photon["calls"] == []
@@ -241,23 +280,24 @@ def test_photon_off(owner, photon):
 
 def test_osm_search_disabled(owner, photon):
     SiteConfig.system.search_sites = ["tmdb"]
-    assert not _resolver(owner).search_on
+    assert not PlaceResolver(owner).search_on
 
 
-def test_nominatim_off_matches_only_known_osm_places(owner, photon, nominatim):
+def test_nominatim_off_searches_nothing(owner, photon, nominatim):
     SiteConfig.system.nominatim_url = ""
     photon["answer"] = [_candidate()]
-    assert _resolver(owner).resolve(_venue()).found == Found.NOT_FOUND
-    assert nominatim == []
+    assert PlaceResolver(owner).resolve(_venue()).found == Found.NOT_FOUND
+    assert photon["calls"] == [] and nominatim == []
 
 
 def test_network_error(owner, photon):
     photon["answer"] = httpx.ConnectError("down")
-    resolver = _resolver(owner)
-    assert resolver.resolve(_venue()).found == Found.ERROR
-    # a failure is not cached across imports
+    venue = _venue(cache_key="anchor:x")
+    assert PlaceResolver(owner).resolve(venue).found == Found.ERROR
+    # a failure is not kept across imports
     photon["answer"] = [_candidate(name="Other")]
-    assert _resolver(owner).resolve(_venue()).found == Found.NOT_FOUND
+    assert PlaceResolver(owner).resolve(venue).found == Found.NOT_FOUND
+    assert len(photon["calls"]) == 2
 
 
 def test_nominatim_error(owner, photon, monkeypatch):
@@ -266,12 +306,21 @@ def test_nominatim_error(owner, photon, monkeypatch):
 
     monkeypatch.setattr(OpenStreetMap, "scrape", scrape)
     photon["answer"] = [_candidate()]
-    assert _resolver(owner).resolve(_venue()).found == Found.ERROR
+    assert PlaceResolver(owner).resolve(_venue()).found == Found.ERROR
+    # the url may be looked up again by the next import
+    assert cache.get("_fetch_lock:https://www.openstreetmap.org/node/123") is None
+
+
+def test_url_looked_up_elsewhere_now(owner, photon, nominatim):
+    cache.set("_fetch_lock:https://www.openstreetmap.org/node/123", 1, 60)
+    photon["answer"] = [_candidate()]
+    assert PlaceResolver(owner).resolve(_venue()).found == Found.ERROR
+    assert nominatim == []
 
 
 def test_errors_in_a_row_stop_searching(owner, photon):
     photon["answer"] = httpx.ConnectError("down")
-    resolver = _resolver(owner)
+    resolver = PlaceResolver(owner)
     for i in range(MAX_FAILURES_IN_A_ROW + 3):
         assert resolver.resolve(_venue(key=f"k{i}", name=f"Venue {i}")).found == (
             Found.ERROR
@@ -279,47 +328,51 @@ def test_errors_in_a_row_stop_searching(owner, photon):
     assert len(photon["calls"]) == MAX_FAILURES_IN_A_ROW
 
 
-def test_cache_per_venue_and_across_imports(owner, photon):
+def test_none_found_is_kept_a_day_for_all_imports(owner, photon):
     photon["answer"] = [_candidate(name="Other")]
-    resolver = _resolver(owner)
-    assert resolver.resolve(_venue()).found == Found.NOT_FOUND
-    assert resolver.resolve(_venue()).found == Found.NOT_FOUND
+    resolver = PlaceResolver(owner)
+    venue = _venue(cache_key="swarm:abc")
+    assert resolver.resolve(venue).found == Found.NOT_FOUND
+    assert resolver.resolve(venue).found == Found.NOT_FOUND
     assert len(photon["calls"]) == 1
-    # a second import asks Photon nothing for the same venue
-    assert _resolver(owner).resolve(_venue(key="v9")).found == Found.NOT_FOUND
+    # another import, of another member, asks Photon nothing for the venue
+    other = User.register(email="resolver2@example.com", username="resolver2")
+    assert PlaceResolver(other.identity).resolve(venue).found == Found.NOT_FOUND
     assert len(photon["calls"]) == 1
-    # but a place added since is found
+    # but a place added to the catalog since is found
     place = _place("Café Synthétique")
-    assert _resolver(owner).resolve(_venue(key="v10")).place == place
+    assert PlaceResolver(owner).resolve(venue).place == place
+    # a venue kept by no key is searched again
+    assert PlaceResolver(owner).resolve(_venue(name="Elsewhere")).found == (
+        Found.NOT_FOUND
+    )
+    assert len(photon["calls"]) == 2
 
 
-def test_pacing_without_real_sleep(owner, photon, nominatim, limiter):
-    fake = FakeClock()
-    resolver = PlaceResolver(owner, pacer=Pacer(clock=fake.clock, sleep=fake.sleep))
-    photon["answer"] = [_candidate()]
-    resolver.resolve(_venue(key="a"))
-    photon["answer"] = [_candidate(name="Elsewhere", osm="node/77")]
-    resolver.resolve(_venue(key="b", name="Elsewhere"))
-    # Photon, Nominatim, Photon, Nominatim: one second apart
-    assert fake.slept == [1.0, 1.0, 1.0]
-    # every Photon request takes a slot of the shared Nominatim limiter
-    assert len(limiter) == 2
-
-
-def test_pacer_waits_only_what_is_left():
-    fake = FakeClock()
-    pacer = Pacer(interval=1.0, clock=fake.clock, sleep=fake.sleep)
-    pacer.wait()
-    fake.now += 0.25
-    pacer.wait()
-    fake.now += 5
-    pacer.wait()
-    assert fake.slept == [0.75]
+def test_place_found_is_kept_for_all_imports(owner, photon):
+    place = _place("Café Synthétique", LAT + 0.0005, LON)
+    assert PlaceResolver(owner).resolve(_venue(cache_key="swarm:abc")).place == place
+    keys = [k for k in cache._cache if "checkin_import:venue:" in k]  # pyrefly: ignore[missing-attribute]
+    # the key holds no member and no venue in plain text
+    assert len(keys) == 1 and "swarm" not in keys[0] and "resolver" not in keys[0]
+    # a visit without a point at the same venue gets the place
+    other = User.register(email="resolver3@example.com", username="resolver3")
+    r = PlaceResolver(other.identity).resolve(
+        _venue(point=False, key="v2", cache_key="swarm:abc")
+    )
+    assert r.place == place
+    # a place deleted since is not used
+    place.is_deleted = True
+    place.save()
+    r = PlaceResolver(other.identity).resolve(
+        _venue(point=False, key="v3", cache_key="swarm:abc")
+    )
+    assert r.found == Found.NO_POINT
 
 
 def test_lookup_cap(owner, photon):
     photon["answer"] = []
-    resolver = _resolver(owner, max_lookups=2)
+    resolver = PlaceResolver(owner, max_lookups=2)
     found = [
         resolver.resolve(_venue(key=f"k{i}", name=f"Venue {i}")).found for i in range(4)
     ]
@@ -332,24 +385,34 @@ def test_lookup_cap(owner, photon):
 
 
 def test_no_name(owner, photon):
-    assert _resolver(owner).resolve(_venue(name=" - ")).found == Found.NO_NAME
+    assert PlaceResolver(owner).resolve(_venue(name=" - ")).found == Found.NO_NAME
 
 
-def test_without_point_only_known_places_by_name(owner, photon):
+def test_without_point_only_known_places_by_full_name(owner, photon):
     known = _place("Café Synthétique", None, None)
     _place("Other Place", None, None)
-    resolver = _resolver(owner)
-    assert resolver.resolve(_venue(point=False)).found == Found.NOT_FOUND
+    assert PlaceResolver(owner).resolve(_venue(point=False)).found == Found.NO_POINT
     _visit(owner, known)
-    resolver = _resolver(owner)
+    resolver = PlaceResolver(owner)
     assert resolver.resolve(_venue(point=False)).place == known
+    # only the full name: no part, no words in brackets
+    assert resolver.resolve(_venue("Café Synthétique (Paris)", "v2", False)).found == (
+        Found.NO_POINT
+    )
     assert photon["calls"] == []
+
+
+def test_without_point_a_marked_place(owner, photon):
+    marked = _place("Synthetic Museum", None, None)
+    Mark(owner, marked).update(ShelfType.WISHLIST)
+    r = PlaceResolver(owner).resolve(_venue("Synthetic Museum", point=False))
+    assert r.place == marked
 
 
 def test_without_point_two_known_places_with_the_name(owner, photon):
     for lat in (1.0, 2.0):
         _visit(owner, _place("Café Synthétique", lat, LON))
-    assert _resolver(owner).resolve(_venue(point=False)).found == Found.NOT_FOUND
+    assert PlaceResolver(owner).resolve(_venue(point=False)).found == Found.NO_POINT
 
 
 def test_merged_place_resolves_to_its_target(owner, photon):
@@ -358,7 +421,7 @@ def test_merged_place_resolves_to_its_target(owner, photon):
     old.merged_to_item = target
     old.save()
     # a merged place is not near
-    assert _resolver(owner).resolve(_venue()).found == Found.NOT_FOUND
+    assert PlaceResolver(owner).resolve(_venue()).found == Found.NOT_FOUND
 
 
 def test_an_unexpected_error_is_one_venue_not_found(owner, photon, monkeypatch):
@@ -369,7 +432,22 @@ def test_an_unexpected_error_is_one_venue_not_found(owner, photon, monkeypatch):
         raise RuntimeError("broken")
 
     monkeypatch.setattr(Place, "nearby", nearby)
-    resolver = _resolver(owner)
+    resolver = PlaceResolver(owner)
     assert resolver.resolve(_venue()).found == Found.ERROR
     assert resolver.resolve(_venue()).found == Found.ERROR
     assert calls == [1]
+
+
+def test_group_venues_uses_medians_in_memory():
+    when = datetime.datetime(2024, 1, 1, tzinfo=datetime.UTC)
+    visits = [
+        Visit(f"r{i}", when, Venue("swarm:a", "A", LAT + d, LON, catalog_radius_m=r))
+        for i, (d, r) in enumerate([(0.0, 150), (0.001, 200), (0.5, 300)])
+    ]
+    visits.append(Visit("r9", when, Venue("swarm:a", "A")))
+    group_venues(visits)
+    assert {id(v.venue) for v in visits[:3]} == {id(visits[0].venue)}
+    assert visits[0].venue.latitude == LAT + 0.001
+    assert visits[0].venue.catalog_radius_m == 200
+    # a visit without a point gets the point of its venue
+    assert visits[3].venue is visits[0].venue

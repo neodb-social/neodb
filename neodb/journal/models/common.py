@@ -180,6 +180,9 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
     application_id_when_save: int | None = None
     # None keeps the language of the existing post; "" means unknown
     language_when_save: str | None = None
+    # None finds the mentions in the text; a list names all that the post
+    # mentions, so [] mentions nobody, whatever the text has
+    mentions_when_save: list | None = None
     # event type sent to user webhooks; None disables webhook dispatch
     webhook_event: str | None = None
     # API response schema per concrete class, used to serialize webhook
@@ -1450,6 +1453,8 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
             "application_id": self.application_id_when_save,
         }
         params.update(self.to_post_params())
+        if self.mentions_when_save is not None:
+            params["mentions"] = self.mentions_when_save
         post = Takahe.post(**params)  # pyrefly: ignore[missing-argument]
         if post and post != existing_post:
             self.link_post_id(post.pk)

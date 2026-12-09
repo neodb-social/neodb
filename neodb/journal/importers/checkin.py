@@ -3,22 +3,26 @@
 A visit becomes a check-in only at a place of the catalog. The place of a
 venue is found, in this order, by:
 
-1. a place of the catalog within MATCH_RADIUS_M of the venue, whose name
-   matches;
-2. a Photon search for the name, biased to the venue: a result within
-   SEARCH_RADIUS_M whose name matches is read through the OpenStreetMap
-   site, as a pick in the "Where" field is;
-3. else the visit is not imported, and is listed for the member, who can
+1. the place that an import found for the venue before, which is kept for
+   all members (``_remember``), with no member in its key;
+2. a place of the catalog near the point of the venue, whose name matches;
+3. a Photon search for the name, biased to the point: a result near enough
+   whose name matches is read through the OpenStreetMap site, as a pick in
+   the "Where" field is;
+4. else the visit is not imported, and is listed for the member, who can
    add the place and import again.
 
-A venue with no point is matched only by its name, among the places that the
-member checked in to before, and only when one place has that name. Names
-match when one of their keys (name_keys) is the same. Nothing creates a
-place from the data of the import alone.
+The point of a Swarm visit is where the phone was, so its place may be
+further from it than from the point of an Anchor venue (Venue). A venue
+with no point is matched only by step 1, or by its full name among the
+places the member has a check-in or a mark at, when one place has that name.
+Nothing creates a place from the data of the import alone.
 
-The data of an import tells where the member was. No name or position of a
-visit goes to a log line or to an exception message, and common.sentry drops
-the variables of the frames of these modules.
+The data of an import tells where the member was. A point is used in memory
+only: it is kept in no check-in, task or log line, and goes to Photon only
+rounded to 2 decimals. No name or point of a visit goes to a log line or to
+an exception message, and common.sentry drops the variables of the frames of
+these modules.
 """
 
 import datetime
@@ -29,35 +33,31 @@ import re
 import statistics
 import time
 import unicodedata
-from collections.abc import Callable, Iterable
-from dataclasses import asdict, dataclass, field
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from django.core.cache import cache
-from django.db import transaction
-from django.db.models import Q
-from django.utils.translation import get_language
+from django.db import connection, transaction
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
 
 from catalog.common import SiteManager
-from catalog.models import Place
+from catalog.common.rate_limit import RedisRateLimiter
+from catalog.models import Item, Place
 from catalog.models.place import (
     EARTH_RADIUS_M,
     NEARBY_LIMIT_MAX,
     POINT_KINDS,
     PlaceKind,
 )
-from catalog.sites.osm import (
-    OpenStreetMap,
-    PhotonPlace,
-    nominatim_limiter,
-    nominatim_url,
-    photon_url,
-)
+from catalog.search import release_fetch_lock
+from catalog.search.utils import FETCH_URL_LOCK_TTL
+from catalog.sites.osm import OpenStreetMap, nominatim_url, photon_url
 from common.storage import delete_media
-from journal.models import Checkin
+from journal.models import Checkin, ShelfMember
 from journal.search.index import JournalIndex
 from takahe.models import Hashtag, Post
 from users.models import APIdentity, Task, TaskCancelled
@@ -73,30 +73,44 @@ logger = logging.getLogger(__name__)
 
 # in the metadata of an imported check-in: the visit it was made from
 IMPORT_REF_KEY = "import_ref"
-# a place of the catalog this close to a venue may be its place
-MATCH_RADIUS_M = 75
-# a Photon result this close to a venue may be its place
-SEARCH_RADIUS_M = 150
+# metres from the point of a venue to its place, in the catalog or on Photon
+VENUE_RADIUS_M = 150
+# metres from where a phone was to the place of its venue: PHONE_RADIUS_M,
+# widened by the accuracy of the phone up to PHONE_MAX_RADIUS_M
+PHONE_RADIUS_M = 150
+PHONE_MAX_RADIUS_M = 300
 # results of one Photon search
 SEARCH_SIZE = 10
-# at most one request to Photon or Nominatim in this many seconds
-REQUEST_INTERVAL = 1.0
-# venues one import may search online; the rest wait for the next import
-MAX_LOOKUPS = 2000
+# Venues one import may look up online; the rest are listed, to look up in
+# the next import. The public Photon and Nominatim servers are for light use
+# (Nominatim asks for at most one request a second and no bulk geocoding),
+# and at one request a second for the whole site, 300 venues hold the slot
+# for 5 to 10 minutes, so a large export does not hold other members up.
+MAX_LOOKUPS = 300
 # after this many failed searches in a row, the import stops searching
 MAX_FAILURES_IN_A_ROW = 5
-# a Photon answer is kept for this long, so that an import again after the
-# member added a few places does not ask Photon the same again
-SEARCH_CACHE_TTL = 7 * 24 * 3600
+# how long the place an import found for a venue is kept, for all imports;
+# "none found" is kept a short time, as a member may add the place
+FOUND_TTL = 30 * 24 * 3600
+NOT_FOUND_TTL = 24 * 3600
+# seconds an import waits for its turn of geocoder_limiter
+LIMITER_WAIT = 120
 # visits in one import; an export above this is refused
 MAX_VISITS = 100_000
 # characters of the text of a visit that are kept
 MAX_TEXT = 5000
+# characters of a name, an id or the like
+MAX_NAME = 500
 # lines of the list of venues not found
 MAX_UNRESOLVED_LINES = 1000
 PROGRESS_SAVE_EVERY = 25
 PROGRESS_SAVE_SECONDS = 5.0
 INDEX_BATCH = 100
+
+# one request to Photon or Nominatim a second for all imports of check-ins
+# of the site together; a lookup on Nominatim also takes its own slot of
+# nominatim_limiter, which interactive picks share
+geocoder_limiter = RedisRateLimiter(key="ratelimit:checkin_import", rate=1.0)
 
 # a word in brackets is often the name in another language
 _BRACKETS = re.compile(r"[(\[{【「『](.*?)[)\]}】」』]")
@@ -107,7 +121,9 @@ _LEADING_WORDS = frozenset({"the"})
 _MIN_KEY = 2
 # an @ that the mention parser would read as a mention
 _HANDLE = re.compile(r"(?<![\w/@])@(?=\w)")
-_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+# control characters other than tab and newline, and lone surrogates of
+# JSON, which a database cannot store
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\ud800-\udfff]")
 
 
 def _key_of(text: str) -> str:
@@ -141,7 +157,39 @@ def _scripts(text: str) -> set[str]:
     }
 
 
-def name_keys(name: str | None) -> set[str]:
+def _folded(name: str) -> str:
+    return unicodedata.normalize("NFKC", name).casefold().replace("&", " and ")
+
+
+def _usable(key: str) -> str:
+    return key if len(key) >= _MIN_KEY else ""
+
+
+def full_key(name: str | None) -> str:
+    """The key of all of a name, words in brackets too; "" for none."""
+    return _usable(_key_of(_folded(name))) if name else ""
+
+
+@dataclass(frozen=True)
+class NameKeys:
+    """The keys a name matches by (name_keys)."""
+
+    # of all of the name, and of it without the words in brackets
+    whole: frozenset[str]
+    # of the words in brackets that are in another script than the rest
+    inner: frozenset[str]
+
+    def match(self, other: "NameKeys") -> bool:
+        # two words in brackets alone do not make one place: two cafés may
+        # both be "(Starbucks)" in another script
+        return bool(
+            self.whole & other.whole
+            or self.inner & other.whole
+            or self.whole & other.inner
+        )
+
+
+def name_keys(name: str | None) -> NameKeys:
     """The keys a name matches by.
 
     The rule: Unicode NFKC, case folded, "&" read as "and"; marks dropped
@@ -149,27 +197,29 @@ def name_keys(name: str | None) -> set[str]:
     "the" and trailing company suffixes (Inc, Ltd, LLC, Co, Corp, GmbH, AG,
     SA, SRL, BV, PLC, KK) dropped. A name gives a key for all of it and one
     for it without the words in brackets. Words in brackets in another
-    script than the rest give a key too, as "Tokyo Station (東京駅)" names
-    the same place as "東京駅"; in the same script they tell where, as in
-    "Starbucks (Terminal 2)", and give none. A key shorter than two
-    characters is not used.
+    script than the rest give a key too, which matches only one of these two
+    keys of the other name, as "Tokyo Station (東京駅)" names the same place
+    as "東京駅"; in the same script they tell where, as in "Starbucks
+    (Terminal 2)", and give none. A key shorter than two characters is not
+    used.
     """
     if not name:
-        return set()
-    text = unicodedata.normalize("NFKC", name).casefold().replace("&", " and ")
+        return NameKeys(frozenset(), frozenset())
+    text = _folded(name)
     outer = _BRACKETS.sub(" ", text)
-    variants = [text, outer]
+    whole = {_usable(_key_of(text)), _usable(_key_of(outer))}
+    inner = set()
     outer_scripts = _scripts(outer)
-    for inner in _BRACKETS.findall(text):
-        inner_scripts = _scripts(inner)
-        if inner_scripts and outer_scripts and not inner_scripts & outer_scripts:
-            variants.append(inner)
-    return {key for v in variants if len(key := _key_of(v)) >= _MIN_KEY}
+    for words in _BRACKETS.findall(text):
+        scripts = _scripts(words)
+        if scripts and outer_scripts and not scripts & outer_scripts:
+            inner.add(_usable(_key_of(words)))
+    return NameKeys(frozenset(whole - {""}), frozenset(inner - {""}))
 
 
 def names_match(name: str | None, others: Iterable[str]) -> bool:
     keys = name_keys(name)
-    return bool(keys) and any(keys & name_keys(o) for o in others)
+    return bool(keys.whole) and any(keys.match(name_keys(o)) for o in others)
 
 
 def distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
@@ -182,26 +232,51 @@ def distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return 2 * EARTH_RADIUS_M * math.asin(math.sqrt(min(h, 1.0)))
 
 
+def source_text(value: Any, limit: int = MAX_NAME) -> str:
+    """A string of an export or a record, without the characters a database
+    cannot store, at most ``limit`` characters; "" for any other value."""
+    if not isinstance(value, str):
+        return ""
+    return _CONTROL.sub("", value).strip()[:limit]
+
+
+def source_name(value: Any) -> str:
+    """A name of an export or a record, on one line."""
+    return " ".join(source_text(value).split())
+
+
 def plain_text(text: Any) -> str:
     """The text of a visit as plain text for a check-in.
 
     It is escaped where it is shown. An ``@`` before a word becomes a full
-    width one, so that the post of the check-in mentions nobody here.
+    width one, so that an edit of the check-in later mentions nobody either
+    (the import itself makes posts that mention nobody).
     """
-    if not isinstance(text, str):
-        return ""
-    text = _CONTROL.sub("", text).strip()[:MAX_TEXT]
-    return _HANDLE.sub("＠", text)
+    return _HANDLE.sub("＠", source_text(text, MAX_TEXT))
+
+
+def phone_radius(accuracy: float | None) -> float:
+    """How far the place of a venue may be from where the phone was."""
+    widened = PHONE_RADIUS_M + max(accuracy or 0.0, 0.0)
+    return min(widened, PHONE_MAX_RADIUS_M)
 
 
 @dataclass(frozen=True)
 class Venue:
     """A place of a visit, as the source names it."""
 
+    # visits with one key are at one venue
     key: str
     name: str
     latitude: float | None = None
     longitude: float | None = None
+    # metres from the point to the place, in the catalog and on Photon
+    catalog_radius_m: float = VENUE_RADIUS_M
+    search_radius_m: float = VENUE_RADIUS_M
+    # the venue for the places kept for all imports; None to keep none
+    cache_key: str | None = None
+    # a page of the venue, for the list of venues not found
+    link: str = ""
 
     @property
     def has_point(self) -> bool:
@@ -226,6 +301,7 @@ class Visit:
 class Found(StrEnum):
     PLACE = "place"
     NOT_FOUND = "not_found"
+    NO_POINT = "no_point"
     NO_NAME = "no_name"
     ERROR = "error"
     NOT_SEARCHED = "not_searched"
@@ -237,34 +313,13 @@ class Resolution:
     place: Place | None = None
 
 
-class Pacer:
-    """Lets ``wait`` return at most once in ``interval`` seconds."""
-
-    def __init__(
-        self,
-        interval: float = REQUEST_INTERVAL,
-        clock: Callable[[], float] = time.monotonic,
-        sleep: Callable[[float], None] = time.sleep,
-    ):
-        self.interval = interval
-        self.clock = clock
-        self.sleep = sleep
-        self._last: float | None = None
-
-    def wait(self) -> None:
-        now = self.clock()
-        if self._last is not None:
-            delay = self._last + self.interval - now
-            if delay > 0:
-                self.sleep(delay)
-                now = self._last + self.interval
-        self._last = now
-
-
 def place_search_on() -> bool:
-    """Whether a venue not in the catalog may be searched on Photon."""
-    return bool(photon_url()) and any(
-        s is OpenStreetMap for s in SiteManager.get_sites_for_search()
+    """Whether a venue not in the catalog may be looked up on Photon and
+    read from Nominatim."""
+    return (
+        bool(photon_url())
+        and bool(nominatim_url())
+        and any(s is OpenStreetMap for s in SiteManager.get_sites_for_search())
     )
 
 
@@ -276,71 +331,123 @@ def _place_names(place: Place) -> list[str]:
     return [n for n in names if n]
 
 
+def _live_place(item: Item | None) -> Place | None:
+    item = item.final_item if item else None
+    return item if isinstance(item, Place) and not item.is_deleted else None
+
+
+def _venue_cache_key(venue_key: str) -> str:
+    return "checkin_import:venue:" + hashlib.sha256(venue_key.encode()).hexdigest()
+
+
 @dataclass
 class PlaceResolver:
     """Finds the place of the catalog for each venue, once per venue."""
 
     owner: APIdentity
-    pacer: Pacer = field(default_factory=Pacer)
     max_lookups: int = MAX_LOOKUPS
     lookups: int = 0
     failures_in_a_row: int = 0
-    _cache: dict[str, Resolution] = field(default_factory=dict)
-    _known: dict[int, Place] | None = None
+    _resolved: dict[str, Resolution] = field(default_factory=dict)
+    # full name key: the places of the member with it
+    _known: dict[str, dict[int, Place]] | None = None
 
     def __post_init__(self) -> None:
         self.search_on = place_search_on()
-        self.fetch_on = bool(nominatim_url())
 
     def resolve(self, venue: Venue) -> Resolution:
-        if venue.key not in self._cache:
+        if venue.key not in self._resolved:
             try:
                 resolution = self._resolve(venue)
             except Exception as e:
                 # the error may hold the venue, so only its type is logged
                 logger.error(f"finding the place of a visit failed: {type(e).__name__}")
                 resolution = Resolution(Found.ERROR)
-            self._cache[venue.key] = resolution
-        return self._cache[venue.key]
+            self._resolved[venue.key] = resolution
+        return self._resolved[venue.key]
 
     def checked_in(self, place: Place) -> None:
         """Tell that the member now has a check-in at ``place``."""
         if self._known is not None:
-            self._known[place.pk] = place
+            self._add_known(place)
 
     def _resolve(self, venue: Venue) -> Resolution:
-        if not name_keys(venue.name):
+        if not name_keys(venue.name).whole:
             return Resolution(Found.NO_NAME)
+        place = self._remembered(venue)
+        if place:
+            return Resolution(Found.PLACE, place)
         if not venue.has_point:
             place = self._known_place(venue.name)
             return (
-                Resolution(Found.PLACE, place) if place else Resolution(Found.NOT_FOUND)
+                Resolution(Found.PLACE, place) if place else Resolution(Found.NO_POINT)
             )
         place = self._catalog_place(venue)
         if place:
+            self._remember(venue, place)
             return Resolution(Found.PLACE, place)
-        if not self.search_on:
+        if not self.search_on or self._none_lately(venue):
             return Resolution(Found.NOT_FOUND)
-        return self._search(venue)
+        resolution = self._search(venue)
+        if resolution.found in (Found.PLACE, Found.NOT_FOUND):
+            self._remember(venue, resolution.place)
+        return resolution
+
+    # ---- the places found before, for all imports -----------------------
+
+    def _remembered(self, venue: Venue) -> Place | None:
+        if not venue.cache_key:
+            return None
+        pk = cache.get(_venue_cache_key(venue.cache_key))
+        if not pk:
+            return None
+        return _live_place(Item.objects.filter(pk=pk).first())
+
+    def _none_lately(self, venue: Venue) -> bool:
+        return (
+            bool(venue.cache_key) and cache.get(_venue_cache_key(venue.cache_key)) == 0
+        )
+
+    @staticmethod
+    def _remember(venue: Venue, place: Place | None) -> None:
+        if not venue.cache_key:
+            return
+        key = _venue_cache_key(venue.cache_key)
+        if place:
+            cache.set(key, place.pk, FOUND_TTL)
+        else:
+            cache.set(key, 0, NOT_FOUND_TTL)
+
+    # ---- the catalog -----------------------------------------------------
+
+    def _add_known(self, place: Place) -> None:
+        assert self._known is not None
+        for name in _place_names(place):
+            key = full_key(name)
+            if key:
+                self._known.setdefault(key, {})[place.pk] = place
 
     def _known_place(self, name: str) -> Place | None:
+        """The one place the member has a check-in or a mark at whose full
+        name is ``name``."""
         if self._known is None:
-            ids = Checkin.objects.filter(owner=self.owner).values("item_id")
-            self._known = {
-                p.pk: p
-                for p in Place.objects.filter(
-                    pk__in=ids, is_deleted=False, merged_to_item__isnull=True
-                )
-            }
-        found = [p for p in self._known.values() if names_match(name, _place_names(p))]
-        return found[0] if len(found) == 1 else None
+            self._known = {}
+            places = Place.objects.filter(
+                pk__in=Checkin.objects.filter(owner=self.owner).values("item_id")
+            ) | Place.objects.filter(
+                pk__in=ShelfMember.objects.filter(owner=self.owner).values("item_id")
+            )
+            for place in places.filter(is_deleted=False, merged_to_item__isnull=True):
+                self._add_known(place)
+        found = self._known.get(full_key(name), {})
+        return next(iter(found.values())) if len(found) == 1 else None
 
     def _catalog_place(self, venue: Venue) -> Place | None:
         assert venue.latitude is not None and venue.longitude is not None
         for place in Place.nearby(
             venue.latitude,
             venue.longitude,
-            MATCH_RADIUS_M,
+            venue.catalog_radius_m,
             NEARBY_LIMIT_MAX,
             kinds=POINT_KINDS,
         ):
@@ -348,47 +455,32 @@ class PlaceResolver:
                 return place
         return None
 
-    @staticmethod
-    def _cache_key(venue: Venue) -> str:
-        assert venue.latitude is not None and venue.longitude is not None
-        # Photon names its results in the language asked for
-        lang = (get_language() or "").split("-")[0]
-        seed = f"{lang}|{venue.name}|{venue.latitude:.3f}|{venue.longitude:.3f}"
-        return "checkin_import:photon:" + hashlib.sha256(seed.encode()).hexdigest()
+    # ---- OpenStreetMap ---------------------------------------------------
 
     def _search(self, venue: Venue) -> Resolution:
         assert venue.latitude is not None and venue.longitude is not None
-        key = self._cache_key(venue)
-        cached = cache.get(key)
-        if cached is not None:
-            candidates = [PhotonPlace(**c) for c in cached]
-        else:
-            if self.failures_in_a_row >= MAX_FAILURES_IN_A_ROW:
-                return Resolution(Found.ERROR)
-            if self.lookups >= self.max_lookups:
-                return Resolution(Found.NOT_SEARCHED)
-            self.lookups += 1
-            self.pacer.wait()
-            # the slot Nominatim lookups take too, so that imports of all
-            # members together ask one of the two at most once a second
-            nominatim_limiter.acquire()
-            try:
-                candidates = OpenStreetMap.venue_search(
-                    venue.name, venue.latitude, venue.longitude, SEARCH_SIZE
-                )
-            except Exception as e:
-                self.failures_in_a_row += 1
-                logger.warning(f"place search of an import failed: {type(e).__name__}")
-                return Resolution(Found.ERROR)
-            self.failures_in_a_row = 0
-            cache.set(key, [asdict(c) for c in candidates], SEARCH_CACHE_TTL)
+        if self.failures_in_a_row >= MAX_FAILURES_IN_A_ROW:
+            return Resolution(Found.ERROR)
+        if self.lookups >= self.max_lookups:
+            return Resolution(Found.NOT_SEARCHED)
+        self.lookups += 1
+        geocoder_limiter.acquire(timeout=LIMITER_WAIT)
+        try:
+            candidates = OpenStreetMap.venue_search(
+                venue.name, venue.latitude, venue.longitude, SEARCH_SIZE
+            )
+        except Exception as e:
+            self.failures_in_a_row += 1
+            logger.warning(f"place search of an import failed: {type(e).__name__}")
+            return Resolution(Found.ERROR)
+        self.failures_in_a_row = 0
         lat, lon = venue.latitude, venue.longitude
         near = sorted(
             (distance_m(lat, lon, c.latitude, c.longitude), i, c)
             for i, c in enumerate(candidates)
         )
         for d, _i, candidate in near:
-            if d > SEARCH_RADIUS_M:
+            if d > venue.search_radius_m:
                 break
             if candidate.kind != PlaceKind.VENUE:
                 continue
@@ -402,65 +494,90 @@ class PlaceResolver:
             return Resolution(Found.NOT_FOUND)
         item = site.get_item()
         if item is None:
-            if not self.fetch_on:
-                return Resolution(Found.NOT_FOUND)
-            self.pacer.wait()
+            # as get_fetch_lock: one fetch of a url at a time on the site
+            if not cache.add(f"_fetch_lock:{site.url}", 1, FETCH_URL_LOCK_TTL):
+                return Resolution(Found.ERROR)
+            geocoder_limiter.acquire(timeout=LIMITER_WAIT)
             try:
                 site.get_resource_ready()
             except Exception as e:
                 logger.warning(f"place lookup of an import failed: {type(e).__name__}")
-                return Resolution(Found.ERROR)
             item = site.get_item()
             if item is None:
+                release_fetch_lock(site.url)
                 return Resolution(Found.ERROR)
-        item = item.final_item
-        if not isinstance(item, Place) or item.is_deleted:
-            return Resolution(Found.NOT_FOUND)
-        return Resolution(Found.PLACE, item)
+        place = _live_place(item)
+        return Resolution(Found.PLACE, place) if place else Resolution(Found.NOT_FOUND)
+
+
+class CheckinImportCancelled(TaskCancelled):
+    """The member cancelled the import.
+
+    As RymCancelled: the cancel view writes ``phase=cancelled`` and the
+    failed state to the database, and the worker reads them again before
+    each save, so that it never saves its own metadata over them.
+    """
 
 
 class CheckinSourceError(TaskCancelled):
-    """A file or a repository that cannot be read: the task fails with the
-    message it has, and nothing is reported as an error."""
+    """A file or a repository that cannot be read, or an import that cannot
+    run now: the task fails with the message it has, and nothing is reported
+    as an error."""
 
 
-def _median_point(points: list[tuple[float, float]]) -> tuple[float, float] | None:
-    if not points:
-        return None
-    return statistics.median(p[0] for p in points), statistics.median(
-        p[1] for p in points
-    )
+@contextmanager
+def member_lock(user_pk: int) -> Iterator[bool]:
+    """Whether this run holds the lock of the member, which one import of
+    check-ins of the member holds for all its run.
+
+    A Postgres advisory lock of the session: a worker that dies loses its
+    connection, and with it the lock.
+    """
+    key = f"checkin_import:{user_pk}"
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_try_advisory_lock(hashtext(%s))", [key])
+        row = cursor.fetchone()
+    locked = bool(row and row[0])
+    try:
+        yield locked
+    finally:
+        if locked:
+            try:
+                with connection.cursor() as cursor:
+                    cursor.execute("SELECT pg_advisory_unlock(hashtext(%s))", [key])
+            except Exception as e:
+                logger.warning(f"unable to release an import lock: {type(e).__name__}")
 
 
 def group_venues(visits: list[Visit]) -> None:
-    """Give the visits of one venue one point: the median of their points,
-    as a source may tell where the member stood rather than the venue."""
-    points: dict[str, list[tuple[float, float]]] = {}
+    """Give the visits of one venue one point and radius, the medians of
+    theirs, as a phone was at another point each time. Kept in memory only."""
+    grouped: dict[str, list[tuple[float, float, float]]] = {}
+    first: dict[str, Venue] = {}
     for v in visits:
-        if v.venue.latitude is not None and v.venue.longitude is not None:
-            points.setdefault(v.venue.key, []).append(
-                (v.venue.latitude, v.venue.longitude)
+        venue = v.venue
+        if venue.latitude is not None and venue.longitude is not None:
+            grouped.setdefault(venue.key, []).append(
+                (venue.latitude, venue.longitude, venue.catalog_radius_m)
             )
-    venues: dict[str, Venue] = {}
+            first.setdefault(venue.key, venue)
+    venues = {
+        key: replace(
+            first[key],
+            latitude=statistics.median(p[0] for p in points),
+            longitude=statistics.median(p[1] for p in points),
+            catalog_radius_m=statistics.median(p[2] for p in points),
+        )
+        for key, points in grouped.items()
+    }
     for v in visits:
-        venue = venues.get(v.venue.key)
-        if venue is None:
-            point = _median_point(points.get(v.venue.key, []))
-            venue = Venue(
-                v.venue.key,
-                v.venue.name,
-                point[0] if point else None,
-                point[1] if point else None,
-            )
-            venues[v.venue.key] = venue
-        v.venue = venue
+        v.venue = venues.get(v.venue.key, v.venue)
 
 
 @dataclass
 class _Unresolved:
     name: str
-    latitude: float | None
-    longitude: float | None
+    link: str
     found: Found
     first: datetime.date
     last: datetime.date
@@ -472,10 +589,12 @@ class CheckinImportMixin(_ImporterBase):
 
     Each visit becomes a check-in with a post, as one made on this site, but
     the post is never delivered: it is made in the state after fan-out, as
-    the Twitter importer does, so no follower or other server gets it. A
-    visit already imported, with its ref in the metadata of a check-in, is
-    skipped, as is one at the same place and time as another check-in of the
-    member. A visit the member deleted is imported again.
+    the Twitter importer does, so no follower or other server gets it, and
+    it mentions nobody. A visit already imported, with its ref in the
+    metadata of a check-in, is skipped, as is one at the same place and time
+    as another check-in of the member. A visit the member deleted is
+    imported again. One import of check-ins of a member runs at a time
+    (member_lock).
     """
 
     DefaultMetadata = {
@@ -499,11 +618,12 @@ class CheckinImportMixin(_ImporterBase):
     # ---- progress -----------------------------------------------------
 
     def _raise_if_cancelled(self) -> None:
-        fresh = (
-            Task.objects.filter(pk=self.pk).values_list("metadata", flat=True).first()
-        )
-        if fresh and fresh.get("phase") == "cancelled":
-            raise TaskCancelled()
+        row = Task.objects.filter(pk=self.pk).values_list("state", "metadata").first()
+        if row is None:
+            raise CheckinImportCancelled()
+        state, metadata = row
+        if state == Task.States.failed or (metadata or {}).get("phase") == "cancelled":
+            raise CheckinImportCancelled()
 
     def progress(self, result: str) -> None:
         self.metadata["processed"] += 1
@@ -539,6 +659,14 @@ class CheckinImportMixin(_ImporterBase):
         self.message = " ".join([message, *self.metadata.get("notes", [])])
         self.save(update_fields=["metadata", "message"])
 
+    def _fail(self, message: str) -> NoReturn:
+        """End the run, with ``message`` for the member."""
+        self._raise_if_cancelled()
+        self.metadata["phase"] = "failed"
+        self.message = message
+        self.save(update_fields=["metadata", "message"])
+        raise CheckinSourceError(message)
+
     def _note_unresolved(self, visit: Visit, found: Found) -> None:
         if self._unresolved is None:
             self._unresolved = {}
@@ -546,12 +674,7 @@ class CheckinImportMixin(_ImporterBase):
         entry = self._unresolved.get(visit.venue.key)
         if entry is None:
             self._unresolved[visit.venue.key] = _Unresolved(
-                visit.venue.name,
-                visit.venue.latitude,
-                visit.venue.longitude,
-                found,
-                day,
-                day,
+                visit.venue.name, visit.venue.link, found, day, day
             )
             return
         entry.count += 1
@@ -559,11 +682,14 @@ class CheckinImportMixin(_ImporterBase):
         entry.last = max(entry.last, day)
 
     def _unresolved_lines(self) -> list[str]:
+        """The venues not found, with their names, dates and links, and no
+        point."""
         reasons = {
             Found.NOT_FOUND: _("place not found"),
+            Found.NO_POINT: _("no position, so matched only by name"),
             Found.NO_NAME: _("no place name"),
             Found.ERROR: _("place search failed, import again later"),
-            Found.NOT_SEARCHED: _("not searched yet, import again to continue"),
+            Found.NOT_SEARCHED: _("not looked up yet; import again to continue"),
         }
         entries = sorted(
             (self._unresolved or {}).values(), key=lambda e: (e.first, e.name)
@@ -580,13 +706,8 @@ class CheckinImportMixin(_ImporterBase):
                 ).format(
                     first=e.first.isoformat(), last=e.last.isoformat(), count=e.count
                 )
-            where = (
-                f"{e.latitude:.5f}, {e.longitude:.5f}"
-                if e.latitude is not None and e.longitude is not None
-                else _("no position")
-            )
-            name = e.name or _("no name")
-            lines.append(f"{name} | {when} | {where} | {reasons[e.found]}")
+            parts = [e.name or _("no name"), when, e.link, str(reasons[e.found])]
+            lines.append(" | ".join(p for p in parts if p))
         more = len(entries) - MAX_UNRESOLVED_LINES
         if more > 0:
             lines.append(
@@ -600,7 +721,7 @@ class CheckinImportMixin(_ImporterBase):
 
     def _create_checkin(self, visit: Visit, place: Place, visibility: int) -> Checkin:
         """A check-in as Checkin.check_in makes it, with a post that is
-        never delivered."""
+        never delivered and mentions nobody."""
         owner = self.user.identity
         with transaction.atomic():
             checkin = Checkin(
@@ -613,6 +734,9 @@ class CheckinImportMixin(_ImporterBase):
             )
             checkin.save(post_when_save=False, index_when_save=False)
             checkin.mark_been_there()
+            # the text came from elsewhere: no @ in it, however written,
+            # makes the post mention anyone, or look anyone up
+            checkin.mentions_when_save = []
             with transaction.atomic(using="takahe"):
                 post = checkin.sync_to_timeline()
                 # no FanOut row is made for a post past its fan-out, so no
@@ -653,16 +777,6 @@ class CheckinImportMixin(_ImporterBase):
         if (place.pk, when) in instants:
             # the same visit, from another source or made by hand
             return "skipped", None
-        if (
-            Checkin.objects.filter(owner=self.user.identity)
-            .filter(
-                Q(**{f"metadata__{IMPORT_REF_KEY}": visit.ref})
-                | Q(item=place, created_time=when)
-            )
-            .exists()
-        ):
-            # made since the import started, by another import that runs
-            return "skipped", None
         visibility = max(int(self.metadata.get("visibility", 2)), visit.visibility)
         try:
             checkin = self._create_checkin(visit, place, visibility)
@@ -698,7 +812,14 @@ class CheckinImportMixin(_ImporterBase):
 
     def run(self) -> None:
         try:
-            self._run_import()
+            with member_lock(self.user_id) as locked:
+                if not locked:
+                    self._fail(
+                        _(
+                            "Another import of check-ins is running for you. Import again when it has ended."
+                        )
+                    )
+                self._run_import()
         finally:
             self._forget_upload()
 
@@ -710,13 +831,12 @@ class CheckinImportMixin(_ImporterBase):
         try:
             visits = self.read_visits()
         except CheckinSourceError as e:
-            self.metadata["phase"] = "failed"
-            self.message = str(e)
-            self.save(update_fields=["metadata", "message"])
-            raise
+            self._fail(str(e))
         visits.sort(key=lambda v: v.time)
         group_venues(visits)
         owner = self.user.identity
+        # read once: with the lock of the member, no other import of
+        # check-ins adds to them while this one runs
         refs = (
             Checkin.objects.filter(owner=owner, metadata__has_key=IMPORT_REF_KEY)
             .values_list(f"metadata__{IMPORT_REF_KEY}", flat=True)
@@ -733,15 +853,19 @@ class CheckinImportMixin(_ImporterBase):
         self.metadata["total"] = self.metadata["processed"] + len(visits)
         self._save_progress(force=True)
         pending: list[Checkin] = []
-        for visit in visits:
-            result, checkin = self.import_visit(visit, resolver, imported, instants)
-            if checkin:
-                pending.append(checkin)
-                if len(pending) >= INDEX_BATCH:
-                    self._index(pending)
-                    pending = []
-            self.progress(result)
-        self._index(pending)
+        try:
+            for visit in visits:
+                result, checkin = self.import_visit(visit, resolver, imported, instants)
+                if checkin:
+                    pending.append(checkin)
+                    if len(pending) >= INDEX_BATCH:
+                        self._index(pending)
+                        pending = []
+                self.progress(result)
+        finally:
+            # also when the member cancels: what was imported is found
+            self._index(pending)
+        found = {e.found for e in (self._unresolved or {}).values()}
         notes: list[str] = []
         if not resolver.search_on:
             notes.append(
@@ -749,13 +873,17 @@ class CheckinImportMixin(_ImporterBase):
                     "This server does not search OpenStreetMap, so only places already in the catalog were found."
                 )
             )
-        if any(
-            e.found == Found.NOT_SEARCHED for e in (self._unresolved or {}).values()
-        ):
+        if Found.NOT_SEARCHED in found:
             notes.append(
                 _(
-                    "Some places were not searched, as one import searches at most {count}: import again to continue."
+                    "Some places were not looked up yet, as one import looks up at most {count}: import again to continue."
                 ).format(count=resolver.max_lookups)
+            )
+        if Found.NO_POINT in found:
+            notes.append(
+                _(
+                    "Check-ins without a position were matched only by the place found for their venue before, or by their full name among the places you checked in at or marked."
+                )
             )
         self.metadata["notes"] = [*self.metadata.get("notes", []), *notes]
         self.metadata["phase"] = "done"

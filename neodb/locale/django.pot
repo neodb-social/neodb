@@ -13512,174 +13512,205 @@ msgstr ""
 msgid "Hide map"
 msgstr ""
 
-#: journal/importers/anchor.py:63
+#: journal/importers/anchor.py:86
 msgid "Unable to find the server of your ATProto account."
 msgstr ""
 
-#: journal/importers/anchor.py:115
+#: journal/importers/anchor.py:154
 #, python-brace-format
 msgid "Your repository has more than {count} records of Anchor."
 msgstr ""
 
-#: journal/importers/anchor.py:208
+#: journal/importers/anchor.py:273
 msgid "The ATProto account of this import is no longer linked."
 msgstr ""
 
-#: journal/importers/anchor.py:225
+#: journal/importers/anchor.py:290
 msgid "Unable to read your ATProto repository. Try again later."
 msgstr ""
 
-#: journal/importers/anchor.py:239
+#: journal/importers/anchor.py:304
 #, python-brace-format
 msgid "{count} record of Anchor could not be read."
 msgid_plural "{count} records of Anchor could not be read."
 msgstr[0] ""
 msgstr[1] ""
 
-#: journal/importers/anchor.py:246
+#: journal/importers/anchor.py:311
 msgid "No check-ins of Anchor were found in your ATProto repository."
 msgstr ""
 
-#: journal/importers/checkin.py:496
+#: journal/importers/checkin.py:636
 #, python-brace-format
 msgid "{imported} imported, {skipped} skipped, {unresolved} not found, {failed} failed."
 msgstr ""
 
-#: journal/importers/checkin.py:543
+#: journal/importers/checkin.py:688
 msgid "place not found"
 msgstr ""
 
-#: journal/importers/checkin.py:544
+#: journal/importers/checkin.py:689
+msgid "no position, so matched only by name"
+msgstr ""
+
+#: journal/importers/checkin.py:690
 msgid "no place name"
 msgstr ""
 
-#: journal/importers/checkin.py:545
+#: journal/importers/checkin.py:691
 msgid "place search failed, import again later"
 msgstr ""
 
-#: journal/importers/checkin.py:546
-msgid "not searched yet, import again to continue"
+#: journal/importers/checkin.py:692
+msgid "not looked up yet; import again to continue"
 msgstr ""
 
-#: journal/importers/checkin.py:557
+#: journal/importers/checkin.py:703
 #, python-brace-format
 msgid "{first} to {last}, {count} visit"
 msgid_plural "{first} to {last}, {count} visits"
 msgstr[0] ""
 msgstr[1] ""
 
-#: journal/importers/checkin.py:566
-msgid "no position"
-msgstr ""
-
-#: journal/importers/checkin.py:568
+#: journal/importers/checkin.py:709
 msgid "no name"
 msgstr ""
 
-#: journal/importers/checkin.py:574
+#: journal/importers/checkin.py:715
 #, python-brace-format
 msgid "and {count} more place"
 msgid_plural "and {count} more places"
 msgstr[0] ""
 msgstr[1] ""
 
-#: journal/importers/checkin.py:652
+#: journal/importers/checkin.py:786
 #, python-brace-format
 msgid "{date}: unable to save the check-in"
 msgstr ""
 
-#: journal/importers/checkin.py:729
+#: journal/importers/checkin.py:819
+msgid "Another import of check-ins is running for you. Import again when it has ended."
+msgstr ""
+
+#: journal/importers/checkin.py:873
 msgid "This server does not search OpenStreetMap, so only places already in the catalog were found."
 msgstr ""
 
-#: journal/importers/checkin.py:737
+#: journal/importers/checkin.py:879
 #, python-brace-format
-msgid "Some places were not searched, as one import searches at most {count}: import again to continue."
+msgid "Some places were not looked up yet, as one import looks up at most {count}: import again to continue."
 msgstr ""
 
-#: journal/importers/swarm.py:76
+#: journal/importers/checkin.py:885
+msgid "Check-ins without a position were matched only by the place found for their venue before, or by their full name among the places you checked in at or marked."
+msgstr ""
+
+#: journal/importers/swarm.py:106
 msgid "The zip file has too many files."
 msgstr ""
 
-#: journal/importers/swarm.py:80
+#: journal/importers/swarm.py:111
 msgid "The zip file names a file outside of it."
 msgstr ""
 
-#: journal/importers/swarm.py:87 journal/importers/swarm.py:210
+#: journal/importers/swarm.py:116 journal/importers/swarm.py:296
 #, python-brace-format
 msgid "{name} is too large."
 msgstr ""
 
-#: journal/importers/swarm.py:91
+#: journal/importers/swarm.py:121
 msgid "The zip file has too many check-in files."
 msgstr ""
 
-#: journal/importers/swarm.py:104
+#: journal/importers/swarm.py:123 journal/importers/swarm.py:300
+msgid "The check-in files in the zip file are too large."
+msgstr ""
+
+#: journal/importers/swarm.py:136
 #, python-brace-format
 msgid "{name} is not valid JSON."
 msgstr ""
 
-#: journal/importers/swarm.py:109
+#: journal/importers/swarm.py:141
 #, python-brace-format
 msgid "{name} is not a list of check-ins."
 msgstr ""
 
-#: journal/importers/swarm.py:204
-msgid "The zip file has no check-in files."
-msgstr ""
-
-#: journal/importers/swarm.py:217
-msgid "The file is too large."
-msgstr ""
-
-#: journal/importers/swarm.py:221
+#: journal/importers/swarm.py:267
 #, python-brace-format
 msgid "The export has more than {count} check-ins."
 msgstr ""
 
-#: journal/importers/swarm.py:272
+#: journal/importers/swarm.py:288
+msgid "The zip file has no check-in files."
+msgstr ""
+
+#: journal/importers/swarm.py:319
+msgid "The file cannot be read."
+msgstr ""
+
+#: journal/importers/swarm.py:321
+msgid "The file is too large."
+msgstr ""
+
+#: journal/importers/swarm.py:361
 #, python-brace-format
 msgid "{count} check-in in the file has no id or time."
 msgid_plural "{count} check-ins in the file have no id or time."
 msgstr[0] ""
 msgstr[1] ""
 
-#: users/templates/users/import/_checkin_form.html:5
+#: journal/importers/swarm.py:369
+#, python-brace-format
+msgid "{count} check-in has no venue and was skipped."
+msgid_plural "{count} check-ins have no venue and were skipped."
+msgstr[0] ""
+msgstr[1] ""
+
+#: users/templates/users/import/_checkin_form.html:6
 #, python-format
-msgid "To find the place of a venue that is not in the catalog yet, its name and its position, rounded to 3 decimals (about 100 m), are sent to the Photon server that this site uses to search OpenStreetMap. One import searches at most %(max_lookups)s venues: import again to search the rest."
+msgid "To find the place of a venue that is not in the catalog yet, its name and its position, rounded to 2 decimals (about 1 km), are sent to the Photon server that this site uses to search OpenStreetMap; nothing else of your check-ins is sent. One import looks up at most %(max_lookups)s venues: import again to look up the rest."
 msgstr ""
 
-#: users/templates/users/import/_checkin_form.html:7
+#: users/templates/users/import/_checkin_form.html:8
 msgid "This server does not search OpenStreetMap, so only places already in the catalog are found."
 msgstr ""
 
-#: users/templates/users/import/_checkin_form.html:11
-msgid "Mentioned only is chosen first, as it is the safest. Each imported check-in gets a post with its original time, which is never sent to your followers or to other servers."
+#: users/templates/users/import/_checkin_form.html:15 users/views/data.py:818
+msgid "An import of check-ins is running. Import again when it has ended."
 msgstr ""
 
-#: users/templates/users/import/anchor.html:7
+#: users/templates/users/import/_checkin_form.html:26
+msgid "Mentioned only is chosen first, as it is the safest. Each imported check-in gets a post with its original time, which is never sent to your followers or to other servers, and mentions nobody."
+msgstr ""
+
+#: users/templates/users/import/anchor.html:4
+msgid "Anchor has closed; this reads the check-ins that remain in your ATProto repository."
+msgstr ""
+
+#: users/templates/users/import/anchor.html:8
 #, python-format
 msgid "Your check-ins in Anchor are read from the repository of your linked ATProto account <b>@%(handle)s</b>. Only the check-ins in the repository of your own linked account can be imported."
 msgstr ""
 
-#: users/templates/users/import/anchor.html:12
+#: users/templates/users/import/anchor.html:13
 msgid "Link your ATProto account on the account page first. Only the check-ins in the repository of your own linked account can be imported."
 msgstr ""
 
-#: users/templates/users/import/anchor.html:20
+#: users/templates/users/import/anchor.html:21
 msgid "Each check-in becomes a check-in with its original time and text, at the place of the catalog that is near the venue and has its name, or at such a place found on OpenStreetMap."
 msgstr ""
 
-#: users/templates/users/import/anchor.html:21
-msgid "Photos, likes and comments. Check-ins whose place is not found: when the import ends, they are listed with their venue, date and position, so you can add the place and import again."
+#: users/templates/users/import/anchor.html:22
+msgid "Photos, likes and comments. Check-ins whose place is not found: when the import ends, they are listed with their venue and date, so you can add the place and import again."
 msgstr ""
 
-#: users/templates/users/import/anchor.html:22
+#: users/templates/users/import/anchor.html:23
 #: users/templates/users/import/swarm.html:16
 msgid "The first check-in at a place puts the place on your list of places you have been to, as a check-in on this site does."
 msgstr ""
 
-#: users/templates/users/import/anchor.html:23
+#: users/templates/users/import/anchor.html:24
 msgid "Safe. Check-ins imported before are skipped, also when you edited them. A check-in that you deleted after an import is imported again."
 msgstr ""
 
@@ -13692,11 +13723,11 @@ msgid "Upload the <code>.zip</code> file. If it is larger than 100 MB, make a ne
 msgstr ""
 
 #: users/templates/users/import/swarm.html:14
-msgid "Each visit becomes a check-in with its original time and text, at the place of the catalog that is near the venue and has its name, or at such a place found on OpenStreetMap. A visit you shared with close friends or kept private in Swarm is imported as mentioned only, and one shared with friends as followers only at most."
+msgid "Each visit becomes a check-in with its original time and text, at the place of the catalog near where you were that has the name of the venue, or at such a place found on OpenStreetMap. A visit you shared with close friends or kept private in Swarm is imported as mentioned only, and one shared with friends as followers only at most. Where you were is used only to find the place, and is not kept."
 msgstr ""
 
 #: users/templates/users/import/swarm.html:15
-msgid "Photos, likes, comments, tips and lists. Visits whose place is not found: when the import ends, they are listed with their venue, date and position, so you can add the place and import again."
+msgid "Photos, likes, comments, tips, lists, and visits with no venue. Visits whose place is not found: when the import ends, they are listed with their venue, date and a link to the venue on Foursquare, so you can add the place and import again. Exports made up to December 2024 tell no position for a visit, so such a visit is matched only by the place found for its venue before, or by its full name among the places you checked in at or marked."
 msgstr ""
 
 #: users/templates/users/import/swarm.html:17
@@ -13707,14 +13738,18 @@ msgstr ""
 msgid "Places not found: add them to the catalog, then import again"
 msgstr ""
 
-#: users/views/data.py:296
+#: users/views/data.py:229
+msgid "Closed; reads what remains in your repository"
+msgstr ""
+
+#: users/views/data.py:299
 msgid "Import check-ins from Foursquare Swarm"
 msgstr ""
 
-#: users/views/data.py:304
+#: users/views/data.py:307
 msgid "Import check-ins from Anchor"
 msgstr ""
 
-#: users/views/data.py:814
+#: users/views/data.py:857
 msgid "Link an ATProto account first."
 msgstr ""

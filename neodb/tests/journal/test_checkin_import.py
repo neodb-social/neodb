@@ -1,7 +1,10 @@
 import datetime
+import json
 import os
 
 import pytest
+from django.db import connections
+from django.db.backends.base.base import BaseDatabaseWrapper
 from django.utils import timezone
 
 from catalog.models import ExternalResource, IdType, Place
@@ -9,10 +12,10 @@ from catalog.sites.osm import OpenStreetMap, PhotonPlace
 from common.models import SiteConfig
 from journal.importers import SwarmImporter
 from journal.importers import checkin as checkin_import
-from journal.importers.checkin import IMPORT_REF_KEY
+from journal.importers.checkin import IMPORT_REF_KEY, CheckinImportCancelled
 from journal.models import Checkin, Mark, ShelfType
 from takahe.models import FanOut, Post
-from users.models import Task, TaskCancelled, User
+from users.models import Task, User
 from tests.journal.checkin_import_data import swarm_checkin, swarm_file, swarm_zip
 
 pytestmark = pytest.mark.django_db(databases="__all__")
@@ -24,9 +27,8 @@ LAT, LON = 10.0, 20.0
 def _isolated(isolated_cache, monkeypatch):
     monkeypatch.setattr(SiteConfig, "__forced__", True, raising=False)
     monkeypatch.setattr(SiteConfig, "system", SiteConfig.system.model_copy(deep=True))
-    monkeypatch.setattr(checkin_import.Pacer, "wait", lambda self: None)
     monkeypatch.setattr(
-        checkin_import.nominatim_limiter, "acquire", lambda *a, **k: None
+        checkin_import.geocoder_limiter, "acquire", lambda *a, **k: None
     )
 
 
@@ -87,15 +89,27 @@ def test_import_with_original_time_and_text(user, place, photon, tmp_path):
     assert photon == []
 
 
-def test_post_is_never_delivered(user, place, photon, tmp_path):
-    _run(user, tmp_path, [swarm_checkin(shout="#coffee time")], visibility=0)
-    (checkin,) = _checkins(user)
+def _assert_quiet(checkin: Checkin) -> None:
     post = checkin.latest_post
     assert post is not None
     assert post.state == "fanned_out"
     assert post.published == checkin.created_time
     assert FanOut.objects.filter(subject_post=post).count() == 0
     assert not post.mentions.exists()
+
+
+@pytest.mark.parametrize("days_ago", [2000, 1])
+def test_post_is_never_delivered(user, place, photon, tmp_path, days_ago):
+    when = timezone.now() - datetime.timedelta(days=days_ago)
+    created = when.strftime("%Y-%m-%d %H:%M:%S")
+    _run(
+        user,
+        tmp_path,
+        [swarm_checkin(shout="#coffee time", created=created)],
+        visibility=0,
+    )
+    (checkin,) = _checkins(user)
+    _assert_quiet(checkin)
 
 
 @pytest.mark.parametrize(
@@ -107,6 +121,10 @@ def test_post_is_never_delivered(user, place, photon, tmp_path):
         (0, "friends", 1),
         (0, "private", 2),
         (1, "closeFriends", 2),
+        (0, "secret", 2),
+        (0, "", 2),
+        (0, None, 0),
+        (1, None, 1),
     ],
 )
 def test_visibility(user, place, photon, tmp_path, chosen, in_swarm, expected):
@@ -159,25 +177,69 @@ def test_same_place_and_time_is_skipped(user, place, photon, tmp_path):
     assert len(_checkins(user)) == 1
 
 
-def test_visit_made_by_another_running_import_is_skipped(
-    user, place, photon, tmp_path, monkeypatch
-):
-    original = SwarmImporter.make_resolver
+def _hold_lock(user) -> BaseDatabaseWrapper:
+    """Another session, holding the lock of the member."""
+    other = connections["default"].copy()
+    with other.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_advisory_lock(hashtext(%s))", [f"checkin_import:{user.pk}"]
+        )
+    return other
 
-    def make_resolver(self):
-        # after this import read what was imported before
-        Checkin(
-            owner=user.identity,
-            item=place,
-            created_time=datetime.datetime(2001, 1, 1, tzinfo=datetime.UTC),
-            metadata={IMPORT_REF_KEY: "swarm:5f0000000000000000000001"},
-        ).save(post_when_save=False, index_when_save=False)
-        return original(self)
 
-    monkeypatch.setattr(SwarmImporter, "make_resolver", make_resolver)
+def test_second_import_while_one_runs_imports_nothing(user, place, photon, tmp_path):
+    other = _hold_lock(user)
+    try:
+        path = tmp_path / "export.zip"
+        path.write_bytes(swarm_zip({"checkins1.json": swarm_file([swarm_checkin()])}))
+        task = SwarmImporter.create(user, visibility=2, file=str(path))
+        SwarmImporter._execute(task.pk)
+        task.refresh_from_db()
+        assert task.state == Task.States.failed
+        assert task.metadata["phase"] == "failed"
+        assert "Another import of check-ins is running" in task.message
+        assert task.metadata["imported"] == 0
+        assert _checkins(user) == []
+        assert not path.exists()
+    finally:
+        other.close()
+    # the lock is free again for the next import
     task = _run(user, tmp_path, [swarm_checkin()])
-    assert task.metadata["skipped"] == 1
-    assert len(_checkins(user)) == 1
+    assert task.metadata["imported"] == 1
+
+
+def test_lock_is_released_after_a_run(user, place, photon, tmp_path):
+    _run(user, tmp_path, [swarm_checkin()])
+    other = connections["default"].copy()
+    try:
+        with other.cursor() as cursor:
+            cursor.execute(
+                "SELECT pg_try_advisory_lock(hashtext(%s))",
+                [f"checkin_import:{user.pk}"],
+            )
+            assert cursor.fetchone()[0] is True
+    finally:
+        other.close()
+
+
+def test_refs_are_read_once(user, place, photon, tmp_path, monkeypatch):
+    items = [
+        swarm_checkin(checkin_id=str(i), created=f"2019-05-0{i + 1} 10:00:00")
+        for i in range(5)
+    ]
+    _run(user, tmp_path, items)
+    calls: list[int] = []
+    original = Checkin.objects.filter
+
+    def counting(*args, **kwargs):
+        calls.append(1)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(Checkin.objects, "filter", counting)
+    task = _run(user, tmp_path, items)
+    assert task.metadata["skipped"] == 5
+    # the refs and the times are read once at the start, not once a visit
+    assert len(calls) == 2
 
 
 def test_result_counts_and_unresolved_list(user, place, photon, tmp_path):
@@ -188,32 +250,45 @@ def test_result_counts_and_unresolved_list(user, place, photon, tmp_path):
             checkin_id="lost1",
             venue_id="lost",
             name="Lost Diner",
-            lat=LAT + 1,
+            lat=LAT + 1.2345,
             created="2018-02-03 12:00:00",
         ),
         swarm_checkin(
             checkin_id="lost2",
             venue_id="lost",
             name="Lost Diner",
-            lat=LAT + 1,
+            lat=LAT + 1.2345,
             created="2018-03-04 12:00:00",
         ),
-        swarm_checkin(checkin_id="nameless", venue_id=None, name=None),
+        swarm_checkin(checkin_id="dash", venue_id="dash", name="-"),
+        swarm_checkin(checkin_id="nowhere", venue_id=None, name=None),
+        swarm_checkin(checkin_id="shout", type="shout"),
     ]
     task = _run(user, tmp_path, items)
     m = task.metadata
-    assert (m["total"], m["processed"]) == (5, 5)
-    assert (m["imported"], m["skipped"], m["unresolved"], m["failed"]) == (1, 0, 3, 1)
+    assert (m["total"], m["processed"]) == (7, 7)
+    assert (m["imported"], m["skipped"], m["unresolved"], m["failed"]) == (1, 2, 3, 1)
     assert m["phase"] == "done"
-    lines = m["unresolved_items"]
-    assert len(lines) == 2
-    assert lines[0].startswith(
-        "Lost Diner | 2018-02-03 to 2018-03-04, 2 visits | 11.00000, 20.00010 | place not found"
-    )
-    assert "no place name" in lines[1]
+    assert m["unresolved_items"] == [
+        "Lost Diner | 2018-02-03 to 2018-03-04, 2 visits | https://foursquare.com/v/lost | place not found",
+        "- | 2019-05-04 | https://foursquare.com/v/dash | no place name",
+    ]
     assert m["failed_items"] and "no id or time" in m["failed_items"][0]
-    assert "1 imported, 0 skipped, 3 not found, 1 failed." in task.message
+    assert "1 imported, 2 skipped, 3 not found, 1 failed." in task.message
+    assert "2 check-ins have no venue and were skipped." in task.message
     assert len(photon) == 1
+    # where the phone was is kept nowhere
+    kept = json.dumps(m) + task.message
+    assert "11.23" not in kept and "20.00" not in kept
+
+
+def test_visit_without_position_is_told(user, photon, tmp_path):
+    task = _run(user, tmp_path, [swarm_checkin(lat=None, lng=None)])
+    assert task.metadata["unresolved_items"] == [
+        "Café Synthétique | 2019-05-04 | https://foursquare.com/v/4b0000000000000000000001 | no position, so matched only by name"
+    ]
+    assert "Check-ins without a position were matched only" in task.message
+    assert photon == []
 
 
 def test_photon_off_is_told(user, photon, tmp_path):
@@ -288,8 +363,15 @@ def test_bad_file_fails_with_a_message(user, photon, tmp_path):
     assert not path.exists()
 
 
-def test_cancel_stops_the_import(user, place, photon, tmp_path, monkeypatch):
+@pytest.mark.parametrize("by", ["phase", "state"])
+def test_cancel_stops_the_import(user, place, photon, tmp_path, monkeypatch, by):
     monkeypatch.setattr(checkin_import, "PROGRESS_SAVE_EVERY", 1)
+    indexed: list[int] = []
+    monkeypatch.setattr(
+        SwarmImporter,
+        "_index",
+        staticmethod(lambda checkins: indexed.extend(c.pk for c in checkins)),
+    )
     items = [
         swarm_checkin(checkin_id=str(i), created=f"2019-05-0{i + 1} 10:00:00")
         for i in range(3)
@@ -301,18 +383,25 @@ def test_cancel_stops_the_import(user, place, photon, tmp_path, monkeypatch):
 
     def import_visit(self, *args):
         result = original(self, *args)
-        fresh = Task.objects.get(pk=self.pk)
-        fresh.metadata["phase"] = "cancelled"
-        Task.objects.filter(pk=self.pk).update(metadata=fresh.metadata)
+        if by == "phase":
+            fresh = Task.objects.get(pk=self.pk)
+            fresh.metadata["phase"] = "cancelled"
+            Task.objects.filter(pk=self.pk).update(metadata=fresh.metadata)
+        else:
+            Task.objects.filter(pk=self.pk).update(state=Task.States.failed)
         return result
 
     monkeypatch.setattr(SwarmImporter, "import_visit", import_visit)
-    with pytest.raises(TaskCancelled):
+    with pytest.raises(CheckinImportCancelled):
         task.run()
-    assert len(_checkins(user)) == 1
+    checkins = _checkins(user)
+    assert len(checkins) == 1
+    # what was imported before the cancel is in the index
+    assert indexed == [checkins[0].pk]
     assert not path.exists()
     task.refresh_from_db()
-    assert task.metadata["phase"] == "cancelled"
+    if by == "phase":
+        assert task.metadata["phase"] == "cancelled"
 
 
 def test_future_visit_is_now(user, place, photon, tmp_path):
@@ -320,11 +409,31 @@ def test_future_visit_is_now(user, place, photon, tmp_path):
     _run(user, tmp_path, [swarm_checkin(created=later)])
     (checkin,) = _checkins(user)
     assert checkin.created_time <= timezone.now()
+    _assert_quiet(checkin)
 
 
-def test_no_post_for_other_members_to_see(user, place, photon, tmp_path):
+@pytest.mark.parametrize(
+    "shout",
+    [
+        "hi @friend",
+        "hi @@friend",
+        "hi &#64;friend",
+        "hi <b>@</b>friend",
+        "hi &commat;friend@remote.example",
+    ],
+)
+def test_imported_text_mentions_nobody(
+    user, place, photon, tmp_path, monkeypatch, shout
+):
     other = User.register(email="friend@example.com", username="friend")
-    _run(user, tmp_path, [swarm_checkin(shout="hi @friend")], visibility=2)
+
+    def no_lookup(*args, **kwargs):
+        raise AssertionError("the text of an import is read for mentions")
+
+    monkeypatch.setattr(Post, "mentions_from_content", no_lookup)
+    _run(user, tmp_path, [swarm_checkin(shout=shout)], visibility=2)
     (checkin,) = _checkins(user)
     post = Post.objects.get(pk=checkin.latest_post_id)
+    assert not post.mentions.exists()
     assert other.identity.pk not in list(post.mentions.values_list("pk", flat=True))
+    assert "friend" in post.content

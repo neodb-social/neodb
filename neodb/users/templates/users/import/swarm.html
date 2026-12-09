@@ -11,8 +11,8 @@
   </ol>
 {% endblock %}
 {% block rules %}
-  {% trans "Each visit becomes a check-in with its original time and text, at the place of the catalog that is near the venue and has its name, or at such a place found on OpenStreetMap. A visit you shared with close friends or kept private in Swarm is imported as mentioned only, and one shared with friends as followers only at most." as imported %}
-  {% trans "Photos, likes, comments, tips and lists. Visits whose place is not found: when the import ends, they are listed with their venue, date and position, so you can add the place and import again." as skipped %}
+  {% trans "Each visit becomes a check-in with its original time and text, at the place of the catalog near where you were that has the name of the venue, or at such a place found on OpenStreetMap. A visit you shared with close friends or kept private in Swarm is imported as mentioned only, and one shared with friends as followers only at most. Where you were is used only to find the place, and is not kept." as imported %}
+  {% trans "Photos, likes, comments, tips, lists, and visits with no venue. Visits whose place is not found: when the import ends, they are listed with their venue, date and a link to the venue on Foursquare, so you can add the place and import again. Exports made up to December 2024 tell no position for a visit, so such a visit is matched only by the place found for its venue before, or by its full name among the places you checked in at or marked." as skipped %}
   {% trans "The first check-in at a place puts the place on your list of places you have been to, as a check-in on this site does." as existing %}
   {% trans "Safe. Visits imported before are skipped, also when you edited them. A visit that you deleted after an import is imported again." as again %}
   {% include "users/_import_rules.html" %}

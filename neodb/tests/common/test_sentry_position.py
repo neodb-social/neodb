@@ -14,6 +14,9 @@ from sentry_sdk.transport import Transport
 
 from catalog.models import Place
 from common.sentry import sentry_options
+from journal.importers import SwarmImporter
+from journal.models import Checkin
+from tests.journal.checkin_import_data import swarm_checkin, swarm_file, swarm_zip
 from users.models import User
 
 pytestmark = pytest.mark.django_db(databases="__all__")
@@ -145,6 +148,45 @@ def test_bad_request_log(sent):
     assert request_logs, logs
     attributes = request_logs[0]["attributes"]
     assert "[Filtered]" in attributes["request"]["value"]
+    text = _text(sent)
+    for digits in DIGITS:
+        assert digits not in text, digits
+
+
+def test_error_in_an_import_of_checkins(sent, monkeypatch, tmp_path, isolated_cache):
+    """Where the phone was at a visit of a Swarm export stays out of Sentry
+    when the import fails at that visit."""
+    user = User.register(email="sentryimport@example.com", username="sentryimport")
+    Place.objects.create(
+        localized_title=[{"lang": "en", "text": "Opera"}],
+        latitude=float(LAT),
+        longitude=float(LON),
+    )
+    path = tmp_path / "export.zip"
+    items = [swarm_checkin(name="Opera", lat=float(LAT), lng=float(LON), hacc=12)]
+    path.write_bytes(swarm_zip({"checkins1.json": swarm_file(items)}))
+    task = SwarmImporter.create(user, visibility=2, file=str(path))
+
+    def visit_time(created_time):
+        raise RuntimeError("no time")
+
+    monkeypatch.setattr(Checkin, "visit_time", staticmethod(visit_time))
+    SwarmImporter._execute(task.pk)
+    events = [e for e in _items(sent, "event") if e.get("exception")]
+    assert len(events) == 1
+    frames = _frames(events[0])
+    importer = [
+        f for f in frames if (f.get("module") or "").startswith("journal.importers.")
+    ]
+    assert {f.get("function") for f in importer} >= {
+        "run",
+        "_run_import",
+        "import_visit",
+    }
+    assert all("vars" not in f for f in importer)
+    assert all("vars" not in f for f in frames if f.get("function") == "visit_time")
+    # the frames outside still have their variables, so they were collected
+    assert any("vars" in f for f in frames)
     text = _text(sent)
     for digits in DIGITS:
         assert digits not in text, digits

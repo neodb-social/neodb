@@ -10,7 +10,12 @@ from common.models import SiteConfig
 from journal.importers import AnchorImporter
 from journal.importers import anchor as anchor_import
 from journal.importers import checkin as checkin_import
-from journal.importers.anchor import list_records, parse_record, resolve_pds
+from journal.importers.anchor import (
+    get_json,
+    list_records,
+    parse_record,
+    resolve_pds,
+)
 from journal.importers.checkin import IMPORT_REF_KEY, CheckinSourceError
 from journal.models import Checkin
 from mastodon.models.bluesky import BlueskyAccount
@@ -54,9 +59,8 @@ class FakeRepo:
 def _isolated(isolated_cache, monkeypatch):
     monkeypatch.setattr(SiteConfig, "__forced__", True, raising=False)
     monkeypatch.setattr(SiteConfig, "system", SiteConfig.system.model_copy(deep=True))
-    monkeypatch.setattr(checkin_import.Pacer, "wait", lambda self: None)
     monkeypatch.setattr(
-        checkin_import.nominatim_limiter, "acquire", lambda *a, **k: None
+        checkin_import.geocoder_limiter, "acquire", lambda *a, **k: None
     )
     monkeypatch.setattr(OpenStreetMap, "venue_search", staticmethod(lambda *a, **k: []))
     monkeypatch.setattr(anchor_import, "resolve_pds", lambda did, fallback=None: PDS)
@@ -141,6 +145,66 @@ def test_repeated_cursor_stops(monkeypatch):
     assert len(calls) == 2
 
 
+def test_empty_page_stops(monkeypatch):
+    calls: list[dict] = []
+
+    def get_json(url, params):
+        calls.append(params)
+        return {"records": [], "cursor": "more"}
+
+    monkeypatch.setattr(anchor_import, "get_json", get_json)
+    assert list_records(PDS, DID, "app.dropanchor.checkin") == []
+    assert len(calls) == 1
+
+
+_CLIENT = httpx.Client
+
+
+def _serve(monkeypatch, handler) -> None:
+    monkeypatch.setattr(
+        anchor_import.httpx,
+        "Client",
+        lambda **kw: _CLIENT(transport=httpx.MockTransport(handler), **kw),
+    )
+
+
+def test_get_json(monkeypatch):
+    _serve(monkeypatch, lambda request: httpx.Response(200, json={"records": []}))
+    assert get_json(PDS + "/xrpc/x", {"repo": DID}) == {"records": []}
+
+
+def test_get_json_refuses_a_large_page(monkeypatch):
+    monkeypatch.setattr(anchor_import, "PAGE_BYTES", 100)
+    big = b'{"records": [' + b" " * 200 + b"]}"
+    _serve(monkeypatch, lambda request: httpx.Response(200, content=big))
+    with pytest.raises(ValueError, match="too large"):
+        get_json(PDS, {})
+    # also when its size is not told first
+    _serve(monkeypatch, lambda request: httpx.Response(200, content=iter([big])))
+    with pytest.raises(ValueError, match="too large"):
+        get_json(PDS, {})
+
+
+def test_get_json_has_a_time_limit(monkeypatch):
+    monkeypatch.setattr(anchor_import, "REQUEST_SECONDS", -1)
+    _serve(monkeypatch, lambda request: httpx.Response(200, json={"records": []}))
+    with pytest.raises(TimeoutError):
+        get_json(PDS, {})
+
+
+def test_get_json_follows_no_redirect(monkeypatch):
+    requests: list[str] = []
+
+    def handler(request):
+        requests.append(str(request.url))
+        return httpx.Response(302, headers={"Location": "http://10.0.0.1/"})
+
+    _serve(monkeypatch, handler)
+    with pytest.raises(httpx.HTTPStatusError):
+        get_json(PDS, {})
+    assert len(requests) == 1
+
+
 def test_unexpected_answer(monkeypatch):
     monkeypatch.setattr(anchor_import, "get_json", lambda url, params: {"records": "x"})
     with pytest.raises(ValueError):
@@ -154,10 +218,80 @@ def test_parse_current_record():
     assert visit.ref == f"at://{DID}/app.dropanchor.checkin/3kabc0000001"
     assert visit.time == datetime.datetime(2025, 3, 2, 10, 30, tzinfo=datetime.UTC)
     assert visit.text == "Fresh <i>bread</i> ＠baker"
-    assert visit.venue.key == "fsq:4b01"
+    # the name and point of the venue, not its id at Foursquare
+    assert visit.venue.key == "anchor:syntheticbakery|10.0001,20.0001"
+    assert visit.venue.cache_key == visit.venue.key
     assert visit.venue.name == "Synthetic Bakery"
     assert (visit.venue.latitude, visit.venue.longitude) == (10.0001, 20.0001)
     assert visit.visibility == 0
+
+
+def _record(value: dict, rkey: str = "x") -> dict:
+    return {
+        "uri": f"at://{DID}/app.dropanchor.checkin/{rkey}",
+        "value": {"createdAt": "2024-01-02T03:04:05Z", **value},
+    }
+
+
+def test_parse_record_with_locations():
+    visit = parse_record(
+        _record(
+            {
+                "locations": [
+                    {
+                        "$type": "community.lexicon.location.geo",
+                        "latitude": "10.0001",
+                        "longitude": "20.0001",
+                    },
+                    {
+                        "$type": "community.lexicon.location.address",
+                        "name": "Synthetic Bakery",
+                        "locality": "Testville",
+                    },
+                    {"$type": "community.lexicon.location.hthree", "value": "8a"},
+                ]
+            }
+        ),
+        DID,
+        {},
+    )
+    assert visit.venue.name == "Synthetic Bakery"
+    assert (visit.venue.latitude, visit.venue.longitude) == (10.0001, 20.0001)
+    assert visit.text == ""
+
+
+def test_parse_record_name_and_point_from_fsq_or_geo():
+    visit = parse_record(
+        _record(
+            {
+                "fsq": {
+                    "fsqPlaceId": "x",
+                    "name": "Fsq Name",
+                    "latitude": 10.5,
+                    "longitude": 20.5,
+                }
+            }
+        ),
+        DID,
+        {},
+    )
+    assert visit.venue.name == "Fsq Name"
+    assert (visit.venue.latitude, visit.venue.longitude) == (10.5, 20.5)
+    visit = parse_record(
+        _record({"geo": {"latitude": "1", "longitude": "2", "name": "Geo Name"}}),
+        DID,
+        {},
+    )
+    assert visit.venue.name == "Geo Name"
+    assert (visit.venue.latitude, visit.venue.longitude) == (1.0, 2.0)
+
+
+def test_parse_record_with_keys_missing():
+    visit = parse_record(_record({}), DID, {})
+    assert visit.venue.name == "" and visit.venue.latitude is None
+    assert visit.venue.cache_key is None
+    visit = parse_record(_record({"geo": "x", "address": [], "text": None}), DID, {})
+    assert visit.venue.name == "" and visit.text == ""
 
 
 def test_parse_legacy_record_with_address_ref():
@@ -221,7 +355,7 @@ def test_import(user, place, monkeypatch):
         checkins[1].metadata[IMPORT_REF_KEY] == f"at://{DID}/app.dropanchor.checkin/new"
     )
     assert {c.visibility for c in checkins} == {1}
-    assert "Lost Diner" in m["unresolved_items"][0]
+    assert m["unresolved_items"] == ["Lost Diner | 2025-03-02 | place not found"]
     # every request went to the PDS of the linked account, for its DID
     assert {p["repo"] for _u, p in repo.requests} == {DID}
     # again: nothing new

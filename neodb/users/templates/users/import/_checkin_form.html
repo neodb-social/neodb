@@ -1,28 +1,48 @@
 {% load i18n %}
-<p>
-  <small>
-    {% if place_search_on %}
-      {% blocktrans %}To find the place of a venue that is not in the catalog yet, its name and its position, rounded to 3 decimals (about 100 m), are sent to the Photon server that this site uses to search OpenStreetMap. One import searches at most {{ max_lookups }} venues: import again to search the rest.{% endblocktrans %}
-    {% else %}
-      {% trans "This server does not search OpenStreetMap, so only places already in the catalog are found." %}
+<div id="checkin-import">
+  <p>
+    <small>
+      {% if place_search_on %}
+        {% blocktrans %}To find the place of a venue that is not in the catalog yet, its name and its position, rounded to 2 decimals (about 1 km), are sent to the Photon server that this site uses to search OpenStreetMap; nothing else of your check-ins is sent. One import looks up at most {{ max_lookups }} venues: import again to look up the rest.{% endblocktrans %}
+      {% else %}
+        {% trans "This server does not search OpenStreetMap, so only places already in the catalog are found." %}
+      {% endif %}
+    </small>
+  </p>
+  {% if checkin_running and checkin_running.pk != task.pk %}
+    <p role="status">
+      <i class="fa-solid fa-gear fa-spin"></i>
+      {% trans "An import of check-ins is running. Import again when it has ended." %}
+    </p>
+  {% elif checkin_running %}
+    {% include "users/user_task_status.html" %}
+    <form method="post" action="{{ cancel_url }}">
+      {% csrf_token %}
+      <input type="submit"
+             class="secondary outline"
+             value="{% trans 'Cancel import' %}" />
+    </form>
+  {% else %}
+    {% trans "Mentioned only is chosen first, as it is the safest. Each imported check-in gets a post with its original time, which is never sent to your followers or to other servers, and mentions nobody." as visibility_note %}
+    <form hx-post="{{ action_url }}"
+          hx-target="#checkin-import"
+          hx-select="#checkin-import"
+          hx-swap="outerHTML"
+          {% if upload %}enctype="multipart/form-data"{% endif %}
+          {% if running_import %}hx-confirm="{% trans 'Another import is in progress, starting a new import may cause issues, sure to import?' %}" hx-disinherit="hx-confirm"{% endif %}>
+      {% csrf_token %}
+      {% if upload %}<input type="file" name="file" required accept=".zip,.json">{% endif %}
+      {% include "users/_visibility_field.html" with note=visibility_note %}
+      <input type="submit" value="{% trans 'Import' %}" />
+    </form>
+    {% include "users/user_task_status.html" %}
+    {% if task.state == 0 or task.state == 1 %}
+      <form method="post" action="{{ cancel_url }}">
+        {% csrf_token %}
+        <input type="submit"
+               class="secondary outline"
+               value="{% trans 'Cancel import' %}" />
+      </form>
     {% endif %}
-  </small>
-</p>
-{% trans "Mentioned only is chosen first, as it is the safest. Each imported check-in gets a post with its original time, which is never sent to your followers or to other servers." as visibility_note %}
-<form hx-post="{{ action_url }}"
-      {% if upload %}enctype="multipart/form-data"{% endif %}
-      {% if running_import %}hx-confirm="{% trans 'Another import is in progress, starting a new import may cause issues, sure to import?' %}" hx-disinherit="hx-confirm"{% endif %}>
-  {% csrf_token %}
-  {% if upload %}<input type="file" name="file" required accept=".zip,.json">{% endif %}
-  {% include "users/_visibility_field.html" with note=visibility_note %}
-  <input type="submit" value="{% trans 'Import' %}" />
-  {% include "users/user_task_status.html" %}
-</form>
-{% if task.state == 0 or task.state == 1 %}
-  <form method="post" action="{{ cancel_url }}">
-    {% csrf_token %}
-    <input type="submit"
-           class="secondary outline"
-           value="{% trans 'Cancel import' %}" />
-  </form>
-{% endif %}
+  {% endif %}
+</div>

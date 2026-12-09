@@ -200,6 +200,8 @@ class ImportSource:
     # whether the tile of the source shows for a member; its page always
     # renders, and tells what is missing
     shown: Callable[[User], bool] | None = None
+    # a line under the name on the tile
+    note: "StrOrPromise" = ""
 
     def enabled(self) -> bool:
         return not self.flag or bool(getattr(SiteConfig.system, self.flag))
@@ -224,6 +226,7 @@ _PODCASTS = gettext_lazy("Podcasts")
 _PLACES = gettext_lazy("Places")
 _ALL = gettext_lazy("All categories")
 _POSTS = gettext_lazy("Import posts and articles")
+_ANCHOR_CLOSED = gettext_lazy("Closed; reads what remains in your repository")
 
 IMPORT_SOURCES = (
     ImportSource(
@@ -306,6 +309,7 @@ IMPORT_SOURCES = (
         "users:import_anchor",
         (AnchorImporter,),
         shown=lambda user: user.bluesky is not None,
+        note=_ANCHOR_CLOSED,
     ),
     ImportSource(
         "neodb",
@@ -536,6 +540,18 @@ def user_task_status(request, task_type: str):
         response["HX-Reswap"] = "innerHTML"
         return response
     if (
+        task_cls in CHECKIN_IMPORTERS
+        and task
+        and task.state not in (Task.States.pending, Task.States.started)
+    ):
+        # ended: the form comes back in place of the cancel button
+        key = "swarm" if task_cls is SwarmImporter else "anchor"
+        response = _checkin_import_page(request, key)
+        response["HX-Retarget"] = "#checkin-import"
+        response["HX-Reselect"] = "#checkin-import"
+        response["HX-Reswap"] = "outerHTML"
+        return response
+    if (
         task
         and task.state == Task.States.complete
         and task.metadata.get("phase") in ("preview", "done")
@@ -764,6 +780,22 @@ def import_mastodon(request):
 
 
 CHECKIN_IMPORT_SOURCES = ("swarm", "anchor")
+CHECKIN_IMPORTERS = (SwarmImporter, AnchorImporter)
+
+
+def _running_checkin_import(user: User) -> Task | None:
+    """The import of check-ins of either kind that is waiting or running for
+    ``user``; one at a time runs, as the worker takes a lock of the member."""
+    return (
+        Task.objects.filter(
+            user=user,
+            type__in=[cls._meta.label_lower for cls in CHECKIN_IMPORTERS],
+            state__in=[Task.States.pending, Task.States.started],
+            edited_time__gt=timezone.now() - IMPORT_STALE_AFTER,
+        )
+        .order_by("-created_time")
+        .first()
+    )
 
 
 def _checkin_import_page(request: AuthedHttpRequest, key: str) -> HttpResponse:
@@ -775,8 +807,16 @@ def _checkin_import_page(request: AuthedHttpRequest, key: str) -> HttpResponse:
             "max_lookups": MAX_LOOKUPS,
             "bluesky": request.user.bluesky,
             "default_visibility": VisibilityType.Private,
+            "checkin_running": _running_checkin_import(request.user),
         },
     )
+
+
+def _refuse_second_checkin_import(request: AuthedHttpRequest) -> None:
+    if _running_checkin_import(request.user):
+        raise BadRequest(
+            _("An import of check-ins is running. Import again when it has ended.")
+        )
 
 
 def _checkin_import_visibility(request: AuthedHttpRequest) -> int:
@@ -792,6 +832,7 @@ def _checkin_import_visibility(request: AuthedHttpRequest) -> int:
 def import_swarm(request):
     if request.method != "POST":
         return _checkin_import_page(request, "swarm")
+    _refuse_second_checkin_import(request)
     upload = request.FILES.get("file")
     if not SwarmImporter.validate_file(upload):
         raise BadRequest(_("Invalid file."))
@@ -802,7 +843,9 @@ def import_swarm(request):
     task = SwarmImporter.create(request.user, visibility=visibility, file=f)
     task.enqueue()
     record_activity("import", "web")
-    return redirect(reverse("users:user_task_status", args=(task.type,)))
+    # the page again, whose import section the form swaps in, with the
+    # status and the cancel button
+    return redirect(reverse("users:import_swarm"))
 
 
 @login_required
@@ -812,12 +855,13 @@ def import_anchor(request):
     account = request.user.bluesky
     if account is None:
         raise BadRequest(_("Link an ATProto account first."))
+    _refuse_second_checkin_import(request)
     visibility = _checkin_import_visibility(request)
     # the DID of the linked account, never one typed in
     task = AnchorImporter.create(request.user, visibility=visibility, did=account.uid)
     task.enqueue()
     record_activity("import", "web")
-    return redirect(reverse("users:user_task_status", args=(task.type,)))
+    return redirect(reverse("users:import_anchor"))
 
 
 @login_required

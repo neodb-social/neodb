@@ -400,6 +400,36 @@ _VENUES = {
             },
         },
         {
+            "geometry": {"coordinates": [2.3377, 48.8607]},
+            "properties": {
+                "osm_type": "N",
+                "osm_id": 11,
+                "name": "Gare Test",
+                "osm_key": "railway",
+                "osm_value": "station",
+            },
+        },
+        {
+            "geometry": {"coordinates": [2.3378, 48.8608]},
+            "properties": {
+                "osm_type": "N",
+                "osm_id": 12,
+                "name": "Arrêt Test",
+                "osm_key": "highway",
+                "osm_value": "bus_stop",
+            },
+        },
+        {
+            "geometry": {"coordinates": [2.3379, 48.8609]},
+            "properties": {
+                "osm_type": "W",
+                "osm_id": 13,
+                "name": "Rue Test",
+                "osm_key": "highway",
+                "osm_value": "residential",
+            },
+        },
+        {
             "geometry": {"coordinates": [2.3]},
             "properties": {"osm_type": "N", "osm_id": 8, "name": "No point"},
         },
@@ -431,13 +461,13 @@ class TestPhotonVenueSearch:
         requests = self._patch(monkeypatch, _VENUES)
         with translation.override("en"):
             places = OpenStreetMap.venue_search("Café Test", 48.860649, 2.337644, 10)
-        # the point goes out rounded to 3 decimals
+        # the point goes out rounded to 2 decimals, with no language and
+        # no kind left out
         assert requests == [
-            "https://photon.komoot.io/api?q=Caf%C3%A9+Test&lat=48.861&lon=2.338"
-            "&limit=10&lang=en"
-            "&osm_tag=%21highway&osm_tag=%21railway&osm_tag=%21public_transport"
+            "https://photon.komoot.io/api?q=Caf%C3%A9+Test&lat=48.86&lon=2.34&limit=10"
         ]
-        assert "48.8606" not in requests[0] and "2.3376" not in requests[0]
+        assert "48.860" not in requests[0] and "2.337" not in requests[0]
+        # stations and stops are places of a check-in, roads are not
         assert places == [
             PhotonPlace(
                 "https://www.openstreetmap.org/node/123",
@@ -453,13 +483,28 @@ class TestPhotonVenueSearch:
                 2.35,
                 PlaceKind.CITY,
             ),
+            PhotonPlace(
+                "https://www.openstreetmap.org/node/11",
+                "Gare Test",
+                48.8607,
+                2.3377,
+                PlaceKind.VENUE,
+            ),
+            PhotonPlace(
+                "https://www.openstreetmap.org/node/12",
+                "Arrêt Test",
+                48.8608,
+                2.3378,
+                PlaceKind.VENUE,
+            ),
         ]
 
-    def test_venue_search_language(self, monkeypatch):
+    def test_venue_search_sends_no_language(self, monkeypatch):
         requests = self._patch(monkeypatch, _VENUES)
-        with translation.override("zh-hans"):
-            OpenStreetMap.venue_search("Café Test", 48.86, 2.33)
-        assert "lang=" not in requests[0]
+        for lang in ("fr", "zh-hans"):
+            with translation.override(lang):
+                OpenStreetMap.venue_search("Café Test", 48.86, 2.33)
+        assert all("lang=" not in r for r in requests)
 
     @pytest.mark.parametrize(
         "status,body",

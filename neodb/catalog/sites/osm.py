@@ -54,6 +54,8 @@ _PHOTON_NEAR_KEYS = ("amenity", "tourism", "shop", "leisure")
 _PHOTON_NEAR_EXCLUDED = ("tourism:artwork",)
 # kilometres around the point that a lookup without text searches
 _PHOTON_NEAR_RADIUS_KM = 1
+# highway=* values that are stops, which a venue of a check-in may be
+_VENUE_HIGHWAY_VALUES = frozenset({"bus_stop", "platform"})
 
 nominatim_limiter = RedisRateLimiter(key="ratelimit:nominatim", rate=1.0)
 
@@ -376,24 +378,25 @@ class OpenStreetMap(AbstractSite):
         cls, base: str, name: str, latitude: float, longitude: float, size: int
     ) -> str:
         """A Photon search for a venue by its name, biased to its point, which
-        goes out rounded to 3 decimals (about 100 m)."""
-        lang = (get_language() or "").split("-")[0]
+        goes out rounded to 2 decimals (about 1 km), as for "Near me".
+
+        No language goes with it, and no kind is left out: an import of
+        check-ins may match a station or a stop (venue_search).
+        """
         params: list[tuple[str, str | int]] = [
             ("q", name),
-            ("lat", f"{latitude:.3f}"),
-            ("lon", f"{longitude:.3f}"),
+            ("lat", f"{latitude:.2f}"),
+            ("lon", f"{longitude:.2f}"),
             ("limit", size),
         ]
-        if lang in _PHOTON_LANGUAGES:
-            params.append(("lang", lang))
-        params += [("osm_tag", f"!{k}") for k in _PHOTON_EXCLUDED_KEYS]
         return f"{base}/api?{urlencode(params)}"
 
     @classmethod
     def venue_search(
         cls, name: str, latitude: float, longitude: float, size: int = 10
     ) -> list[PhotonPlace]:
-        """Places named like ``name`` near a point, from Photon.
+        """Places named like ``name`` near a point, from Photon, for an import
+        of check-ins: stations and stops are among them, roads are not.
 
         Raises for a failed request or an answer that is not Photon's, so
         that a caller can tell a failure from no match. Nothing is logged
@@ -434,7 +437,10 @@ class OpenStreetMap(AbstractSite):
             coordinates = coerce_coordinates(point[1], point[0])
             if coordinates is None:
                 continue
-            kind, _type = classify(p.get("osm_key") or "", p.get("osm_value") or "")
+            osm_key, osm_value = p.get("osm_key") or "", p.get("osm_value") or ""
+            if osm_key == "highway" and osm_value not in _VENUE_HIGHWAY_VALUES:
+                continue
+            kind, _type = classify(osm_key, osm_value)
             places.append(
                 PhotonPlace(
                     url=cls.id_to_url(f"{element}/{osm_id}"),

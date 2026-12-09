@@ -7,7 +7,11 @@ import pytest
 from django.core.files.uploadedfile import SimpleUploadedFile
 
 from journal.importers import swarm
-from journal.importers.checkin import CheckinSourceError
+from journal.importers.checkin import (
+    PHONE_MAX_RADIUS_M,
+    VENUE_RADIUS_M,
+    CheckinSourceError,
+)
 from journal.importers.swarm import (
     SwarmImporter,
     checkin_members,
@@ -37,44 +41,70 @@ def test_numbered_parts_in_a_zip(tmp_path):
             {"checkins1.json": swarm_file(first), "checkins2.json": swarm_file(second)}
         ),
     )
-    visits, bad = read_export(path)
-    assert bad == 0
-    assert [v.ref for v in visits] == ["swarm:a0", "swarm:a1", "swarm:a2", "swarm:b1"]
+    export = read_export(path)
+    assert export.bad == 0 and export.no_venue == 0
+    assert [v.ref for v in export.visits] == [
+        "swarm:a0",
+        "swarm:a1",
+        "swarm:a2",
+        "swarm:b1",
+    ]
 
 
-def test_parts_in_one_folder_are_read(tmp_path):
+@pytest.mark.parametrize(
+    "name", ["checkins1.json", "export/checkins1.json", "a/b/c/checkins1.json"]
+)
+def test_parts_at_any_depth_are_read(tmp_path, name):
+    path = _write(tmp_path, swarm_zip({name: swarm_file([swarm_checkin()])}))
+    assert len(read_export(path).visits) == 1
+
+
+def test_other_files_are_not_read(tmp_path):
     path = _write(
         tmp_path,
-        swarm_zip({"export/checkins1.json": swarm_file([swarm_checkin()])}),
+        swarm_zip(
+            {
+                "checkins1.json": swarm_file([swarm_checkin()]),
+                "__MACOSX/._checkins1.json": b"\x00\x05\x16\x07",
+                "checkins1.csv": b"id,venue\n1,2\n",
+                "pix/checkins2.json.jpg": b"not an image",
+            }
+        ),
     )
-    visits, _bad = read_export(path)
-    assert len(visits) == 1
-
-
-def test_deeper_files_are_not_read(tmp_path):
-    path = _write(
-        tmp_path, swarm_zip({"a/b/checkins1.json": swarm_file([swarm_checkin()])})
-    )
-    with pytest.raises(CheckinSourceError):
-        read_export(path)
+    assert len(read_export(path).visits) == 1
 
 
 def test_single_file(tmp_path):
-    path = _write(tmp_path, swarm_file([swarm_checkin()]), "checkins.json")
-    visits, bad = read_export(path)
-    assert bad == 0
-    assert len(visits) == 1
-    visit = visits[0]
+    path = _write(tmp_path, swarm_file([swarm_checkin(hacc=65)]), "checkins.json")
+    export = read_export(path)
+    assert export.bad == 0
+    (visit,) = export.visits
     assert visit.ref == "swarm:5f0000000000000000000001"
-    assert visit.venue.key == "swarm:4b0000000000000000000001"
-    assert visit.venue.name == "Café Synthétique"
-    assert (visit.venue.latitude, visit.venue.longitude) == (10.0001, 20.0001)
+    venue = visit.venue
+    assert venue.key == venue.cache_key == "swarm:4b0000000000000000000001"
+    assert venue.name == "Café Synthétique"
+    assert (venue.latitude, venue.longitude) == (10.0001, 20.0001)
+    assert venue.catalog_radius_m == 215
+    assert venue.search_radius_m == PHONE_MAX_RADIUS_M
+    assert venue.link == "https://foursquare.com/v/4b0000000000000000000001"
+
+
+def test_link_only_for_a_venue_page():
+    visit = parse_checkin(
+        swarm_checkin(venue={"id": "abc", "name": "N", "url": "https://example.com/v"})
+    )
+    assert visit and visit.venue.link == ""
+    visit = parse_checkin(
+        swarm_checkin(
+            venue={"id": "a/b", "name": "N", "url": "https://foursquare.com/v/x/a/b"}
+        )
+    )
+    assert visit and visit.venue.link == "" and visit.venue.cache_key is None
 
 
 def test_file_with_bom_and_bare_list(tmp_path):
     raw = b"\xef\xbb\xbf" + json.dumps([swarm_checkin()]).encode()
-    visits, _bad = read_export(_write(tmp_path, raw, "checkins.json"))
-    assert len(visits) == 1
+    assert len(read_export(_write(tmp_path, raw, "checkins.json")).visits) == 1
 
 
 def test_bad_json(tmp_path):
@@ -95,6 +125,19 @@ def test_zip_without_checkins(tmp_path):
         read_export(path)
 
 
+def test_damaged_zip(tmp_path):
+    content = swarm_file([swarm_checkin(checkin_id=str(i)) for i in range(20)])
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as zf:
+        zf.writestr("checkins1.json", content)
+    raw = bytearray(buf.getvalue())
+    at = raw.index(content[:40]) + 30
+    raw[at] = (raw[at] + 1) % 256
+    path = _write(tmp_path, bytes(raw))
+    with pytest.raises(CheckinSourceError, match="cannot be read"):
+        read_export(path)
+
+
 def test_missing_fields(tmp_path):
     items = [
         swarm_checkin(checkin_id="ok"),
@@ -103,22 +146,28 @@ def test_missing_fields(tmp_path):
         swarm_checkin(checkin_id="bad-time", created="yesterday"),
         "not an object",
         swarm_checkin(checkin_id="no-venue", venue_id=None, name=None),
+        swarm_checkin(checkin_id="null-venue", venue=None),
         swarm_checkin(checkin_id="no-point", lat=None, lng=None),
         swarm_checkin(checkin_id="shout", type="shout"),
+        swarm_checkin(checkin_id="venueless", type="venueless"),
     ]
-    visits, bad = read_export(_write(tmp_path, swarm_file(items), "checkins.json"))
-    assert bad == 4
-    by_ref = {v.ref: v for v in visits}
-    assert set(by_ref) == {"swarm:ok", "swarm:no-venue", "swarm:no-point"}
-    assert by_ref["swarm:no-venue"].venue.name == ""
-    assert by_ref["swarm:no-venue"].venue.key == "swarm-visit:no-venue"
+    export = read_export(_write(tmp_path, swarm_file(items), "checkins.json"))
+    assert export.bad == 4
+    assert export.no_venue == 4
+    by_ref = {v.ref: v for v in export.visits}
+    assert set(by_ref) == {"swarm:ok", "swarm:no-point"}
     assert by_ref["swarm:no-point"].venue.latitude is None
+
+
+def test_name_without_what_a_database_cannot_store():
+    visit = parse_checkin(swarm_checkin(name="Caf\x00é\ud800 \n Two"))
+    assert visit and visit.venue.name == "Café Two"
 
 
 def test_duplicate_ids_read_once(tmp_path):
     items = [swarm_checkin(), swarm_checkin()]
-    visits, _bad = read_export(_write(tmp_path, swarm_file(items), "checkins.json"))
-    assert len(visits) == 1
+    export = read_export(_write(tmp_path, swarm_file(items), "checkins.json"))
+    assert len(export.visits) == 1
 
 
 def test_point_from_venue_location_and_zero_point():
@@ -130,16 +179,16 @@ def test_point_from_venue_location_and_zero_point():
         )
     )
     assert visit and (visit.venue.latitude, visit.venue.longitude) == (1.5, 2.5)
+    assert visit.venue.catalog_radius_m == visit.venue.search_radius_m == VENUE_RADIUS_M
     visit = parse_checkin(swarm_checkin(lat=0, lng=0))
     assert visit and visit.venue.latitude is None
 
 
-def test_chain_without_venue_id_keyed_by_area():
+def test_venue_without_id_is_its_own_venue():
     a = parse_checkin(swarm_checkin(checkin_id="a", venue_id=None, name="Chain"))
-    b = parse_checkin(
-        swarm_checkin(checkin_id="b", venue_id=None, name="Chain", lat=30.0, lng=40.0)
-    )
+    b = parse_checkin(swarm_checkin(checkin_id="b", venue_id=None, name="Chain"))
     assert a and b and a.venue.key != b.venue.key
+    assert a.venue.cache_key is None and a.venue.link == ""
 
 
 def test_huge_file_refused(tmp_path, monkeypatch):
@@ -153,11 +202,26 @@ def test_huge_file_refused(tmp_path, monkeypatch):
         read_export(path)
 
 
+def test_huge_files_together_refused(tmp_path, monkeypatch):
+    part = swarm_file([swarm_checkin(checkin_id=str(i)) for i in range(5)])
+    monkeypatch.setattr(swarm, "MAX_CHECKIN_TOTAL_SIZE", len(part) + 10)
+    path = _write(tmp_path, swarm_zip({"checkins1.json": part, "checkins2.json": part}))
+    with pytest.raises(CheckinSourceError, match="too large"):
+        read_export(path)
+
+
 def test_too_many_checkins_refused(tmp_path, monkeypatch):
     monkeypatch.setattr(swarm, "MAX_VISITS", 2)
     items = [swarm_checkin(checkin_id=str(i)) for i in range(3)]
     with pytest.raises(CheckinSourceError, match="more than 2"):
         read_export(_write(tmp_path, swarm_file(items), "checkins.json"))
+    # counted over the files, after each one
+    parts = {
+        f"checkins{n}.json": swarm_file([swarm_checkin(checkin_id=f"{n}")])
+        for n in (1, 2, 3)
+    }
+    with pytest.raises(CheckinSourceError, match="more than 2"):
+        read_export(_write(tmp_path, swarm_zip(parts)))
 
 
 def test_too_many_members_refused(tmp_path, monkeypatch):
@@ -215,6 +279,9 @@ def test_bad_times():
     assert parse_time("2019-13-45 99:00:00", 0) is None
     assert parse_time(True, 0) is None
     assert parse_time(1e20, 0) is None
+    # no local time west of UTC for the first moment of year 1
+    assert parse_time("0001-01-01 00:00:00", -300) is None
+    assert parse_time("9999-12-31 23:59:59", 300) is None
 
 
 @pytest.mark.parametrize(
@@ -224,7 +291,10 @@ def test_bad_times():
         ("friends", None, 1),
         ("closeFriends", None, 2),
         ("private", None, 2),
-        ("unknown", None, 0),
+        ("unknown", None, 2),
+        ("", None, 2),
+        (7, None, 2),
+        (None, None, 0),
         ("public", True, 2),
     ],
 )
@@ -239,6 +309,13 @@ def test_shout_is_plain_text_without_mentions():
         swarm_checkin(shout="  <b>Hi</b> with @friend and mail@example.com\x07 ")
     )
     assert visit and visit.text == "<b>Hi</b> with ＠friend and mail@example.com"
+
+
+def test_canonical_url_is_not_kept():
+    visit = parse_checkin(
+        swarm_checkin(canonicalUrl="https://www.swarmapp.com/c/secret")
+    )
+    assert visit and "secret" not in repr(visit)
 
 
 def test_validate_file():

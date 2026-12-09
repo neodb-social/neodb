@@ -13565,170 +13565,200 @@ msgstr "用两根手指移动地图"
 msgid "Hide map"
 msgstr "隐藏地图"
 
-#: journal/importers/anchor.py:63
+#: journal/importers/anchor.py:86
 msgid "Unable to find the server of your ATProto account."
 msgstr "无法找到你的 ATProto 账号所在的服务器。"
 
-#: journal/importers/anchor.py:115
+#: journal/importers/anchor.py:154
 #, python-brace-format
 msgid "Your repository has more than {count} records of Anchor."
 msgstr "你的数据仓库中有超过 {count} 条 Anchor 记录。"
 
-#: journal/importers/anchor.py:208
+#: journal/importers/anchor.py:273
 msgid "The ATProto account of this import is no longer linked."
 msgstr "此次导入所用的 ATProto 账号已不再关联。"
 
-#: journal/importers/anchor.py:225
+#: journal/importers/anchor.py:290
 msgid "Unable to read your ATProto repository. Try again later."
 msgstr "无法读取你的 ATProto 数据仓库，请稍后再试。"
 
-#: journal/importers/anchor.py:239
+#: journal/importers/anchor.py:304
 #, python-brace-format
 msgid "{count} record of Anchor could not be read."
 msgid_plural "{count} records of Anchor could not be read."
 msgstr[0] "有 {count} 条 Anchor 记录无法读取。"
 
-#: journal/importers/anchor.py:246
+#: journal/importers/anchor.py:311
 msgid "No check-ins of Anchor were found in your ATProto repository."
 msgstr "在你的 ATProto 数据仓库中没有找到 Anchor 签到。"
 
-#: journal/importers/checkin.py:496
+#: journal/importers/checkin.py:636
 #, python-brace-format
 msgid "{imported} imported, {skipped} skipped, {unresolved} not found, {failed} failed."
 msgstr "已导入 {imported} 条，跳过 {skipped} 条，未找到地点 {unresolved} 条，失败 {failed} 条。"
 
-#: journal/importers/checkin.py:543
+#: journal/importers/checkin.py:688
 msgid "place not found"
 msgstr "未找到地点"
 
-#: journal/importers/checkin.py:544
+#: journal/importers/checkin.py:689
+msgid "no position, so matched only by name"
+msgstr "没有位置，因此仅按名称匹配"
+
+#: journal/importers/checkin.py:690
 msgid "no place name"
 msgstr "没有地点名称"
 
-#: journal/importers/checkin.py:545
+#: journal/importers/checkin.py:691
 msgid "place search failed, import again later"
 msgstr "地点搜索失败，请稍后再次导入"
 
-#: journal/importers/checkin.py:546
-msgid "not searched yet, import again to continue"
-msgstr "尚未搜索，再次导入即可继续"
+#: journal/importers/checkin.py:692
+msgid "not looked up yet; import again to continue"
+msgstr "尚未查找；再次导入即可继续"
 
-#: journal/importers/checkin.py:557
+#: journal/importers/checkin.py:703
 #, python-brace-format
 msgid "{first} to {last}, {count} visit"
 msgid_plural "{first} to {last}, {count} visits"
 msgstr[0] "{first} 至 {last}，共 {count} 次到访"
 
-#: journal/importers/checkin.py:566
-msgid "no position"
-msgstr "没有位置"
-
-#: journal/importers/checkin.py:568
+#: journal/importers/checkin.py:709
 msgid "no name"
 msgstr "没有名称"
 
-#: journal/importers/checkin.py:574
+#: journal/importers/checkin.py:715
 #, python-brace-format
 msgid "and {count} more place"
 msgid_plural "and {count} more places"
 msgstr[0] "以及另外 {count} 个地点"
 
-#: journal/importers/checkin.py:652
+#: journal/importers/checkin.py:786
 #, python-brace-format
 msgid "{date}: unable to save the check-in"
 msgstr "{date}：无法保存签到"
 
-#: journal/importers/checkin.py:729
+#: journal/importers/checkin.py:819
+msgid "Another import of check-ins is running for you. Import again when it has ended."
+msgstr "你的另一个签到导入正在进行，请在其结束后再导入。"
+
+#: journal/importers/checkin.py:873
 msgid "This server does not search OpenStreetMap, so only places already in the catalog were found."
 msgstr "本站不搜索 OpenStreetMap，因此只匹配了目录中已有的地点。"
 
-#: journal/importers/checkin.py:737
+#: journal/importers/checkin.py:879
 #, python-brace-format
-msgid "Some places were not searched, as one import searches at most {count}: import again to continue."
-msgstr "每次导入最多搜索 {count} 个地点，部分地点尚未搜索：再次导入即可继续。"
+msgid "Some places were not looked up yet, as one import looks up at most {count}: import again to continue."
+msgstr "每次导入最多查找 {count} 个地点，部分地点尚未查找：再次导入即可继续。"
 
-#: journal/importers/swarm.py:76
+#: journal/importers/checkin.py:885
+msgid "Check-ins without a position were matched only by the place found for their venue before, or by their full name among the places you checked in at or marked."
+msgstr "没有位置的签到仅按此前为其场所找到的地点匹配，或在你签到过或标记过的地点中按完整名称匹配。"
+
+#: journal/importers/swarm.py:106
 msgid "The zip file has too many files."
 msgstr "zip 文件中的文件过多。"
 
-#: journal/importers/swarm.py:80
+#: journal/importers/swarm.py:111
 msgid "The zip file names a file outside of it."
 msgstr "zip 文件中有指向其外部的文件路径。"
 
-#: journal/importers/swarm.py:87 journal/importers/swarm.py:210
+#: journal/importers/swarm.py:116 journal/importers/swarm.py:296
 #, python-brace-format
 msgid "{name} is too large."
 msgstr "{name} 过大。"
 
-#: journal/importers/swarm.py:91
+#: journal/importers/swarm.py:121
 msgid "The zip file has too many check-in files."
 msgstr "zip 文件中的签到文件过多。"
 
-#: journal/importers/swarm.py:104
+#: journal/importers/swarm.py:123 journal/importers/swarm.py:300
+msgid "The check-in files in the zip file are too large."
+msgstr "zip 文件中的签到文件过大。"
+
+#: journal/importers/swarm.py:136
 #, python-brace-format
 msgid "{name} is not valid JSON."
 msgstr "{name} 不是有效的 JSON。"
 
-#: journal/importers/swarm.py:109
+#: journal/importers/swarm.py:141
 #, python-brace-format
 msgid "{name} is not a list of check-ins."
 msgstr "{name} 不是签到列表。"
 
-#: journal/importers/swarm.py:204
-msgid "The zip file has no check-in files."
-msgstr "zip 文件中没有签到文件。"
-
-#: journal/importers/swarm.py:217
-msgid "The file is too large."
-msgstr "文件过大。"
-
-#: journal/importers/swarm.py:221
+#: journal/importers/swarm.py:267
 #, python-brace-format
 msgid "The export has more than {count} check-ins."
 msgstr "导出的数据中有超过 {count} 条签到。"
 
-#: journal/importers/swarm.py:272
+#: journal/importers/swarm.py:288
+msgid "The zip file has no check-in files."
+msgstr "zip 文件中没有签到文件。"
+
+#: journal/importers/swarm.py:319
+msgid "The file cannot be read."
+msgstr "无法读取该文件。"
+
+#: journal/importers/swarm.py:321
+msgid "The file is too large."
+msgstr "文件过大。"
+
+#: journal/importers/swarm.py:361
 #, python-brace-format
 msgid "{count} check-in in the file has no id or time."
 msgid_plural "{count} check-ins in the file have no id or time."
 msgstr[0] "文件中有 {count} 条签到缺少 ID 或时间。"
 
-#: users/templates/users/import/_checkin_form.html:5
-#, python-format
-msgid "To find the place of a venue that is not in the catalog yet, its name and its position, rounded to 3 decimals (about 100 m), are sent to the Photon server that this site uses to search OpenStreetMap. One import searches at most %(max_lookups)s venues: import again to search the rest."
-msgstr "为了查找目录中尚未收录的场所，场所名称及其位置（取 3 位小数，约 100 米）会被发送到本站用于搜索 OpenStreetMap 的 Photon 服务器。每次导入最多搜索 %(max_lookups)s 个场所，再次导入即可搜索其余场所。"
+#: journal/importers/swarm.py:369
+#, python-brace-format
+msgid "{count} check-in has no venue and was skipped."
+msgid_plural "{count} check-ins have no venue and were skipped."
+msgstr[0] "有 {count} 条签到没有场所，已跳过。"
 
-#: users/templates/users/import/_checkin_form.html:7
+#: users/templates/users/import/_checkin_form.html:6
+#, python-format
+msgid "To find the place of a venue that is not in the catalog yet, its name and its position, rounded to 2 decimals (about 1 km), are sent to the Photon server that this site uses to search OpenStreetMap; nothing else of your check-ins is sent. One import looks up at most %(max_lookups)s venues: import again to look up the rest."
+msgstr "为了查找目录中尚未收录的场所，场所名称及其位置（取 2 位小数，约 1 公里）会被发送到本站用于搜索 OpenStreetMap 的 Photon 服务器；你的签到中的其他内容都不会被发送。每次导入最多查找 %(max_lookups)s 个场所，再次导入即可查找其余场所。"
+
+#: users/templates/users/import/_checkin_form.html:8
 msgid "This server does not search OpenStreetMap, so only places already in the catalog are found."
 msgstr "本站不搜索 OpenStreetMap，因此只能匹配目录中已有的地点。"
 
-#: users/templates/users/import/_checkin_form.html:11
-msgid "Mentioned only is chosen first, as it is the safest. Each imported check-in gets a post with its original time, which is never sent to your followers or to other servers."
-msgstr "默认选择“自己和提到的人”，这是最安全的选项。每条导入的签到都会以原始时间生成一条帖文，但不会推送给你的关注者或其他服务器。"
+#: users/templates/users/import/_checkin_form.html:15 users/views/data.py:818
+msgid "An import of check-ins is running. Import again when it has ended."
+msgstr "有签到导入正在进行，请在其结束后再导入。"
 
-#: users/templates/users/import/anchor.html:7
+#: users/templates/users/import/_checkin_form.html:26
+msgid "Mentioned only is chosen first, as it is the safest. Each imported check-in gets a post with its original time, which is never sent to your followers or to other servers, and mentions nobody."
+msgstr "默认选择“自己和提到的人”，这是最安全的选项。每条导入的签到都会以原始时间生成一条帖文，但不会推送给你的关注者或其他服务器，也不会提到任何人。"
+
+#: users/templates/users/import/anchor.html:4
+msgid "Anchor has closed; this reads the check-ins that remain in your ATProto repository."
+msgstr "Anchor 已关闭；此处读取你的 ATProto 数据仓库中留存的签到。"
+
+#: users/templates/users/import/anchor.html:8
 #, python-format
 msgid "Your check-ins in Anchor are read from the repository of your linked ATProto account <b>@%(handle)s</b>. Only the check-ins in the repository of your own linked account can be imported."
 msgstr "将从你关联的 ATProto 账号 <b>@%(handle)s</b> 的数据仓库中读取你在 Anchor 的签到。只能导入你本人所关联账号数据仓库中的签到。"
 
-#: users/templates/users/import/anchor.html:12
+#: users/templates/users/import/anchor.html:13
 msgid "Link your ATProto account on the account page first. Only the check-ins in the repository of your own linked account can be imported."
 msgstr "请先在账号页面关联你的 ATProto 账号。只能导入你本人所关联账号数据仓库中的签到。"
 
-#: users/templates/users/import/anchor.html:20
+#: users/templates/users/import/anchor.html:21
 msgid "Each check-in becomes a check-in with its original time and text, at the place of the catalog that is near the venue and has its name, or at such a place found on OpenStreetMap."
 msgstr "每条签到都会以原始时间和文字导入为签到，地点为目录中位于该场所附近且名称相同的地点，或在 OpenStreetMap 上找到的这样的地点。"
 
-#: users/templates/users/import/anchor.html:21
-msgid "Photos, likes and comments. Check-ins whose place is not found: when the import ends, they are listed with their venue, date and position, so you can add the place and import again."
-msgstr "照片、点赞和评论。找不到地点的签到：导入结束后会列出其场所、日期和位置，你可以添加该地点后再次导入。"
-
 #: users/templates/users/import/anchor.html:22
+msgid "Photos, likes and comments. Check-ins whose place is not found: when the import ends, they are listed with their venue and date, so you can add the place and import again."
+msgstr "照片、点赞和评论。找不到地点的签到：导入结束后会列出其场所和日期，你可以添加该地点后再次导入。"
+
+#: users/templates/users/import/anchor.html:23
 #: users/templates/users/import/swarm.html:16
 msgid "The first check-in at a place puts the place on your list of places you have been to, as a check-in on this site does."
 msgstr "与在本站签到一样，在某个地点的第一次签到会把该地点加入你去过的地点。"
 
-#: users/templates/users/import/anchor.html:23
+#: users/templates/users/import/anchor.html:24
 msgid "Safe. Check-ins imported before are skipped, also when you edited them. A check-in that you deleted after an import is imported again."
 msgstr "可以放心重复导入：此前已导入的签到会被跳过，即使你编辑过它们。导入后被你删除的签到会被再次导入。"
 
@@ -13741,12 +13771,12 @@ msgid "Upload the <code>.zip</code> file. If it is larger than 100 MB, make a ne
 msgstr "上传该 <code>.zip</code> 文件。如果文件大于 100 MB，请只将其中的 <code>checkins1.json</code>、<code>checkins2.json</code> 等文件打包为新的 <code>.zip</code>，或上传其中一个文件。"
 
 #: users/templates/users/import/swarm.html:14
-msgid "Each visit becomes a check-in with its original time and text, at the place of the catalog that is near the venue and has its name, or at such a place found on OpenStreetMap. A visit you shared with close friends or kept private in Swarm is imported as mentioned only, and one shared with friends as followers only at most."
-msgstr "每次到访都会以原始时间和文字导入为签到，地点为目录中位于该场所附近且名称相同的地点，或在 OpenStreetMap 上找到的这样的地点。在 Swarm 中仅对密友可见或设为私密的到访会导入为“自己和提到的人”可见，仅对好友可见的到访最多导入为“仅关注者”可见。"
+msgid "Each visit becomes a check-in with its original time and text, at the place of the catalog near where you were that has the name of the venue, or at such a place found on OpenStreetMap. A visit you shared with close friends or kept private in Swarm is imported as mentioned only, and one shared with friends as followers only at most. Where you were is used only to find the place, and is not kept."
+msgstr "每次到访都会以原始时间和文字导入为签到，地点为目录中位于你当时所在位置附近、且与该场所同名的地点，或在 OpenStreetMap 上找到的这样的地点。在 Swarm 中仅对密友可见或设为私密的到访会导入为“自己和提到的人”可见，仅对好友可见的到访最多导入为“仅关注者”可见。你当时所在的位置只用于查找地点，不会被保存。"
 
 #: users/templates/users/import/swarm.html:15
-msgid "Photos, likes, comments, tips and lists. Visits whose place is not found: when the import ends, they are listed with their venue, date and position, so you can add the place and import again."
-msgstr "照片、点赞、评论、点评和列表。找不到地点的到访：导入结束后会列出其场所、日期和位置，你可以添加该地点后再次导入。"
+msgid "Photos, likes, comments, tips, lists, and visits with no venue. Visits whose place is not found: when the import ends, they are listed with their venue, date and a link to the venue on Foursquare, so you can add the place and import again. Exports made up to December 2024 tell no position for a visit, so such a visit is matched only by the place found for its venue before, or by its full name among the places you checked in at or marked."
+msgstr "照片、点赞、评论、点评、列表，以及没有场所的到访。找不到地点的到访：导入结束后会列出其场所、日期以及该场所在 Foursquare 上的链接，你可以添加该地点后再次导入。2024 年 12 月及以前的导出数据不含到访的位置，因此这类到访仅按此前为其场所找到的地点匹配，或在你签到过或标记过的地点中按完整名称匹配。"
 
 #: users/templates/users/import/swarm.html:17
 msgid "Safe. Visits imported before are skipped, also when you edited them. A visit that you deleted after an import is imported again."
@@ -13756,14 +13786,18 @@ msgstr "可以放心重复导入：此前已导入的到访会被跳过，即使
 msgid "Places not found: add them to the catalog, then import again"
 msgstr "未找到的地点：请将其添加到目录后再次导入"
 
-#: users/views/data.py:296
+#: users/views/data.py:229
+msgid "Closed; reads what remains in your repository"
+msgstr "已关闭；读取你数据仓库中留存的内容"
+
+#: users/views/data.py:299
 msgid "Import check-ins from Foursquare Swarm"
 msgstr "从 Foursquare Swarm 导入签到"
 
-#: users/views/data.py:304
+#: users/views/data.py:307
 msgid "Import check-ins from Anchor"
 msgstr "从 Anchor 导入签到"
 
-#: users/views/data.py:814
+#: users/views/data.py:857
 msgid "Link an ATProto account first."
 msgstr "请先关联 ATProto 账号。"
