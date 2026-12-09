@@ -15,6 +15,7 @@ from journal.importers import (
     SteamImporter,
     TraktImporter,
 )
+from mastodon.models.bluesky import BlueskyAccount
 from users.models import Task, User
 from users.views.data import IMPORT_SOURCES, RECENT_ACTIVITY_LIMIT
 
@@ -36,10 +37,14 @@ def client(user: User) -> Client:
 
 
 @pytest.fixture
-def all_sources(monkeypatch):
+def all_sources(monkeypatch, user):
     monkeypatch.setattr(SiteConfig, "__forced__", True, raising=False)
     monkeypatch.setattr(SiteConfig.system, "enable_import_twitter", True)
     monkeypatch.setattr(SiteConfig.system, "enable_import_mastodon", True)
+    # the Anchor source shows for a member with a linked ATProto account
+    BlueskyAccount.objects.create(
+        user=user, uid="did:plc:datapage", domain="-", handle="datapage.example"
+    )
 
 
 def _task(cls: type[Task], user: User, state: int, minutes_ago: int = 0) -> Task:

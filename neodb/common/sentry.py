@@ -46,8 +46,12 @@ _POSITION_FRAMES: dict[str, set[str] | None] = {
         "distance_expression",
     },
     "catalog.apis": {"nearby_places"},
-    "catalog.sites.osm": {"near_url", "near_task"},
+    "catalog.sites.osm": {"near_url", "near_task", "venue_url", "venue_search"},
     "journal.views.checkin": {"place_near"},
+    # an import of check-ins holds where the member was
+    "journal.importers.checkin": None,
+    "journal.importers.swarm": None,
+    "journal.importers.anchor": None,
 }
 
 

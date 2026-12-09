@@ -1,3 +1,4 @@
+from .anchor import AnchorImporter
 from .csv import CsvImporter
 from .douban import DoubanImporter
 from .goodreads import GoodreadsImporter
@@ -9,11 +10,13 @@ from .opml import OPMLImporter
 from .rym import RymImporter
 from .steam import SteamImporter
 from .storygraph import StoryGraphImporter
+from .swarm import SwarmImporter
 from .trakt import TraktImporter
 from .twitter import TwitterImporter
 from .wordpress import WordpressImporter
 
 __all__ = [
+    "AnchorImporter",
     "CsvImporter",
     "NdjsonImporter",
     "LetterboxdImporter",
@@ -25,6 +28,7 @@ __all__ = [
     "RymImporter",
     "SteamImporter",
     "StoryGraphImporter",
+    "SwarmImporter",
     "TraktImporter",
     "TwitterImporter",
     "WordpressImporter",

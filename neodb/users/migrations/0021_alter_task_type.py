@@ -14,6 +14,7 @@ class Migration(migrations.Migration):
             name="type",
             field=models.CharField(
                 choices=[
+                    ("journal.anchorimporter", "anchor importer"),
                     ("journal.baseimporter", "base importer"),
                     ("journal.csvexporter", "csv exporter"),
                     ("journal.csvimporter", "csv importer"),
@@ -30,6 +31,7 @@ class Migration(migrations.Migration):
                     ("journal.rymimporter", "rym importer"),
                     ("journal.steamimporter", "steam importer"),
                     ("journal.storygraphimporter", "story graph importer"),
+                    ("journal.swarmimporter", "swarm importer"),
                     ("journal.traktimporter", "trakt importer"),
                     ("journal.twitterimporter", "twitter importer"),
                     ("journal.wordpressexporter", "wordpress exporter"),

@@ -34,6 +34,10 @@
         {% trans "Failed items" %}:
         <textarea readonly>{% for item in task.metadata.failed_items %}{{item}}&#10;{% endfor %}</textarea>
       {% endif %}
+      {% if task.metadata.unresolved_items %}
+        {% trans "Places not found: add them to the catalog, then import again" %}:
+        <textarea readonly>{% for line in task.metadata.unresolved_items %}{{ line }}&#10;{% endfor %}</textarea>
+      {% endif %}
       {% if task.metadata.failed_urls %}
         {% trans "Failed links, you may have to mark them manually" %}:
         <textarea readonly>{% for url in task.metadata.failed_urls %}{{url}}&#10;{% endfor %}</textarea>

@@ -20,6 +20,7 @@ returns the names of the enclosing areas, not their OSM ids.
 
 import logging
 import re
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlencode
 
@@ -217,6 +218,17 @@ class NominatimDownloader(RateLimitedDownloader):
         )
 
 
+@dataclass(frozen=True)
+class PhotonPlace:
+    """A place in the answer of a Photon search, with its point."""
+
+    url: str
+    name: str
+    latitude: float
+    longitude: float
+    kind: PlaceKind
+
+
 def _download_error(url: str, msg: str) -> DownloadError:
     downloader = BasicDownloader(url)
     downloader.response_type = RESPONSE_INVALID_CONTENT
@@ -358,6 +370,81 @@ class OpenStreetMap(AbstractSite):
         params += [("osm_tag", k) for k in _PHOTON_NEAR_KEYS]
         params += [("osm_tag", f"!{k}") for k in _PHOTON_NEAR_EXCLUDED]
         return f"{base}/reverse?{urlencode(params)}"
+
+    @classmethod
+    def venue_url(
+        cls, base: str, name: str, latitude: float, longitude: float, size: int
+    ) -> str:
+        """A Photon search for a venue by its name, biased to its point, which
+        goes out rounded to 3 decimals (about 100 m)."""
+        lang = (get_language() or "").split("-")[0]
+        params: list[tuple[str, str | int]] = [
+            ("q", name),
+            ("lat", f"{latitude:.3f}"),
+            ("lon", f"{longitude:.3f}"),
+            ("limit", size),
+        ]
+        if lang in _PHOTON_LANGUAGES:
+            params.append(("lang", lang))
+        params += [("osm_tag", f"!{k}") for k in _PHOTON_EXCLUDED_KEYS]
+        return f"{base}/api?{urlencode(params)}"
+
+    @classmethod
+    def venue_search(
+        cls, name: str, latitude: float, longitude: float, size: int = 10
+    ) -> list[PhotonPlace]:
+        """Places named like ``name`` near a point, from Photon.
+
+        Raises for a failed request or an answer that is not Photon's, so
+        that a caller can tell a failure from no match. Nothing is logged
+        here: the address holds the point.
+        """
+        base = photon_url()
+        if not base:
+            raise ValueError("Photon URL is not configured")
+        with httpx.Client() as client:
+            response = client.get(
+                cls.venue_url(base, name, latitude, longitude, size),
+                headers=_headers(),
+                timeout=10,
+            )
+            response.raise_for_status()
+            features = response.json().get("features")
+        if not isinstance(features, list):
+            raise ValueError("unexpected Photon answer")
+        places: list[PhotonPlace] = []
+        for feature in features:
+            if not isinstance(feature, dict):
+                continue
+            p = feature.get("properties") or {}
+            element = _PHOTON_ELEMENTS.get(p.get("osm_type") or "")
+            osm_id = p.get("osm_id")
+            title = p.get("name")
+            point = (feature.get("geometry") or {}).get("coordinates")
+            if (
+                not element
+                or not isinstance(osm_id, int)
+                or not isinstance(title, str)
+                or not title.strip()
+                or not isinstance(point, list)
+                or len(point) < 2
+            ):
+                continue
+            # GeoJSON puts the longitude first
+            coordinates = coerce_coordinates(point[1], point[0])
+            if coordinates is None:
+                continue
+            kind, _type = classify(p.get("osm_key") or "", p.get("osm_value") or "")
+            places.append(
+                PhotonPlace(
+                    url=cls.id_to_url(f"{element}/{osm_id}"),
+                    name=title.strip(),
+                    latitude=coordinates[0],
+                    longitude=coordinates[1],
+                    kind=kind,
+                )
+            )
+        return places
 
     @classmethod
     async def near_task(

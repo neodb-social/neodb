@@ -1,0 +1,24 @@
+{% extends "users/import/_base.html" %}
+{% load i18n %}
+{% block steps %}
+  <ol>
+    <li>
+      {% blocktrans %}On <a href="https://foursquare.com/settings" target="_blank" rel="noopener">foursquare.com</a>, open your settings and ask for a download of your data. Foursquare sends you a link to a <code>.zip</code> file, which may take a few days.{% endblocktrans %}
+    </li>
+    <li>
+      {% blocktrans %}Upload the <code>.zip</code> file. If it is larger than 100 MB, make a new <code>.zip</code> of only the <code>checkins1.json</code>, <code>checkins2.json</code>, ... files in it, or upload one of these files.{% endblocktrans %}
+    </li>
+  </ol>
+{% endblock %}
+{% block rules %}
+  {% trans "Each visit becomes a check-in with its original time and text, at the place of the catalog that is near the venue and has its name, or at such a place found on OpenStreetMap. A visit you shared with close friends or kept private in Swarm is imported as mentioned only, and one shared with friends as followers only at most." as imported %}
+  {% trans "Photos, likes, comments, tips and lists. Visits whose place is not found: when the import ends, they are listed with their venue, date and position, so you can add the place and import again." as skipped %}
+  {% trans "The first check-in at a place puts the place on your list of places you have been to, as a check-in on this site does." as existing %}
+  {% trans "Safe. Visits imported before are skipped, also when you edited them. A visit that you deleted after an import is imported again." as again %}
+  {% include "users/_import_rules.html" %}
+{% endblock %}
+{% block form %}
+  {% url 'users:import_swarm' as action_url %}
+  {% url 'users:import_swarm_cancel' as cancel_url %}
+  {% include "users/import/_checkin_form.html" with upload=True %}
+{% endblock %}

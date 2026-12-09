@@ -13511,3 +13511,204 @@ msgstr ""
 #: catalog/templates/_place_map.html:21
 msgid "Hide map"
 msgstr ""
+
+#: journal/importers/anchor.py:62
+msgid "Unable to find the server of your ATProto account."
+msgstr ""
+
+#: journal/importers/anchor.py:114
+#, python-brace-format
+msgid "Your repository has more than {count} records of Anchor."
+msgstr ""
+
+#: journal/importers/anchor.py:207
+msgid "The ATProto account of this import is no longer linked."
+msgstr ""
+
+#: journal/importers/anchor.py:224
+msgid "Unable to read your ATProto repository. Try again later."
+msgstr ""
+
+#: journal/importers/anchor.py:237
+#, python-brace-format
+msgid "{count} records of Anchor could not be read."
+msgstr ""
+
+#: journal/importers/anchor.py:241
+msgid "No check-ins of Anchor were found in your ATProto repository."
+msgstr ""
+
+#: journal/importers/checkin.py:484
+#, python-brace-format
+msgid "{imported} imported, {skipped} skipped, {unresolved} not found, {failed} failed."
+msgstr ""
+
+#: journal/importers/checkin.py:531
+msgid "place not found"
+msgstr ""
+
+#: journal/importers/checkin.py:532
+msgid "no place name"
+msgstr ""
+
+#: journal/importers/checkin.py:533
+msgid "place search failed, import again later"
+msgstr ""
+
+#: journal/importers/checkin.py:534
+msgid "not searched yet, import again to continue"
+msgstr ""
+
+#: journal/importers/checkin.py:545
+#, python-brace-format
+msgid "{first} to {last}, {count} visit"
+msgid_plural "{first} to {last}, {count} visits"
+msgstr[0] ""
+msgstr[1] ""
+
+#: journal/importers/checkin.py:554
+msgid "no position"
+msgstr ""
+
+#: journal/importers/checkin.py:556
+msgid "no name"
+msgstr ""
+
+#: journal/importers/checkin.py:560
+#, python-brace-format
+msgid "and {count} more places"
+msgstr ""
+
+#: journal/importers/checkin.py:629
+#, python-brace-format
+msgid "{date}: unable to save the check-in"
+msgstr ""
+
+#: journal/importers/checkin.py:706
+msgid "This server does not search OpenStreetMap, so only places already in the catalog were found."
+msgstr ""
+
+#: journal/importers/checkin.py:714
+#, python-brace-format
+msgid "Some places were not searched, as one import searches at most {count}: import again to continue."
+msgstr ""
+
+#: journal/importers/swarm.py:75
+msgid "The zip file has too many files."
+msgstr ""
+
+#: journal/importers/swarm.py:79
+msgid "The zip file names a file outside of it."
+msgstr ""
+
+#: journal/importers/swarm.py:86 journal/importers/swarm.py:209
+#, python-brace-format
+msgid "{name} is too large."
+msgstr ""
+
+#: journal/importers/swarm.py:90
+msgid "The zip file has too many check-in files."
+msgstr ""
+
+#: journal/importers/swarm.py:103
+#, python-brace-format
+msgid "{name} is not valid JSON."
+msgstr ""
+
+#: journal/importers/swarm.py:108
+#, python-brace-format
+msgid "{name} is not a list of check-ins."
+msgstr ""
+
+#: journal/importers/swarm.py:203
+msgid "The zip file has no check-in files."
+msgstr ""
+
+#: journal/importers/swarm.py:216
+msgid "The file is too large."
+msgstr ""
+
+#: journal/importers/swarm.py:220
+#, python-brace-format
+msgid "The export has more than {count} check-ins."
+msgstr ""
+
+#: journal/importers/swarm.py:271
+#, python-brace-format
+msgid "{count} check-ins in the file have no id or time."
+msgstr ""
+
+#: users/templates/users/import/_checkin_form.html:5
+#, python-format
+msgid "To find the place of a venue that is not in the catalog yet, its name and its position, rounded to 3 decimals (about 100 m), are sent to the Photon server that this site uses to search OpenStreetMap. One import searches at most %(max_lookups)s venues: import again to search the rest."
+msgstr ""
+
+#: users/templates/users/import/_checkin_form.html:7
+msgid "This server does not search OpenStreetMap, so only places already in the catalog are found."
+msgstr ""
+
+#: users/templates/users/import/_checkin_form.html:11
+msgid "Mentioned only is chosen first, as it is the safest. Each imported check-in gets a post with its original time, which is never sent to your followers or to other servers."
+msgstr ""
+
+#: users/templates/users/import/anchor.html:7
+#, python-format
+msgid "Your check-ins in Anchor are read from the repository of your linked ATProto account <b>@%(handle)s</b>. Only the check-ins in the repository of your own linked account can be imported."
+msgstr ""
+
+#: users/templates/users/import/anchor.html:12
+msgid "Link your ATProto account on the account page first. Only the check-ins in the repository of your own linked account can be imported."
+msgstr ""
+
+#: users/templates/users/import/anchor.html:20
+msgid "Each check-in becomes a check-in with its original time and text, at the place of the catalog that is near the venue and has its name, or at such a place found on OpenStreetMap."
+msgstr ""
+
+#: users/templates/users/import/anchor.html:21
+msgid "Photos, likes and comments. Check-ins whose place is not found: when the import ends, they are listed with their venue, date and position, so you can add the place and import again."
+msgstr ""
+
+#: users/templates/users/import/anchor.html:22
+#: users/templates/users/import/swarm.html:16
+msgid "The first check-in at a place puts the place on your list of places you have been to, as a check-in on this site does."
+msgstr ""
+
+#: users/templates/users/import/anchor.html:23
+msgid "Safe. Check-ins imported before are skipped, also when you edited them. A check-in that you deleted after an import is imported again."
+msgstr ""
+
+#: users/templates/users/import/swarm.html:6
+msgid "On <a href=\"https://foursquare.com/settings\" target=\"_blank\" rel=\"noopener\">foursquare.com</a>, open your settings and ask for a download of your data. Foursquare sends you a link to a <code>.zip</code> file, which may take a few days."
+msgstr ""
+
+#: users/templates/users/import/swarm.html:9
+msgid "Upload the <code>.zip</code> file. If it is larger than 100 MB, make a new <code>.zip</code> of only the <code>checkins1.json</code>, <code>checkins2.json</code>, ... files in it, or upload one of these files."
+msgstr ""
+
+#: users/templates/users/import/swarm.html:14
+msgid "Each visit becomes a check-in with its original time and text, at the place of the catalog that is near the venue and has its name, or at such a place found on OpenStreetMap. A visit you shared with close friends or kept private in Swarm is imported as mentioned only, and one shared with friends as followers only at most."
+msgstr ""
+
+#: users/templates/users/import/swarm.html:15
+msgid "Photos, likes, comments, tips and lists. Visits whose place is not found: when the import ends, they are listed with their venue, date and position, so you can add the place and import again."
+msgstr ""
+
+#: users/templates/users/import/swarm.html:17
+msgid "Safe. Visits imported before are skipped, also when you edited them. A visit that you deleted after an import is imported again."
+msgstr ""
+
+#: users/templates/users/user_task_status.html:38
+msgid "Places not found: add them to the catalog, then import again"
+msgstr ""
+
+#: users/views/data.py:296
+msgid "Import check-ins from Foursquare Swarm"
+msgstr ""
+
+#: users/views/data.py:304
+msgid "Import check-ins from Anchor"
+msgstr ""
+
+#: users/views/data.py:815
+msgid "Link an ATProto account first."
+msgstr ""

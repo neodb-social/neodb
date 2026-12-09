@@ -4,6 +4,7 @@ The following external sites are supported for importing catalog items.
 
 | Site | Media types | Import archive |
 | ---- | ----------- | -------------- |
+| Anchor (ATProto) | *(venues are matched to OpenStreetMap places)* | Yes, check-ins in the repository of your linked ATProto account |
 | AniList | Movie · TV (Season) · Book (Edition) | |
 | Apple Music | Music (Album) | |
 | Apple Podcasts | Podcast | |
@@ -17,6 +18,7 @@ The following external sites are supported for importing catalog items.
 | BookWyrm (any instance NeoDB federates with) | Book (Edition, Work) | |
 | Discogs | Music (Album) | |
 | Douban 豆瓣 | Book (Edition, Work) · Music (Album) · Movie · TV (Show, Season, Episode) · Game · Performance (Performance, Production) | Yes — upload [Doubak](https://doubak.com) or [Doufen](https://doufen.org) archive |
+| Foursquare Swarm | *(venues are matched to OpenStreetMap places)* | Yes, upload the data export (check-ins) |
 | Goodreads | Book (Edition, Work) | Yes — upload CSV export |
 | Google Books | Book (Edition) | |
 | IGDB | Game | |
