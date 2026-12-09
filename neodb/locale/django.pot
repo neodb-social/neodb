@@ -12501,6 +12501,10 @@ msgstr ""
 msgid "Checked {processed} of {total} posts. Posts made private: {posts}."
 msgstr ""
 
+#: journal/templates/action_make_private_post.html:3
+msgid "Making it private now"
+msgstr ""
+
 #: journal/templates/action_make_private_post.html:9
 msgid "This post is still being sent to other servers. Try again in a minute."
 msgstr ""

@@ -323,7 +323,7 @@ def test_make_private_view(user, clients):
     assert author_client.get(url).status_code == 405
     response = author_client.post(url)
     assert response.status_code == 200
-    assert response.content.decode().strip() == ""
+    assert "Making it private now" in response.content.decode()
     post.refresh_from_db()
     assert post.visibility == Takahe.Visibilities.mentioned
 

@@ -481,6 +481,7 @@ section.activity.post>section.replies {
 		}
 
 		>ul {
+			width: max-content;
 			min-width: 8em;
 			padding: 0.25em 0;
 			right: 0;
@@ -490,6 +491,16 @@ section.activity.post>section.replies {
 				margin: 0;
 				padding: 0;
 				list-style: none;
+
+				// a status shown in place of an action, aligned with the links
+				>span.menu-note {
+					display: block;
+					padding: 0.5em 1em;
+					max-width: 16em;
+					white-space: normal;
+					color: var(--pico-muted-color);
+					font-style: italic;
+				}
 
 				>span>a {
 					display: block;
