@@ -1,9 +1,10 @@
 import logging
 from auditlog.context import set_actor
 from django.db import transaction
+from django.db.models import Q
 from django.db.utils import IntegrityError
 
-from catalog.models import Item, VerifiedCreator
+from catalog.models import Item, Place, VerifiedCreator
 from common.models.misc import MISSING_COVER, is_missing_cover
 from journal.search import JournalIndex
 from takahe.models import Post
@@ -11,9 +12,11 @@ from users.models import APIdentity, User
 
 from .article import Article
 from .attachment import Attachment
+from .checkin import Checkin
 from .collection import Collection, CollectionMember, FeaturedCollection
 from .comment import Comment
 from .common import Content, Debris, Piece, narrow_posts
+from .event import Event
 from .itemlist import ListMember
 from .note import Note
 from .rating import Rating
@@ -34,10 +37,14 @@ def cleanup_deleted_post(post_pk: int) -> None:
     takahe.ap_handlers.post_deleted queue callback.
     """
     for piece in Piece.objects.filter(posts__id=post_pk):
-        if piece.local and piece.__class__ not in (Note, Article):
-            # Marks/Reviews/Comments are NeoDB-managed; keep the piece even
-            # if the user nukes the timeline post (legacy behavior), but
-            # refresh its index doc, which may reference the deleted post
+        if piece.local and (
+            piece.__class__ not in (Note, Article, Checkin, Event)
+            or (isinstance(piece, Checkin) and piece.source_id)
+        ):
+            # Marks/Reviews/Comments, and the visits of marks and reviews,
+            # are NeoDB-managed; keep the piece even if the user nukes the
+            # timeline post (legacy behavior), but refresh its index doc,
+            # which may reference the deleted post
             piece.update_index()
             continue
         # delete piece if the deleted post is the most recent one for the piece
@@ -74,6 +81,13 @@ def reset_journal_visibility_for_user(owner: APIdentity, visibility: int):
     Comment.objects.filter(owner=owner).update(visibility=visibility)
     Rating.objects.filter(owner=owner).update(visibility=visibility)
     Review.objects.filter(owner=owner).update(visibility=visibility)
+    # a visit of a mark or review is never wider than it
+    Checkin.objects.filter(
+        owner=owner, source__isnull=False, visibility__lt=visibility
+    ).update(visibility=visibility)
+    # and the mark of a place is never wider than the check-in that made it
+    for checkin in Checkin.objects.filter(owner=owner, visibility__gt=visibility):
+        checkin.narrow_made_mark()
 
 
 def remove_uploaded_files_by_identity(owner: APIdentity) -> int:
@@ -91,7 +105,7 @@ def remove_uploaded_files_by_identity(owner: APIdentity) -> int:
     for attachment in Attachment.objects.filter(owner=owner):
         attachment.delete_files()
         count += 1
-    for model in (Article, Collection):
+    for model in (Article, Collection, Event):
         for piece in model.objects.filter(owner=owner).exclude(cover=""):
             if is_missing_cover(piece.cover):
                 continue
@@ -142,10 +156,14 @@ def remove_data_by_identity(owner: APIdentity):
     TagMember.objects.filter(owner=owner).delete()
     Tag.objects.filter(owner=owner).delete()
     Note.objects.filter(owner=owner).delete()
+    Checkin.objects.filter(owner=owner).delete()
     CollectionMember.objects.filter(owner=owner).delete()
     Collection.objects.filter(owner=owner).delete()
     FeaturedCollection.objects.filter(owner=owner).delete()
     Article.objects.filter(owner=owner).delete()
+    Event.objects.filter(owner=owner).delete()
+    # the invitations to events of others
+    Event.invitees.through.objects.filter(apidentity=owner).delete()
     Like.objects.filter(owner=owner).delete()
     # Debris holds the ap_object of pieces this identity already deleted, so
     # it outlives every row above and must go with them.
@@ -204,10 +222,33 @@ def update_journal_for_merged_item(
         if isinstance(p, (Content, ListMember)):
             Debris.create_from_piece(p)
         p.delete()
+    for c in Checkin.objects.filter(related_item=legacy_item):
+        c.related_item = new_item
+        c.save(update_fields=["related_item"])
+    for e in Event.objects.filter(
+        Q(place_id=legacy_item.pk) | Q(related_item_id=legacy_item.pk)
+    ):
+        if e.place_id == legacy_item.pk:
+            if isinstance(new_item, Place):
+                e.place = new_item
+            elif isinstance(legacy_item, Place):
+                # keep the venue as text, as a recast to another type does
+                e.place = None
+                e.location_name = e.location_name or legacy_item.display_title[:500]
+                e.address = e.address or legacy_item.display_address[:1000]
+        if e.related_item_id == legacy_item.pk:
+            e.related_item = None if isinstance(new_item, Place) else new_item
+        # the post keeps the old link until the organizer edits the event
+        e.save(
+            update_fields=["place", "related_item", "location_name", "address"],
+            post_when_save=False,
+        )
 
 
 def journal_exists_for_item(item: Item) -> bool:
     for cls in list(Content.__subclasses__()) + list(ListMember.__subclasses__()):
         if cls.objects.filter(item=item).exists():
             return True
-    return False
+    # the place of an event; what an event is about is a soft link, as the
+    # item seen at a check-in
+    return Event.objects.filter(place_id=item.pk).exists()

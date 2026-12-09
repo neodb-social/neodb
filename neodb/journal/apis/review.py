@@ -7,7 +7,7 @@ from django.utils import timezone
 from ninja import Field, Schema, Status
 from ninja.pagination import paginate
 
-from catalog.models import AvailableItemCategory, ItemSchema
+from catalog.models import AvailableItemCategory, Item, ItemSchema
 from common.api import (
     OptionalOAuthAccessTokenAuth,
     PageNumberPagination,
@@ -27,6 +27,7 @@ from ..models import (
     Review,
     q_item_in_category,
 )
+from .checkin import attach_places, place_input, shown_checkin
 
 
 class ReviewSchema(Schema):
@@ -44,6 +45,22 @@ class ReviewSchema(Schema):
     body: str = Field(deprecated=True)
     content: str = Field(alias="body")
     html_content: str
+    place: ItemSchema | None = Field(
+        None, description="where the item was seen, if the viewer may see it"
+    )
+    place_private: bool | None = Field(
+        None, description="whether only the owner can see the place"
+    )
+
+    @staticmethod
+    def resolve_place(obj: Any, context: dict[str, Any] | None) -> Item | None:
+        checkin = shown_checkin(obj, context)
+        return checkin.item if checkin else None
+
+    @staticmethod
+    def resolve_place_private(obj: Any, context: dict[str, Any] | None) -> bool | None:
+        checkin = shown_checkin(obj, context)
+        return checkin.place_private_for(obj.visibility) if checkin else None
 
 
 class ReviewInSchema(Schema):
@@ -53,6 +70,14 @@ class ReviewInSchema(Schema):
     content: str = renamed_field("content", "body")
     body: str | None = deprecated_field()
     post_to_fediverse: bool = False
+    place_uuid: str | None = Field(
+        None,
+        description="uuid of the place where the item was seen; when absent the place is kept, null removes it",
+    )
+    place_private: bool | None = Field(
+        None,
+        description="only you can see the place; when absent the choice made before is kept",
+    )
 
 
 class ReviewPageNumberPagination(PageNumberPagination):
@@ -74,6 +99,7 @@ class ReviewPageNumberPagination(PageNumberPagination):
         data = val.get("data")
         if data:
             Takahe.prefetch_takahe_identities([r.owner for r in data])
+            attach_places(data, request.user)
         return val
 
 
@@ -130,6 +156,7 @@ def get_review_by_item(request, item_uuid: str, response: HttpResponse):
     response={
         200: Result,
         307: RedirectedResult,
+        400: Result,
         401: Result,
         403: Result,
         404: Result,
@@ -148,6 +175,11 @@ def review_item(
 
     `body` is accepted as a deprecated alias of `content`.
 
+    `place_uuid` names the place where the item was seen, told in the post of
+    the review; without it the place is kept, and null removes it. With
+    `place_private` only you can see the place. A review of a place takes no
+    place.
+
     If the item was merged into another one, HTTP 307 is returned; repeat the
     request against the returned url.
     """
@@ -158,6 +190,9 @@ def review_item(
         return redirect
     if review.created_time and review.created_time >= timezone.now():
         review.created_time = None
+    place, error = place_input(review.model_fields_set, review.place_uuid)
+    if error:
+        return Status(400, {"message": error})
     Review.update_item_review(
         item,
         request.user.identity,
@@ -167,6 +202,8 @@ def review_item(
         created_time=review.created_time,
         share_to_mastodon=review.post_to_fediverse,
         application_id=getattr(request, "application_id", None),
+        place=place,
+        place_private=review.place_private,
     )
     record_activity("review", "api")
     return Status(200, {"message": "OK"})

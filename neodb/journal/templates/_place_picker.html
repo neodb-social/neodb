@@ -1,0 +1,139 @@
+{% load i18n %}
+<div class="place-picker">
+  <input type="hidden" name="place_shown" value="1">
+  <input type="hidden" name="place" value="{{ place.uuid|default:'' }}">
+  <span class="place-picker-label"><i class="fa-solid fa-location-dot" title="{% trans "Where" %}"></i></span>
+  <span class="place-chip" {% if not place %}hidden{% endif %}>
+    <span class="place-chip-title">{{ place.display_title }}</span>
+    <button type="button"
+            class="place-chip-remove"
+            aria-label="{% trans "Remove" %}"
+            title="{% trans "Remove" %}">
+      <i class="fa-solid fa-xmark"></i>
+    </button>
+  </span>
+  <input type="search"
+         name="q"
+         class="place-search"
+         placeholder="{% trans "Where" %}"
+         aria-label="{% trans "Where" %}"
+         autocomplete="off"
+         {% if place %}hidden{% endif %}
+         hx-get="{% url 'journal:place_search' %}"
+         hx-trigger="input[!event.isComposing] delay:300ms, input[event.isComposing] delay:1000ms, compositionend delay:300ms"
+         hx-sync="this:replace"
+         hx-target="next .place-results"
+         hx-swap="innerHTML">
+  <button type="button"
+          class="secondary outline place-near"
+          data-url="{% url 'journal:place_near' %}"
+          data-error="{% trans 'Your browser did not share its position.' %}"
+          hidden>
+    <i class="fa-solid fa-location-crosshairs" aria-hidden="true"></i> {% trans "Near me" %}
+  </button>
+  <div class="place-results"></div>
+  {% if not hide_place_private %}
+    <label class="place-private" {% if not place %}hidden{% endif %}>
+      <input type="checkbox"
+             name="place_private"
+             {% if place_private %}checked{% endif %}>
+      {% trans "Only me can see the place" %}
+    </label>
+  {% endif %}
+</div>
+<script>
+  (function () {
+    let pickers = document.querySelectorAll('.place-picker'),
+      picker = pickers[pickers.length - 1];
+    if (!picker || picker.dataset.ready) return;
+    picker.dataset.ready = '1';
+    let form = picker.closest('form'),
+      q = function (selector) { return picker.querySelector(selector); },
+      value = q('[name=place]'),
+      chip = q('.place-chip'),
+      title = q('.place-chip-title'),
+      search = q('.place-search'),
+      near = q('.place-near'),
+      results = q('.place-results'),
+      private_label = q('.place-private'),
+      status = form.querySelector('[name=status]'),
+      again = form.querySelector('[name=again]'),
+      stash = null;
+
+    function show(uuid, text) {
+      value.value = uuid;
+      title.textContent = text;
+      chip.hidden = !uuid;
+      if (private_label) private_label.hidden = !uuid;
+      search.hidden = !!uuid;
+      near.hidden = !!uuid || !navigator.geolocation;
+      search.value = '';
+      results.innerHTML = '';
+    }
+
+    // the position goes in the body of a POST, rounded to 3 decimals here
+    function nearDone() {
+      near.disabled = false;
+      near.removeAttribute('aria-busy');
+    }
+    near.hidden = !!value.value || !navigator.geolocation;
+    near.addEventListener('click', function () {
+      near.disabled = true;
+      near.setAttribute('aria-busy', 'true');
+      navigator.geolocation.getCurrentPosition(function (pos) {
+        htmx.ajax('POST', near.dataset.url, {
+          target: results,
+          swap: 'innerHTML',
+          values: {
+            lat: pos.coords.latitude.toFixed(3),
+            lon: pos.coords.longitude.toFixed(3),
+            q: search.value
+          }
+        }).finally(nearDone);
+      }, function () {
+        nearDone();
+        let msg = document.createElement('small');
+        msg.className = 'place-search-error';
+        msg.setAttribute('role', 'alert');
+        msg.textContent = near.dataset.error;
+        results.replaceChildren(msg);
+      }, {enableHighAccuracy: false, timeout: 15000, maximumAge: 300000});
+    });
+
+    picker.addEventListener('click', function (ev) {
+      let row = ev.target.closest('[data-place-uuid]');
+      if (row) {
+        show(row.dataset.placeUuid, row.dataset.placeTitle);
+      } else if (ev.target.closest('.place-chip-remove')) {
+        show('', '');
+        search.focus();
+      }
+    });
+    picker.addEventListener('placePicked', function (ev) {
+      show(ev.detail.uuid, ev.detail.title);
+    });
+    search.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter') ev.preventDefault();
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        results.innerHTML = '';
+      }
+    });
+
+    // a wish has no place, and one more finish starts with none
+    function follow() {
+      picker.hidden = !!status && status.value === 'wishlist';
+      let is_again = !!again && again.value === '1';
+      if (is_again && stash === null) {
+        stash = [value.value, title.textContent];
+        show('', '');
+      } else if (!is_again && stash !== null) {
+        show(stash[0], stash[1]);
+        stash = null;
+      }
+    }
+    // capture: a status button halts its click; run after its handlers
+    form.addEventListener('click', function () { window.setTimeout(follow, 0); }, true);
+    follow();
+  })();
+</script>

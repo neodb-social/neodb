@@ -5,8 +5,9 @@ import logging
 import math
 import os
 import zipfile
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import django_rq
 from django.conf import settings
@@ -47,6 +48,7 @@ from journal.exporters import (
     WordpressExporter,
 )
 from journal.importers import (
+    AnchorImporter,
     CsvImporter,
     DoubanImporter,
     GoodreadsImporter,
@@ -58,10 +60,12 @@ from journal.importers import (
     RymImporter,
     SteamImporter,
     StoryGraphImporter,
+    SwarmImporter,
     TraktImporter,
     TwitterImporter,
     WordpressImporter,
 )
+from journal.importers.checkin import MAX_LOOKUPS, place_search_on
 from journal.importers.hardcover import privacy_to_visibility
 from journal.jobs.make_private import MakePostsPrivate
 from journal.importers.rym import update_row_in_matched_file
@@ -193,9 +197,17 @@ class ImportSource:
     importers: tuple[type[Task], ...]
     # name of a SiteConfig.system switch that must be on for the source to show
     flag: str = ""
+    # whether the tile of the source shows for a member; its page always
+    # renders, and tells what is missing
+    shown: Callable[[User], bool] | None = None
+    # a line under the name on the tile
+    note: "StrOrPromise" = ""
 
     def enabled(self) -> bool:
         return not self.flag or bool(getattr(SiteConfig.system, self.flag))
+
+    def shown_to(self, user: User) -> bool:
+        return self.shown is None or self.shown(user)
 
     def latest_task(self, user: User) -> Task | None:
         latest = None
@@ -211,8 +223,12 @@ _SCREEN = gettext_lazy("Movie & TV")
 _MUSIC = gettext_lazy("Music")
 _GAMES = gettext_lazy("Games")
 _PODCASTS = gettext_lazy("Podcasts")
+_PLACES = gettext_lazy("Places")
 _ALL = gettext_lazy("All categories")
 _POSTS = gettext_lazy("Import posts and articles")
+_ANCHOR_CLOSED = gettext_lazy(
+    "Anchor has closed; this reads the check-ins that remain in your ATProto repository."
+)
 
 IMPORT_SOURCES = (
     ImportSource(
@@ -278,6 +294,24 @@ IMPORT_SOURCES = (
         _PODCASTS,
         "users:import_opml",
         (OPMLImporter,),
+    ),
+    ImportSource(
+        "swarm",
+        "Swarm",
+        gettext_lazy("Import check-ins from Foursquare Swarm"),
+        _PLACES,
+        "users:import_swarm",
+        (SwarmImporter,),
+    ),
+    ImportSource(
+        "anchor",
+        "Anchor",
+        gettext_lazy("Import check-ins from Anchor"),
+        _PLACES,
+        "users:import_anchor",
+        (AnchorImporter,),
+        shown=lambda user: user.bluesky is not None,
+        note=_ANCHOR_CLOSED,
     ),
     ImportSource(
         "neodb",
@@ -352,7 +386,9 @@ def _running_import(user: User) -> Task | None:
     )
 
 
-def _import_page(request: AuthedHttpRequest, key: str) -> HttpResponse:
+def _import_page(
+    request: AuthedHttpRequest, key: str, extra: dict[str, Any] | None = None
+) -> HttpResponse:
     source = IMPORT_SOURCE_MAP[key]
     if not source.enabled():
         return redirect(reverse("users:data"))
@@ -363,6 +399,7 @@ def _import_page(request: AuthedHttpRequest, key: str) -> HttpResponse:
             "source": source,
             "task": source.latest_task(request.user),
             "running_import": _running_import(request.user),
+            **(extra or {}),
         },
     )
 
@@ -377,7 +414,7 @@ def data(request):
     start_year = start_date.year if start_date else current_year
     years = list(range(current_year, start_year - 1, -1))
 
-    sources = [s for s in IMPORT_SOURCES if s.enabled()]
+    sources = [s for s in IMPORT_SOURCES if s.enabled() and s.shown_to(request.user)]
     source_tasks = {s.key: s.latest_task(request.user) for s in sources}
     import_groups: "dict[StrOrPromise, list[tuple[ImportSource, Task | None]]]" = {}
     for s in sources:
@@ -481,6 +518,10 @@ def user_task_status(request, task_type: str):
             task_cls = TwitterImporter
         case "journal.mastodonimporter":
             task_cls = MastodonImporter
+        case "journal.swarmimporter":
+            task_cls = SwarmImporter
+        case "journal.anchorimporter":
+            task_cls = AnchorImporter
         case "journal.wordpressexporter":
             task_cls = WordpressExporter
         case "journal.makepostsprivate":
@@ -499,6 +540,18 @@ def user_task_status(request, task_type: str):
         response = _make_private_section(request)
         response["HX-Retarget"] = "#make-private-section"
         response["HX-Reswap"] = "innerHTML"
+        return response
+    if (
+        task_cls in CHECKIN_IMPORTERS
+        and task
+        and task.state not in (Task.States.pending, Task.States.started)
+    ):
+        # ended: the form comes back in place of the cancel button
+        key = "swarm" if task_cls is SwarmImporter else "anchor"
+        response = _checkin_import_page(request, key)
+        response["HX-Retarget"] = "#checkin-import"
+        response["HX-Reselect"] = "#checkin-import"
+        response["HX-Reswap"] = "outerHTML"
         return response
     if (
         task
@@ -726,6 +779,111 @@ def import_mastodon(request):
     task.enqueue()
     record_activity("import", "web")
     return redirect(reverse("users:user_task_status", args=(task.type,)))
+
+
+CHECKIN_IMPORT_SOURCES = ("swarm", "anchor")
+CHECKIN_IMPORTERS = (SwarmImporter, AnchorImporter)
+
+
+def _running_checkin_import(user: User) -> Task | None:
+    """The import of check-ins of either kind that is waiting or running for
+    ``user``; one at a time runs, as the worker takes a lock of the member."""
+    return (
+        Task.objects.filter(
+            user=user,
+            type__in=[cls._meta.label_lower for cls in CHECKIN_IMPORTERS],
+            state__in=[Task.States.pending, Task.States.started],
+            edited_time__gt=timezone.now() - IMPORT_STALE_AFTER,
+        )
+        .order_by("-created_time")
+        .first()
+    )
+
+
+def _checkin_import_page(request: AuthedHttpRequest, key: str) -> HttpResponse:
+    return _import_page(
+        request,
+        key,
+        {
+            "place_search_on": place_search_on(),
+            "max_lookups": MAX_LOOKUPS,
+            "bluesky": request.user.bluesky,
+            "default_visibility": VisibilityType.Private,
+            "checkin_running": _running_checkin_import(request.user),
+        },
+    )
+
+
+def _refuse_second_checkin_import(request: AuthedHttpRequest) -> None:
+    if _running_checkin_import(request.user):
+        raise BadRequest(
+            _("An import of check-ins is running. Import again when it has ended.")
+        )
+
+
+def _checkin_import_visibility(request: AuthedHttpRequest) -> int:
+    try:
+        return VisibilityType(
+            int_param(request.POST, "visibility", VisibilityType.Private)
+        )
+    except ValueError:
+        raise BadRequest(_("Invalid parameter"))
+
+
+@login_required
+def import_swarm(request):
+    if request.method != "POST":
+        return _checkin_import_page(request, "swarm")
+    _refuse_second_checkin_import(request)
+    upload = request.FILES.get("file")
+    if not SwarmImporter.validate_file(upload):
+        raise BadRequest(_("Invalid file."))
+    visibility = _checkin_import_visibility(request)
+    ext = ".zip" if zipfile.is_zipfile(upload) else ".json"
+    upload.seek(0)
+    f = save_upload(upload, settings.SYNC_FILE_PATH_ROOT, "swarm" + ext)
+    task = SwarmImporter.create(request.user, visibility=visibility, file=f)
+    task.enqueue()
+    record_activity("import", "web")
+    # the page again, whose import section the form swaps in, with the
+    # status and the cancel button
+    return redirect(reverse("users:import_swarm"))
+
+
+@login_required
+def import_anchor(request):
+    if request.method != "POST":
+        return _checkin_import_page(request, "anchor")
+    account = request.user.bluesky
+    if account is None:
+        raise BadRequest(_("Link an ATProto account first."))
+    _refuse_second_checkin_import(request)
+    visibility = _checkin_import_visibility(request)
+    # the DID of the linked account, never one typed in
+    task = AnchorImporter.create(request.user, visibility=visibility, did=account.uid)
+    task.enqueue()
+    record_activity("import", "web")
+    return redirect(reverse("users:import_anchor"))
+
+
+@login_required
+@require_http_methods(["POST"])
+def checkin_import_cancel(request, key: str):
+    if key not in CHECKIN_IMPORT_SOURCES:
+        raise BadRequest(_("Invalid parameter"))
+    source = IMPORT_SOURCE_MAP[key]
+    task = source.latest_task(request.user)
+    if task and task.state in (Task.States.pending, Task.States.started):
+        pending = task.state == Task.States.pending
+        task.metadata["phase"] = "cancelled"
+        task.state = Task.States.failed
+        task.message = _("Cancelled.")
+        task.save(update_fields=["metadata", "state", "message"])
+        if pending:
+            # the job never runs now, so it never drops the upload
+            task.cancel()
+            task.delete_files()
+    return redirect(reverse(source.url_name))
 
 
 @login_required

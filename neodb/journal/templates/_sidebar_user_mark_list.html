@@ -51,6 +51,13 @@
           <option {% if '/performance/' in request.path %}selected{% endif %}
                   value="performance">{% trans "Performance" %}</option>
         {% endif %}
+        {% if "exhibition" in cats %}
+          <option {% if '/exhibition/' in request.path %}selected{% endif %}
+                  value="exhibition">{% trans "Exhibition" %}</option>
+        {% endif %}
+        {% if "place" in cats %}
+          <option {% if '/place/' in request.path %}selected{% endif %} value="place">{% trans "Place" %}</option>
+        {% endif %}
       </select>
       <select name="year" id="year" onchange="filter()">
         <option value="">{% trans "All" %}</option>

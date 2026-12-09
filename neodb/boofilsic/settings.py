@@ -139,6 +139,16 @@ env = environ.FileAwareEnv(
     MAL_API_CLIENT_ID=(str, ""),
     # TheTVDB - project API key from https://thetvdb.com/api-information
     TVDB_API_KEY=(str, ""),
+    # OpenStreetMap: Nominatim for place lookup, Photon for place search;
+    # an empty Photon URL turns place search off
+    NEODB_NOMINATIM_URL=(str, "https://nominatim.openstreetmap.org"),
+    NEODB_PHOTON_URL=(str, "https://photon.komoot.io"),
+    # MapLibre style of the maps on place pages, loaded only when a visitor
+    # asks for a map; empty turns every map off
+    NEODB_MAP_STYLE_URL=(str, "https://tiles.openfreemap.org/styles/liberty"),
+    # backlink index of the Atmosphere, for the answers to an event there;
+    # empty turns the count off
+    NEODB_CONSTELLATION_URL=(str, "https://constellation.microcosm.blue"),
     # DeepL
     DEEPL_API_KEY=(str, ""),
     # LibreTranslate
@@ -317,6 +327,10 @@ IGDB_CLIENT_SECRET = env("IGDB_API_CLIENT_SECRET")
 BGG_API_TOKEN = env("BGG_API_TOKEN")
 MAL_API_CLIENT_ID = env("MAL_API_CLIENT_ID")
 TVDB_API_KEY = env("TVDB_API_KEY")
+NOMINATIM_URL = env("NEODB_NOMINATIM_URL").rstrip("/")
+PHOTON_URL = env("NEODB_PHOTON_URL").rstrip("/")
+MAP_STYLE_URL = env("NEODB_MAP_STYLE_URL").strip()
+CONSTELLATION_URL = env("NEODB_CONSTELLATION_URL").rstrip("/")
 DEEPL_API_KEY = env("DEEPL_API_KEY")
 LT_API_URL = env("LT_API_URL").rstrip("/")
 LT_API_KEY = env("LT_API_KEY")
@@ -736,9 +750,8 @@ if SENTRY_DSN:
     import sentry_sdk
     from sentry_sdk.integrations.django import DjangoIntegration
     from sentry_sdk.integrations.logging import ignore_logger
-    from sentry_sdk.scrubber import DEFAULT_DENYLIST, EventScrubber
 
-    from common.sentry import SENTRY_EXTRA_DENYLIST, before_breadcrumb, before_send
+    from common.sentry import sentry_options
 
     ignore_logger("podcastparser")
     # A bad Host header is a client error, not a bug. The null handler in
@@ -756,17 +769,9 @@ if SENTRY_DSN:
             DjangoIntegration(),
         ],
         release=NEODB_VERSION,
-        send_default_pii=True,
-        event_scrubber=EventScrubber(
-            denylist=[*DEFAULT_DENYLIST, *SENTRY_EXTRA_DENYLIST],
-            recursive=True,
-            send_default_pii=True,
-        ),
-        before_send=before_send,
-        before_send_transaction=before_send,
-        before_breadcrumb=before_breadcrumb,
         traces_sample_rate=SENTRY_SAMPLE_RATE,
         _experiments={"enable_logs": True},
+        **sentry_options(),
     )
 
 SKIP_MIGRATIONS = env("SKIP_MIGRATIONS")

@@ -4,6 +4,7 @@ import re
 import secrets
 import ssl
 import time
+from html import unescape
 from collections.abc import Iterable
 from datetime import date, timedelta
 from functools import cached_property, partial
@@ -28,6 +29,7 @@ from django.utils.text import Truncator
 from django.utils.translation import gettext_lazy as _
 from lxml import etree
 
+from common.event_time import ap_event_status, read_event_times
 from common.models import SiteConfig
 from common.utils import json_ld_dumps
 from common.validators import is_valid_url
@@ -52,6 +54,7 @@ def format_ld_date(value: datetime.datetime) -> str:
 
 _AS_DURATION_RE = re.compile(r"PT(?=\d)(?:(\d{1,6})H)?(?:(\d{1,6})M)?(?:(\d{1,6})S)?")
 _AS_PUBLIC = "https://www.w3.org/ns/activitystreams#Public"
+_PLACE_PAGE_PATH = re.compile(r"^/place/[A-Za-z0-9]{21,22}/?$")
 _LEADING_MENTIONS = re.compile(r"^(?:@[\w.\-]+(?:@[\w.\-]+)?[\s,:]*)+")
 
 
@@ -64,7 +67,8 @@ def _as_text(value: Any) -> str:
     if not isinstance(value, str):
         return ""
     try:
-        return strip_tags(value).strip()
+        # strip_tags keeps character references; the template escapes again
+        return unescape(strip_tags(value)).strip()
     except SuspiciousOperation:
         # strip_tags gives up on deeply nested markup
         return ""
@@ -88,19 +92,6 @@ def _url_host(url: str | None) -> str | None:
         return None
 
 
-def _as_datetime(value: Any) -> datetime.datetime | None:
-    value = _as_first(value)
-    if not isinstance(value, str):
-        return None
-    try:
-        dt = datetime.datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=datetime.UTC)
-    return dt
-
-
 def _as_duration(value: Any) -> int | None:
     m = _AS_DURATION_RE.fullmatch(value) if isinstance(value, str) else None
     if not m:
@@ -118,6 +109,81 @@ def _as_place_address(address: Any) -> str:
         )
         return ", ".join(p for p in parts if p)
     return _as_text(address)
+
+
+_EVENT_STATUS_LABELS = {
+    "EventTentative": _("Tentative"),
+    "EventCancelled": _("Cancelled"),
+    "EventMovedOnline": _("Moved online"),
+    "EventPostponed": _("Postponed"),
+    "EventRescheduled": _("Rescheduled"),
+}
+
+
+def _event_details(obj: dict[str, Any]) -> dict[str, Any]:
+    """Time, status and places of an AS Event, local or remote.
+
+    Times are read as the mirror and the prune read them (common.event_time):
+    in the zone of the event when it names one, else in the offset of
+    startTime. An all-day event (FEP-8a8e) has dates only, and an end with
+    displayEndTime false is not shown.
+    """
+    details: dict[str, Any] = {}
+    times = read_event_times(obj)
+    if times is not None:
+        start, end = times.start, times.end
+        details["start"] = start
+        details["zone_abbr"] = start.tzname() or ""
+        if times.all_day:
+            details["all_day"] = True
+            details["start_date"] = start.date()
+            details["end_date"] = end.date() if end else start.date()
+        elif end and times.end_shown:
+            details["end"] = end
+            details["end_same_day"] = end.date() == start.date()
+        details["over"] = times.over_at <= timezone.now()
+    status = ap_event_status(obj)
+    if status in _EVENT_STATUS_LABELS:
+        details["status"] = status
+        details["status_label"] = _EVENT_STATUS_LABELS[status]
+    locations = obj.get("location")
+    if not isinstance(locations, list):
+        locations = [locations]
+    places = [p for p in locations if isinstance(p, dict)]
+    online = next((p for p in places if p.get("type") == "VirtualLocation"), None)
+    if online and _as_http_url(online.get("url")):
+        details["online_url"] = _as_http_url(online.get("url"))
+    else:
+        # Mobilizon and NeoDB send the link of an event at a place so
+        attachments = obj.get("attachment")
+        for a in attachments if isinstance(attachments, list) else [attachments]:
+            if (
+                isinstance(a, dict)
+                and a.get("type") == "Link"
+                and a.get("name") == "Website"
+                and (url := _as_http_url(a.get("href")) or _as_http_url(a.get("url")))
+            ):
+                details["online_url"] = url
+                break
+    places = [p for p in places if p.get("type") != "VirtualLocation"]
+    place = next((p for p in places if p.get("type") == "Place"), None)
+    place = place or (places[0] if places else None)
+    if place:
+        venue = _as_text(place.get("name"))
+        if _as_http_url(venue):
+            details.setdefault("online_url", venue)
+        elif venue:
+            details["venue"] = venue
+            url = _as_http_url(place.get("url")) or _as_http_url(place.get("id"))
+            # a link only to a place page of this site
+            site = settings.SITE_INFO["site_url"]
+            if url and url.startswith(site + "/"):
+                if _PLACE_PAGE_PATH.match(url[len(site) :]):
+                    details["venue_url"] = url
+        address = _as_place_address(place.get("address"))
+        if address and address != venue:
+            details["address"] = address
+    return details
 
 
 class Snowflake:
@@ -1293,6 +1359,13 @@ class Post(models.Model):
 
     liked_by_current_user = None
     boosted_by_current_user = None
+    # whether the viewer pinned it, when a list loaded it for all its posts
+    pinned_by_current_user: bool | None = None
+    # the catalog place that the location of a plain Note of a peer names,
+    # when a list resolved it for all its posts (journal prefetch)
+    note_place: Any = None
+    # going and maybe counts, and the viewer's answer, of an Event post
+    rsvp_summary: dict[str, Any] | None = None
     # replies loaded with the post for a nested thread view
     thread_replies: "list[Post] | None" = None
     thread_reply_count: int | None = None
@@ -1529,7 +1602,11 @@ class Post(models.Model):
         return self.quoted_post()
 
     def reply_prepend(self, exclude_handle: Identity | None = None) -> str:
-        m = set([self.author] + list(self.mentions.all()))
+        # an event mentions the people invited to it, whom a reply leaves out
+        m = set(
+            [self.author]
+            + ([] if self.type == self.Types.event else list(self.mentions.all()))
+        )
         if exclude_handle:
             m.discard(exclude_handle)
         return "".join(["@" + i.handle + " " for i in m])
@@ -1586,7 +1663,10 @@ class Post(models.Model):
         post_type: str = "Note",
         mentions: Iterable[Identity] | None = None,
         content_is_html: bool = False,
+        extra_mentions: Iterable[Identity] | None = None,
     ) -> "Post":
+        """``extra_mentions`` are mentioned besides those in the content, as
+        the invitees of an event; ``mentions`` replaces both."""
         with transaction.atomic():
             if mentions is not None:
                 # Exactly the chosen recipients: an @handle typed in a message
@@ -1594,6 +1674,7 @@ class Post(models.Model):
                 mentioned = {m for m in mentions if m.pk != author.pk}
             else:
                 mentioned = cls.mentions_from_content(content, author)
+                mentioned |= {m for m in extra_mentions or [] if m.pk != author.pk}
                 if reply_to:
                     mentioned.add(reply_to.author)
             # Maintain local-only for replies
@@ -1688,6 +1769,7 @@ class Post(models.Model):
         language: str | None = None,
         post_type: str | None = None,
         content_is_html: bool = False,
+        extra_mentions: Iterable[Identity] | None = None,
     ):
         with transaction.atomic(using="takahe"):
             # a narrowing committed since this post was loaded must survive
@@ -1721,11 +1803,25 @@ class Post(models.Model):
             # not appear in the text, and the edit must still reach them
             if self.visibility != self.Visibilities.mentioned:
                 mentioned = self.mentions_from_content(content, self.author)
+                mentioned |= {m for m in extra_mentions or [] if m.pk != self.author_id}
                 # create_local names the parent's author on every reply
                 reply_to = self.in_reply_to_post()
                 if reply_to:
                     mentioned.add(reply_to.author)
+                before = set(self.mentions.values_list("pk", flat=True))
                 self.mentions.set(mentioned)
+                after = {m.pk for m in mentioned}
+                if (post_type or self.type) == self.Types.event and before != after:
+                    # takahe takes the event from those no longer invited and
+                    # sends it to peers newly invited
+                    InboxMessage.create_internal(
+                        {
+                            "type": "EventInvitees",
+                            "object": self.pk,
+                            "removed": sorted(before - after),
+                            "added": sorted(after - before),
+                        }
+                    )
             self.emojis.set(Emoji.emojis_from_content(content, None))
             if attachments is not None:
                 self.attachments.set(attachments or [])  # type: ignore
@@ -1891,34 +1987,7 @@ class Post(models.Model):
             return None
         details: dict[str, Any] = {}
         if self.type == self.Types.event:
-            start = _as_datetime(obj.get("startTime"))
-            end = _as_datetime(obj.get("endTime"))
-            if start:
-                details["start"] = start
-                if end and end > start:
-                    # one offset label covers the whole range
-                    try:
-                        end = end.astimezone(start.tzinfo)
-                    except OverflowError:
-                        end = None
-                if end and end > start:
-                    details["end"] = end
-                    details["end_same_day"] = end.date() == start.date()
-            locations = obj.get("location")
-            if not isinstance(locations, list):
-                locations = [locations]
-            places = [p for p in locations if isinstance(p, dict)]
-            place = next((p for p in places if p.get("type") == "Place"), None)
-            place = place or (places[0] if places else None)
-            if place:
-                venue = _as_text(place.get("name"))
-                if _as_http_url(venue):
-                    details["online_url"] = venue
-                elif venue:
-                    details["venue"] = venue
-                address = _as_place_address(place.get("address"))
-                if address and address != venue:
-                    details["address"] = address
+            details.update(_event_details(obj))
         elif self.type == self.Types.video:
             duration = _as_duration(_as_first(obj.get("duration")))
             if duration:
@@ -1951,6 +2020,49 @@ class Post(models.Model):
                     details["community"] = f"{name}@{community_host}"
                     details["community_url"] = community_url
         return details or None
+
+    @property
+    def event_name(self) -> str:
+        """The name of the event of an Event post, as plain text."""
+        if self.type != self.Types.event or not isinstance(self.type_data, dict):
+            return ""
+        obj = self.type_data.get("object")
+        return _as_text(obj.get("name"))[:500] if isinstance(obj, dict) else ""
+
+    @property
+    def note_locations(self) -> list[dict[str, str]]:
+        """The locations of a plain Note of a peer, as takahe keeps them: of
+        each, its type, id, url and name, as plain text and http URLs."""
+        if (
+            self.local
+            or self.type != self.Types.note
+            or not isinstance(self.type_data, dict)
+        ):
+            return []
+        locations = self.type_data.get("location")
+        if not isinstance(locations, list):
+            return []
+        return [loc for loc in locations if isinstance(loc, dict)]
+
+    @property
+    def note_location_name(self) -> str:
+        """The name of the first named location of a plain Note of a peer."""
+        for loc in self.note_locations:
+            name = loc.get("name")
+            if isinstance(name, str) and name:
+                return name
+        return ""
+
+    @property
+    def converted_text(self) -> str:
+        """The plain text of a converted object, such as the description of
+        an Event, without what the post content adds around it."""
+        if self.type not in self.CONVERTED_TYPES or not isinstance(
+            self.type_data, dict
+        ):
+            return ""
+        obj = self.type_data.get("object")
+        return _as_text(obj.get("content")) if isinstance(obj, dict) else ""
 
     @cached_property
     def local_community(self) -> "Identity | None":
@@ -2077,6 +2189,8 @@ class Post(models.Model):
             )
             if body:
                 data["reviewBody"] = body
+        elif self.type == self.Types.event:
+            data = self._event_schema_org()
         else:
             data = {
                 "@context": "https://schema.org",
@@ -2125,6 +2239,44 @@ class Post(models.Model):
         replies = self.stats.get("replies", 0) if self.stats else 0
         if replies:
             data["commentCount"] = replies
+        return data
+
+    def _event_schema_org(self) -> dict[str, Any]:
+        """A schema.org Event from the AS Event of the post."""
+        obj = self.type_data.get("object") if isinstance(self.type_data, dict) else None
+        obj = obj if isinstance(obj, dict) else {}
+        data: dict[str, Any] = {"@context": "https://schema.org", "@type": "Event"}
+        name = _as_text(obj.get("name"))
+        if name:
+            data["name"] = name
+        if self.content:
+            data["description"] = self.content_plain_text
+        details = self.converted_details or {}
+        if details.get("start"):
+            data["startDate"] = details["start"].isoformat()
+        if details.get("end"):
+            data["endDate"] = details["end"].isoformat()
+        locations: list[dict[str, Any]] = []
+        if details.get("venue") or details.get("address"):
+            place: dict[str, Any] = {"@type": "Place"}
+            if details.get("venue"):
+                place["name"] = details["venue"]
+            if details.get("address"):
+                place["address"] = details["address"]
+            locations.append(place)
+        if details.get("online_url"):
+            locations.append({"@type": "VirtualLocation", "url": details["online_url"]})
+        if locations:
+            data["location"] = locations[0] if len(locations) == 1 else locations
+        status = ap_event_status(obj)
+        # schema.org has no tentative status
+        if status and status != "EventTentative":
+            data["eventStatus"] = "https://schema.org/" + status
+        data["organizer"] = {
+            "@type": "Person",
+            "name": self.author.name or self.author.username,
+            "url": self.author.absolute_profile_uri(),
+        }
         return data
 
     def to_schema_org_json(self) -> str:
@@ -2747,6 +2899,7 @@ class PostInteraction(models.Model):
         boost = "boost"
         vote = "vote"
         pin = "pin"
+        rsvp = "rsvp"
 
     id = models.BigIntegerField(
         primary_key=True,
@@ -2783,6 +2936,9 @@ class PostInteraction(models.Model):
     # Used to store any interaction extra text value like the vote
     # in the question/poll case
     value = models.CharField(max_length=50, blank=True, null=True)
+
+    # see takahe activities.models.post_interaction
+    metadata = models.JSONField(blank=True, null=True)
 
     # When the activity was originally created (as opposed to when we received it)
     # Mastodon only seems to send this for boosts, not likes
@@ -2971,6 +3127,9 @@ class TimelineEvent(models.Model):
         boosted = "boosted"  # Someone boosting one of our posts
         announcement = "announcement"  # Server announcement
         identity_created = "identity_created"  # New identity created
+        rsvp = "rsvp"
+        event_updated = "event_updated"
+        event_reminder = "event_reminder"
 
     # The user this event is for
     identity = models.ForeignKey(
@@ -3008,6 +3167,9 @@ class TimelineEvent(models.Model):
     published = models.DateTimeField(default=timezone.now)
     seen = models.BooleanField(default=False)
     dismissed = models.BooleanField(default=False)
+
+    # see takahe activities.models.timeline_event
+    metadata = models.JSONField(blank=True, null=True)
 
     created = models.DateTimeField(auto_now_add=True)
 

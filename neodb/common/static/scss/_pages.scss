@@ -686,6 +686,10 @@ main.import-preview {
     small {
       color: var(--pico-muted-color);
     }
+
+    &.has-note {
+      width: 21em;
+    }
   }
 
   @media (max-width: 768px) {
@@ -696,6 +700,11 @@ main.import-preview {
 
     .import-tile {
       width: auto;
+
+      &.has-note {
+        width: auto;
+        grid-column: 1 / -1;
+      }
     }
   }
 

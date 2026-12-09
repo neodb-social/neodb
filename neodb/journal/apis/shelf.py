@@ -32,7 +32,7 @@ from journal.models.common import (
 )
 from journal.models.comment import Comment
 from journal.models.rating import Rating
-from journal.models.shelf import ShelfMember
+from journal.models.shelf import ShelfManager, ShelfMember
 from takahe.utils import Takahe
 from users.apis import UserIdentitySchema
 from users.models import User
@@ -43,6 +43,7 @@ from ..models import (
     Note,
     ShelfType,
 )
+from .checkin import attach_places, place_input, shown_checkin
 
 CALENDAR_CACHE_SECONDS = 6 * 60 * 60
 
@@ -115,6 +116,7 @@ class ShelfPageNumberPagination(PageNumberPagination):
         _prefetch_shelf_members(
             val["data"], request.user if isinstance(request.user, User) else None
         )
+        attach_places(val["data"], request.user)
         return val
 
 
@@ -132,6 +134,22 @@ class MarkSchema(Schema):
     comment_text: str | None
     rating_grade: int | None = Field(ge=1, le=10)
     tags: list[str]
+    place: ItemSchema | None = Field(
+        None, description="where the item was seen, if the viewer may see it"
+    )
+    place_private: bool | None = Field(
+        None, description="whether only the owner can see the place"
+    )
+
+    @staticmethod
+    def resolve_place(obj: Any, context: dict[str, Any] | None) -> Item | None:
+        checkin = shown_checkin(obj, context)
+        return checkin.item if checkin else None
+
+    @staticmethod
+    def resolve_place_private(obj: Any, context: dict[str, Any] | None) -> bool | None:
+        checkin = shown_checkin(obj, context)
+        return checkin.place_private_for(obj.visibility) if checkin else None
 
 
 class MarkInSchema(Schema):
@@ -142,6 +160,14 @@ class MarkInSchema(Schema):
     tags: list[str] = []
     created_time: datetime.datetime | None = None
     post_to_fediverse: bool = False
+    place_uuid: str | None = Field(
+        None,
+        description="uuid of the place where the item was seen; when absent the place is kept, null removes it",
+    )
+    place_private: bool | None = Field(
+        None,
+        description="only you can see the place; when absent the choice made before is kept",
+    )
 
 
 class MarkLogSchema(Schema):
@@ -408,7 +434,9 @@ def get_marks_by_item_list(request, item_uuids: str, response: HttpResponse):
         uid__in=uuids, is_deleted=False, merged_to_item__isnull=True
     )
     marks = Mark.get_marks_by_items(request.user.identity, items, request.user)
-    return [m for m in marks.values() if m.shelf_type]
+    found = [m for m in marks.values() if m.shelf_type]
+    attach_places([m.shelfmember for m in found], request.user)
+    return found
 
 
 @api.post(
@@ -416,6 +444,7 @@ def get_marks_by_item_list(request, item_uuids: str, response: HttpResponse):
     response={
         200: Result,
         307: RedirectedResult,
+        400: Result,
         401: Result,
         403: Result,
         404: Result,
@@ -431,6 +460,14 @@ def mark_item(request, item_uuid: str, mark: MarkInSchema, response: HttpRespons
 
     updating mark without `rating_grade`, `comment_text` or `tags` field will clear them.
 
+    `place_uuid` names the place where the item was seen, told in the post of
+    the mark; without it the place is kept, and null removes it. With
+    `place_private` only you can see the place. A mark on the wishlist shelf,
+    or of a place, takes no place.
+
+    A place or an exhibition can only be on the wishlist or complete shelf;
+    other shelf types return HTTP 400.
+
     If the item was merged into another one, HTTP 307 is returned; repeat the
     request against the returned url.
     """
@@ -439,6 +476,17 @@ def mark_item(request, item_uuid: str, mark: MarkInSchema, response: HttpRespons
     )
     if not item:
         return redirect
+    if not ShelfManager.accepts_shelf(mark.shelf_type, item.category):
+        return Status(
+            400,
+            {
+                "message": f"shelf_type {mark.shelf_type.value} is not available "
+                f"for {item.category.value}"
+            },
+        )
+    place, error = place_input(mark.model_fields_set, mark.place_uuid)
+    if error:
+        return Status(400, {"message": error})
     if mark.created_time:
         if mark.created_time.tzinfo is None:
             mark.created_time = timezone.make_aware(
@@ -456,6 +504,8 @@ def mark_item(request, item_uuid: str, mark: MarkInSchema, response: HttpRespons
         created_time=mark.created_time,
         share_to_mastodon=mark.post_to_fediverse,
         application_id=getattr(request, "application_id", None),
+        place=place,
+        place_private=mark.place_private,
     )
     record_activity("mark", "api")
     return Status(200, {"message": "OK"})

@@ -10,6 +10,10 @@ Disallow: /proxy/*
 # Posts embedded in the discover page are for readers, not search indexes
 Disallow: /discover/popular-posts/
 
+# Places near a point are for readers on the spot
+Disallow: /place/nearby
+Disallow: /place/*/nearby
+
 {% for user_agent in user_agents %}
 User-agent: {{user_agent}}
 Disallow: /

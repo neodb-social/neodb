@@ -180,6 +180,25 @@ class RedisRateLimiter:
             return
         time.sleep(wait)
 
+    def wait_for_slot(self, timeout: float) -> bool:
+        """Block until the reserved slot, as :meth:`acquire` does, but return
+        ``False`` when no slot is free within ``timeout`` seconds, in place of
+        going on unthrottled, so that a batch can skip the request. With
+        Redis unreachable it paces this process alone and returns ``True``.
+        """
+        if get_mock_mode():
+            return True
+        target = self._reserve(timeout)
+        if target is None:
+            self._local_fallback_sleep()
+            return True
+        if target < 0:
+            return False
+        wait = target - time.time()
+        if wait > 0:
+            time.sleep(wait)
+        return True
+
     def _slot_is_free(self, target: float | None) -> bool:
         """Interpret a ``_reserve(0.0)`` result as "may I fire right now?".
 

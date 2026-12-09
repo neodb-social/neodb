@@ -1,0 +1,8 @@
+{% load i18n %}
+{% firstof event.piece.url event.post.url as event_url %}
+{% firstof event.piece.title event.post.event_name as event_title %}
+{% if event.answer == "maybe" %}
+  {% blocktrans %}may go to your event <a href="{{ event_url }}">{{ event_title }}</a>{% endblocktrans %}
+{% elif event.answer == "going" %}
+  {% blocktrans %}is going to your event <a href="{{ event_url }}">{{ event_title }}</a>{% endblocktrans %}
+{% endif %}

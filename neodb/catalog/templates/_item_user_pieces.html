@@ -192,6 +192,19 @@
     {% endfor %}
   </div>
 </section>
+<section>
+  <h5>
+    {% trans "Events" %}
+    <small>
+      <span class="action inline item-mark-icon">
+        <a href="{% url 'journal:event_compose' %}?{% if item.class_name == 'place' %}place{% else %}item{% endif %}={{ item.uuid }}"
+           title="{% trans 'New event' %}">
+          <i class="fa-regular fa-square-plus"></i>
+        </a>
+      </span>
+    </small>
+  </h5>
+</section>
 {% if mark.logs %}
   <section id="mark-history">
     <h5>

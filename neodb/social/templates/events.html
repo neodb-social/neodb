@@ -26,20 +26,24 @@
       </div>
     </div>
   </section>
-  {% if forloop.last %}
-    <div class="htmx-indicator post-list-more"
-         hx-get="{% url 'social:events' %}?type={{ request.GET.type }}&last={{ event.created|date:'Y-m-d H:i:s.uO'|urlencode }}"
-         hx-trigger="intersect once"
-         hx-swap="outerHTML">
-      <i class="fa-solid fa-compact-disc fa-spin loading"></i>
-    </div>
-  {% endif %}
 {% empty %}
-  {% if request.GET.last %}
-    <div class="empty">{% trans "Nothing more." %}</div>
-  {% else %}
-    <div class="dc-empty">
-      <p>{% trans "Nothing so far." %}</p>
-    </div>
+  {% if not next_cursor %}
+    {% if request.GET.last %}
+      <div class="empty">{% trans "Nothing more." %}</div>
+    {% else %}
+      <div class="dc-empty">
+        <p>{% trans "Nothing so far." %}</p>
+      </div>
+    {% endif %}
   {% endif %}
 {% endfor %}
+{% if next_cursor %}
+  <div class="htmx-indicator post-list-more"
+       hx-get="{% url 'social:events' %}?type={{ request.GET.type }}&last={{ next_cursor|date:'Y-m-d H:i:s.uO'|urlencode }}"
+       hx-trigger="intersect once"
+       hx-swap="outerHTML">
+    <i class="fa-solid fa-compact-disc fa-spin loading"></i>
+  </div>
+{% elif events and request.GET.last %}
+  <div class="empty">{% trans "Nothing more." %}</div>
+{% endif %}

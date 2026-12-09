@@ -1,0 +1,33 @@
+{% extends "users/import/_base.html" %}
+{% load i18n %}
+{% block steps %}
+  <p>{% trans "Anchor has closed; this reads the check-ins that remain in your ATProto repository." %}</p>
+  {% if bluesky %}
+    <ol>
+      <li>
+        {% blocktrans with handle=bluesky.handle %}Your check-ins in Anchor are read from the repository of your linked ATProto account <b>@{{ handle }}</b>. Only the check-ins in the repository of your own linked account can be imported.{% endblocktrans %}
+      </li>
+    </ol>
+  {% else %}
+    <p>
+      {% trans "Link your ATProto account on the account page first. Only the check-ins in the repository of your own linked account can be imported." %}
+    </p>
+    <p>
+      <a href="{% url 'users:info' %}" role="button" class="secondary outline">{% trans "Account" %}</a>
+    </p>
+  {% endif %}
+{% endblock %}
+{% block rules %}
+  {% trans "Each check-in becomes a check-in with its original time and text, at the place of the catalog that is near the venue and has its name, or at such a place found on OpenStreetMap." as imported %}
+  {% trans "Photos, likes and comments. Check-ins whose place is not found: when the import ends, they are listed with their venue and date, so you can add the place and import again." as skipped %}
+  {% trans "The first check-in at a place puts the place on your list of places you have been to, as a check-in on this site does." as existing %}
+  {% trans "Safe. Check-ins imported before are skipped, also when you edited them. A check-in that you deleted after an import is imported again." as again %}
+  {% include "users/_import_rules.html" %}
+{% endblock %}
+{% block form %}
+  {% if bluesky %}
+    {% url 'users:import_anchor' as action_url %}
+    {% url 'users:import_anchor_cancel' as cancel_url %}
+    {% include "users/import/_checkin_form.html" %}
+  {% endif %}
+{% endblock %}

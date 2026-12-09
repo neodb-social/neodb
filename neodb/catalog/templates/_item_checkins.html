@@ -1,0 +1,11 @@
+{% load i18n %}
+{% for checkin in own_checkins %}
+  {% include "_checkin_card.html" %}
+{% endfor %}
+{% for checkin in checkins %}
+  {% include "_checkin_card.html" %}
+{% empty %}
+  {% if not own_checkins %}
+    <div class="empty">{% trans "No check-ins yet." %}</div>
+  {% endif %}
+{% endfor %}

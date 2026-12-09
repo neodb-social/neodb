@@ -65,6 +65,28 @@ def test_acquire_falls_open_when_queue_exceeds_timeout() -> None:
     assert elapsed < 0.2, f"fall-open should be instant, took {elapsed:.3f}s"
 
 
+def test_wait_for_slot_refuses_past_its_timeout() -> None:
+    """Where acquire falls open, wait_for_slot tells the caller to skip."""
+    rl = _fresh_limiter(rate=2.0)  # interval = 0.5s
+    assert rl.wait_for_slot(timeout=5.0) is True
+    t0 = time.monotonic()
+    assert rl.wait_for_slot(timeout=0.2) is False
+    assert time.monotonic() - t0 < 0.2
+    t0 = time.monotonic()
+    assert rl.wait_for_slot(timeout=5.0) is True
+    assert 0.3 <= time.monotonic() - t0 < 0.8
+
+
+def test_wait_for_slot_paces_alone_without_redis(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rl = _fresh_limiter(rate=10.0)
+    monkeypatch.setattr(rl, "_reserve", lambda timeout: None)
+    t0 = time.monotonic()
+    assert rl.wait_for_slot(timeout=5.0) is True
+    assert 0.05 <= time.monotonic() - t0 < 0.3
+
+
 def test_async_acquire_advances_by_interval() -> None:
     rl = _fresh_limiter(rate=10.0)
 
