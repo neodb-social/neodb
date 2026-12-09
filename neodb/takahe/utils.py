@@ -1282,6 +1282,15 @@ class Takahe:
                 )
 
     @staticmethod
+    def event_post_by_uri(uri: str, viewer_pk: int) -> Post | None:
+        """The Event post known here by its id, never fetched, if the viewer
+        sees it."""
+        posts = Post.objects.filter(object_uri=uri, type="Event").exclude(
+            state__in=["deleted", "deleted_fanned_out"]
+        )
+        return Takahe.filter_posts_visible_to(posts, viewer_pk).first()
+
+    @staticmethod
     def has_rsvp(post_pk: int, identity_pk: int) -> bool:
         """Whether ``identity_pk`` has an answer standing on the event post."""
         return PostInteraction.objects.filter(

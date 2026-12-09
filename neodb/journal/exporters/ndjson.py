@@ -33,7 +33,7 @@ from journal.models import (
 )
 from journal.models.checkin import MADE_BY_CHECKIN_KEY
 from journal.models.renderers import RE_MD_IMAGE, normalize_image_src
-from takahe.models import Post
+from takahe.models import Post, PostInteraction
 from users.models import Task
 
 logger = logging.getLogger(__name__)
@@ -429,6 +429,31 @@ class NdjsonExporter(Task):
                     "metadata": log.metadata,
                     "posts": list(log.all_post_ids()),
                     "timestamp": log.timestamp,
+                }
+                f.write(json.dumps(o, default=str) + "\n")
+
+            # the answers of the member to events, here and of peers, by the
+            # id of the event
+            answers = (
+                PostInteraction.objects.filter(
+                    identity_id=user.identity.pk,
+                    type="rsvp",
+                    state__in=["new", "fanned_out"],
+                    value__in=["going", "maybe", "declined"],
+                    post__type="Event",
+                )
+                .exclude(post__state__in=["deleted", "deleted_fanned_out"])
+                .select_related("post")
+                .order_by("pk")
+            )
+            for answer in answers:
+                total += 1
+                o = {
+                    "type": "EventAnswer",
+                    "event": answer.post.object_uri,
+                    "url": answer.post.url,
+                    "answer": answer.value,
+                    "published": answer.published,
                 }
                 f.write(json.dumps(o, default=str) + "\n")
 

@@ -37,6 +37,7 @@ from journal.models import (
     ShelfType,
     Tag,
     TagMember,
+    rsvp_refusal,
 )
 from journal.models.attachment import link_attachments_to_piece
 from journal.models.checkin import MADE_BY_CHECKIN_KEY
@@ -1042,7 +1043,29 @@ class NdjsonImporter(BaseImporter):
             "Post": self.import_post,
             "Article": self.import_article,
             "Event": self.import_event,
+            "EventAnswer": self.import_event_answer,
         }
+
+    def import_event_answer(self, data: Dict[str, Any]) -> BaseImporter.ImportResult:
+        """Give again an answer to an event: only to one known here, found
+        by its id without a fetch, that the member sees and that still takes
+        the answer, and only when the member has none to it; else skipped."""
+        try:
+            uri = data.get("event")
+            answer = data.get("answer")
+            if not isinstance(uri, str) or answer not in Takahe.RSVP_ANSWERS:
+                return "skipped"
+            identity_pk = self.user.identity.pk
+            post = Takahe.event_post_by_uri(uri, identity_pk)
+            if post is None or Takahe.has_rsvp(post.pk, identity_pk):
+                return "skipped"
+            if rsvp_refusal(post, identity_pk, answer):
+                return "skipped"
+            Takahe.set_rsvp(post.pk, identity_pk, answer)
+            return "imported"
+        except Exception:
+            logger.exception("Error importing an answer to an event")
+            return "failed"
 
     def process_journal(self, file_path: str) -> None:
         """Process a NDJSON file and import all items."""
