@@ -13477,7 +13477,7 @@ msgid "Near me"
 msgstr ""
 
 #: catalog/templates/place_nearby.html:32
-msgid "Near me asks your browser for its position and puts it, rounded to about 100 m, in the address of this page. The site does not store it."
+msgid "Near me asks your browser for its position only when you press it, and rounds it to about 100 m. It goes to this site in the body of a request, never in the address of a page, and the site does not store it. The map of the places near you loads only when you press Show map, even with Always show maps ticked."
 msgstr ""
 
 #: catalog/templates/place_nearby.html:35

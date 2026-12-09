@@ -10,7 +10,7 @@ from django.urls import reverse
 from django.utils import translation
 
 from catalog.common.downloaders import get_mock_file
-from catalog.models import Place
+from catalog.models import Place, PlaceKind
 from common.models import SiteConfig
 from journal.views.checkin import PLACE_NEAR_SIZE
 from users.models import User
@@ -91,6 +91,25 @@ def test_catalog_then_photon(client, photon, isolated_cache):
     # nothing is kept that holds the position
     keys = list(getattr(cache, "_cache"))
     assert keys and not [k for k in keys if "48.8" in k or "2.34" in k]
+
+
+def test_only_places_one_goes_to(client, photon, isolated_cache):
+    cafe = _place("Cafe", 10.0005, 10)
+    for title, kind in (
+        ("Town", PlaceKind.CITY),
+        ("Quarter", PlaceKind.DISTRICT),
+        ("Land", PlaceKind.COUNTRY),
+        ("Province", PlaceKind.REGION),
+    ):
+        Place.objects.create(
+            localized_title=[{"lang": "en", "text": title}],
+            latitude=10.0009,
+            longitude=10,
+            kind=kind,
+        )
+    html = _post(client, lat="10", lon="10")
+    assert f'data-place-uuid="{cafe.uuid}"' in html
+    assert html.count("data-place-uuid") == 1
 
 
 def test_text_biases_a_search(client, photon, isolated_cache):

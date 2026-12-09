@@ -2,6 +2,7 @@ import builtins
 import logging
 import math
 import re
+from collections.abc import Iterable
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, Self
 
@@ -10,7 +11,17 @@ from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction
 from django.db.models import F, FloatField, Q, Value
 from django.db.models.expressions import CombinedExpression
-from django.db.models.functions import ASin, Cos, Least, Power, Radians, Sin, Sqrt
+from django.db.models.fields.json import KT
+from django.db.models.functions import (
+    ASin,
+    Coalesce,
+    Cos,
+    Least,
+    Power,
+    Radians,
+    Sin,
+    Sqrt,
+)
 from django.utils.translation import gettext_lazy as _
 from ninja import Field, Schema
 
@@ -66,6 +77,12 @@ class PlaceKind(models.TextChoices):
     CITY = "city", _("city")
     DISTRICT = "district", _("district")
     VENUE = "venue", _("venue")
+
+
+# kinds of places that can be near a point: never a country or a region
+NEARBY_KINDS = (PlaceKind.CITY, PlaceKind.DISTRICT, PlaceKind.VENUE)
+# what the nearby pages and "Near me" list: places one goes to
+POINT_KINDS = (PlaceKind.VENUE,)
 
 
 class PlaceType(models.TextChoices):
@@ -477,27 +494,30 @@ class Place(Item):
         )
 
     @classmethod
-    def nearby(
+    def nearby_queryset(
         cls,
         latitude: float,
         longitude: float,
-        radius_m: float = 2000,
-        limit: int = 8,
+        radius_m: float,
+        kinds: "Iterable[str]" = NEARBY_KINDS,
         exclude_pk: int | None = None,
-    ) -> list["Place"]:
-        """Live places within ``radius_m`` of a point, the nearest first, each
-        with its ``distance`` in metres, in one query.
+    ) -> "models.QuerySet[Place] | None":
+        """Live places of ``kinds`` within ``radius_m`` of a point, the nearest
+        first, each with its ``distance`` in metres; None for a bad point or
+        radius.
 
-        The radius is capped at NEARBY_RADIUS_MAX_M and the limit at
-        NEARBY_LIMIT_MAX. A box on the indexed coordinates picks the rows
-        whose distance is computed.
+        The radius is capped at NEARBY_RADIUS_MAX_M. A box on the indexed
+        coordinates picks the rows whose distance is computed. Countries and
+        regions are never near.
         """
         if coerce_coordinates(latitude, longitude) is None:
-            return []
-        if not math.isfinite(radius_m) or radius_m < 0 or limit < 1:
-            return []
+            return None
+        if not math.isfinite(radius_m) or radius_m < 0:
+            return None
+        kinds = [k for k in kinds if k in NEARBY_KINDS]
+        if not kinds:
+            return None
         radius_m = min(float(radius_m), NEARBY_RADIUS_MAX_M)
-        limit = min(int(limit), NEARBY_LIMIT_MAX)
         min_lat, max_lat, lon_ranges = nearby_box(latitude, longitude, radius_m)
         qs = cls.objects.filter(
             is_deleted=False,
@@ -511,14 +531,40 @@ class Place(Item):
             for west, east in lon_ranges:
                 in_box |= Q(longitude__gte=west, longitude__lte=east)
             qs = qs.filter(in_box)
+        # a place with no kind, or one not known, is saved as a venue
+        qs = qs.annotate(
+            _kind=Coalesce(
+                KT("metadata__kind"), Value(""), output_field=models.TextField()
+            )
+        )
+        if PlaceKind.VENUE in kinds:
+            qs = qs.exclude(_kind__in=[k for k in PlaceKind.values if k not in kinds])
+        else:
+            qs = qs.filter(_kind__in=kinds)
         if exclude_pk is not None:
             qs = qs.exclude(pk=exclude_pk)
-        qs = (
+        return (
             qs.annotate(distance=distance_expression(latitude, longitude))
             .filter(distance__lte=radius_m)
             .order_by("distance", "pk")
         )
-        return list(qs[:limit])
+
+    @classmethod
+    def nearby(
+        cls,
+        latitude: float,
+        longitude: float,
+        radius_m: float = 2000,
+        limit: int = 8,
+        exclude_pk: int | None = None,
+        kinds: "Iterable[str]" = NEARBY_KINDS,
+    ) -> list["Place"]:
+        """The first ``limit`` places of nearby_queryset, at most
+        NEARBY_LIMIT_MAX, in one query."""
+        if limit < 1:
+            return []
+        qs = cls.nearby_queryset(latitude, longitude, radius_m, kinds, exclude_pk)
+        return list(qs[: min(int(limit), NEARBY_LIMIT_MAX)]) if qs is not None else []
 
     @cached_property
     def contained_place_count(self) -> int:

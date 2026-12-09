@@ -43,7 +43,8 @@
       <a href="{{ item.osm_url }}" target="_blank" rel="noopener"><i class="fa-solid fa-map"></i> OpenStreetMap</a>
     {% endif %}
     {% if item.has_coordinates %}
-      <a href="{% url 'catalog:place_nearby' %}?lat={{ item.latitude|unlocalize }}&amp;lon={{ item.longitude|unlocalize }}"><i class="fa-solid fa-compass"></i> {% trans "Nearby" %}</a>
+      <a href="{% url 'catalog:place_nearby_of' item.uuid %}"
+         rel="nofollow"><i class="fa-solid fa-compass"></i> {% trans "Nearby" %}</a>
     {% endif %}
   </div>
   {% if item.has_osm_data %}

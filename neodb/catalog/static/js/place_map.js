@@ -1,6 +1,8 @@
 // Maps of places, drawn with MapLibre GL JS. Nothing is requested from the
 // map library, style or tile servers until the visitor presses "Show map",
-// or has ticked "Always show maps", which only this browser remembers.
+// or has ticked "Always show maps", which only this browser remembers. A map
+// marked manual, such as one of the places near the browser, waits for a
+// press in any case.
 (function () {
   if (window.neodbPlaceMap) return;
   window.neodbPlaceMap = true;
@@ -192,7 +194,7 @@
         remember(always.checked);
         if (always.checked && !box.placeMap) toggle(box);
       });
-      if (always.checked) toggle(box);
+      if (always.checked && !box.dataset.mapManual) toggle(box);
     });
   }
 
@@ -201,4 +203,13 @@
   } else {
     init();
   }
+  // maps that come in a partial
+  document.addEventListener("htmx:load", init);
+  document.addEventListener("htmx:beforeCleanupElement", (e) => {
+    const box = e.target;
+    if (box.placeMap) {
+      box.placeMap.remove();
+      box.placeMap = null;
+    }
+  });
 })();

@@ -98,9 +98,16 @@ and the response will be returned accordingly:
 `GET /api/place/nearby?lat=48.8606&lon=2.3376&radius=2000&limit=20` lists
 the places within `radius` metres (default 2000, at most 50000) of a point
 given in decimal degrees, the nearest first, at most `limit` of them
-(default 20, at most 100). Each entry is a place as `/api/place/{uuid}`
-returns it, with its `distance` from the point in metres. A missing or bad
-value is a 400. No token is needed, and the point is not stored.
+(default 20, at most 100). Countries and regions are left out. The answer is
+`{"data": [...], "has_more": false}`: each entry of `data` has the fields of
+the place schema, with `tags` always null, and its `distance` from the point
+in metres; `has_more` is true when more places are within the radius than
+`limit`. A missing or bad value is a 400. No token is needed.
+
+The point is not stored, but this call is a GET, so the point is in its
+address, and so in the access log of the web server. "Near me" on the web
+pages sends the point in the body of a POST, which the access log does not
+keep.
 
 ## Events of the user
 

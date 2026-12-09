@@ -24,8 +24,14 @@ def _get_all_url_paths():
 
 urlpatterns = [
     path("place/nearby", place_nearby, name="place_nearby"),
+    path("place/nearby/results", place_nearby_results, name="place_nearby_results"),
     re_path(
         r"^place/(?P<item_uuid>[A-Za-z0-9]{21,22})/nearby$",
+        place_nearby_of,
+        name="place_nearby_of",
+    ),
+    re_path(
+        r"^place/(?P<item_uuid>[A-Za-z0-9]{21,22})/nearby/section$",
         place_nearby_section,
         name="place_nearby_section",
     ),

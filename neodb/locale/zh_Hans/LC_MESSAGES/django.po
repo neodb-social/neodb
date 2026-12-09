@@ -13530,8 +13530,8 @@ msgid "Near me"
 msgstr "我的附近"
 
 #: catalog/templates/place_nearby.html:32
-msgid "Near me asks your browser for its position and puts it, rounded to about 100 m, in the address of this page. The site does not store it."
-msgstr "“我的附近”会向浏览器获取位置，取约 100 米的近似值放在本页地址中。本站不会保存位置。"
+msgid "Near me asks your browser for its position only when you press it, and rounds it to about 100 m. It goes to this site in the body of a request, never in the address of a page, and the site does not store it. The map of the places near you loads only when you press Show map, even with Always show maps ticked."
+msgstr "只有在你点击时，“我的附近”才会向浏览器获取位置，并取约 100 米的近似值。位置放在请求正文中发给本站，从不放在页面地址中，本站也不会保存它。附近地点的地图只在你点击“显示地图”后加载，即使勾选了“总是显示地图”也是如此。"
 
 #: catalog/templates/place_nearby.html:35
 msgid "Distance"

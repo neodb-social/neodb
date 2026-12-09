@@ -876,8 +876,9 @@ class NearbyPlaceSchema(PlaceSchema):
 
 class NearbyPlaceList(Schema):
     data: list[NearbyPlaceSchema]
-    pages: int
-    count: int
+    has_more: bool = Field(
+        description="whether more places are within the radius than `limit`"
+    )
 
 
 # declared before /place/{item_uuid}, which would take "nearby" for a uuid
@@ -898,10 +899,12 @@ def nearby_places(
     """
     Places within `radius` metres (default 2000, at most 50000) of the point
     at `lat` and `lon` in decimal degrees, the nearest first, at most `limit`
-    of them (default 20, at most 100), each with its `distance` in metres.
+    of them (default 20, at most 100), each with its `distance` in metres;
+    `has_more` tells if more are within the radius.
 
-    A missing or bad value is a 400. Deleted and merged places are left out.
-    The point is not stored.
+    A missing or bad value is a 400. Deleted and merged places, countries and
+    regions are left out. The point is not stored, but as it is in the query,
+    it is in the access log of the server.
     """
     try:
         latitude, longitude, radius_m, size = parse_nearby(
@@ -909,7 +912,10 @@ def nearby_places(
         )
     except ValueError:
         return Status(400, {"message": "Invalid parameter"})
-    places = Place.nearby(latitude, longitude, radius_m, size)
+    qs = Place.nearby_queryset(latitude, longitude, radius_m)
+    places = list(qs[: size + 1]) if qs is not None else []
+    has_more = len(places) > size
+    places = places[:size]
     if places:
         prefetch_related_objects(
             places,
@@ -918,9 +924,7 @@ def nearby_places(
             Item.external_resources_prefetch(),
         )
         Rating.attach_to_items(places)
-    return Status(
-        200, {"data": places, "pages": 1 if places else 0, "count": len(places)}
-    )
+    return Status(200, {"data": places, "has_more": has_more})
 
 
 @api.get(

@@ -7,6 +7,7 @@
        data-map-lib="{{ lib }}"
        data-map-css="{{ css }}"
        data-map-label="{{ map.label }}"
+       {% if manual %}data-map-manual="1"{% endif %}
        data-zoom-in="{% trans 'Zoom in' %}"
        data-zoom-out="{% trans 'Zoom out' %}"
        data-help-windows="{% trans 'Use Ctrl + scroll to zoom the map' %}"

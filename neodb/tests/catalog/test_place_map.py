@@ -2,7 +2,6 @@ import json
 import re
 from datetime import UTC, date, datetime
 from unittest.mock import patch
-from urllib.parse import unquote
 
 import pytest
 from django.conf import settings
@@ -18,6 +17,7 @@ from catalog.models.place_map import PlaceMap, dark_style_url
 from catalog.templatetags.place_map import distance
 from common.models import SiteConfig
 from journal.models import Checkin, Event
+from takahe.utils import Takahe
 from users.models import User
 
 pytestmark = pytest.mark.django_db(databases="__all__")
@@ -55,6 +55,10 @@ def _markers(html: str) -> list[dict]:
     data = json.loads(blocks[0])
     assert data["type"] == "FeatureCollection"
     return data["features"]
+
+
+def _nofollow(url: str, html: str) -> bool:
+    return bool(re.search(rf'href="{re.escape(url)}"\s+rel="nofollow"', html))
 
 
 def _without_map_data(html: str) -> str:
@@ -121,46 +125,87 @@ def test_distance_text(metres, text):
     assert distance(metres) == text
 
 
-class TestNearbyPage:
-    def test_without_position(self):
+RESULTS = reverse("catalog:place_nearby_results")
+
+
+def _post(data: dict, client: Client | None = None, **extra):
+    return (client or Client()).post(
+        RESULTS, data, HTTP_HOST=settings.SITE_DOMAIN, **extra
+    )
+
+
+def _of(place: Place, client: Client | None = None, **params):
+    return _get(reverse("catalog:place_nearby_of", args=[place.uuid]), client, **params)
+
+
+def _member(name: str) -> tuple[User, Client]:
+    user = User.register(email=f"{name}@example.com", username=name)
+    client = Client()
+    client.force_login(user, backend="mastodon.auth.OAuth2Backend")
+    return user, client
+
+
+class TestNearMePage:
+    def test_page(self):
         r = _get(reverse("catalog:place_nearby"))
         assert r.status_code == 200
         html = r.content.decode()
-        assert '<meta name="robots" content="noindex">' in html
-        assert "place-near-me" in html
-        assert "place-map" not in html
+        assert 'content="noindex, nofollow"' in html
+        assert f'data-url="{RESULTS}"' in html
+        assert "place-near-me-results" in html
+        assert "place-map" not in html and "dc-chips" not in html
+        assert r.get("Referrer-Policy") != "no-referrer"
+
+    def test_position_in_the_address_is_ignored(self):
+        r = _get(reverse("catalog:place_nearby"), lat="48.8574", lon="2.35")
+        assert r.status_code == 302
+        assert r["Location"] == reverse("catalog:place_nearby")
 
     def test_noindex_is_its_own(self):
         place = _place("Hall", 1, 1)
         html = _get(place.url).content.decode()
-        assert 'content="noindex"' not in html
+        assert 'content="noindex' not in html
 
     def test_results(self):
         near = _place("Near", 48.8590, 2.35)
         far = _place("Far", 48.8700, 2.35)
         out = _place("Out", 49.5, 2.35)
-        r = _get(reverse("catalog:place_nearby"), lat="48.8574", lon="2.35")
+        r = _post({"lat": "48.857", "lon": "2.35", "radius": ""})
         assert r.status_code == 200
         html = r.content.decode()
+        assert "<html" not in html
         assert html.index(near.url) < html.index(far.url)
         assert out.url not in html
-        assert "180 m" in html
-        assert 'content="noindex"' in html
-        assert r["Referrer-Policy"] == "no-referrer"
+        assert "220 m" in html
         assert [f["properties"]["url"] for f in _markers(html)] == [
             near.url,
             far.url,
         ]
-        # the radius links keep the position
-        assert "radius=5000" in html and "lat=48.8574" in html
-        r = _get(
-            reverse("catalog:place_nearby"), lat="48.8574", lon="2.35", radius="500"
-        )
+        # its map loads only on a press, and the radius buttons hold no point
+        assert 'data-map-manual="1"' in html
+        assert 'data-radius="5000"' in html
+        assert "48.857" not in _JSON_SCRIPT.sub("", html)
+        assert "lat=" not in html and 'href="#"' in html
+        r = _post({"lat": "48.857", "lon": "2.35", "radius": "500"})
         assert far.url not in r.content.decode()
 
+    def test_csrf(self):
+        client = Client(enforce_csrf_checks=True)
+        html = _get(reverse("catalog:place_nearby"), client).content.decode()
+        token = re.search(r"'X-CSRFToken'\] = '([^']+)'", html)
+        assert token
+        data = {"lat": "1", "lon": "2"}
+        assert _post(data, client).status_code == 403
+        assert _post(data, client, HTTP_X_CSRFTOKEN=token[1]).status_code == 200
+
+    def test_get_is_refused(self):
+        r = _get(RESULTS, lat="1", lon="2")
+        assert r.status_code == 405
+
     @pytest.mark.parametrize(
-        "params",
+        "data",
         [
+            {},
             {"lat": "48.8"},
             {"lon": "2.3"},
             {"lat": "x", "lon": "2"},
@@ -170,11 +215,100 @@ class TestNearbyPage:
             {"lat": "1", "lon": "2", "radius": "1e999"},
         ],
     )
-    def test_bad_input(self, params):
-        assert _get(reverse("catalog:place_nearby"), **params).status_code == 400
+    def test_bad_input(self, data):
+        assert _post(data).status_code == 400
+
+    def test_radius_cap(self):
+        _place("Near", 10.0, 10.001)
+        # about 20 km away
+        _place("Twenty", 10.18, 10.0)
+        data = {"lat": "10", "lon": "10", "radius": "50000"}
+        html = _post(data).content.decode()
+        assert "Near" in html and "Twenty" not in html
+        assert 'aria-current="true">10 km' in html and "50000" not in html
+        _user, client = _member("nearbywide")
+        html = _post(data, client).content.decode()
+        assert "Twenty" in html and 'aria-current="true">50 km' in html
+
+    def test_decimal_comma_language(self):
+        # about 1.3 km away
+        _place("Hall", 1.0117, 2.0)
+        r = Client().post(
+            f"{RESULTS}?lang=de",
+            {"lat": "1", "lon": "2"},
+            HTTP_HOST=settings.SITE_DOMAIN,
+        )
+        html = r.content.decode()
+        assert "1,3 km" in html
+        # the values that go back in a request still parse
+        for radius in re.findall(r'data-radius="([^"]*)"', html):
+            assert parse_nearby("1", "2", radius, None, 1, 1)[2] == float(radius)
+        for value in re.findall(r'data-map-[a-z-]+="([^"]*)"', html):
+            assert not re.search(r"\d,\d", value)
+        assert _markers(html)
+
+    def test_head(self):
+        assert Client().head(reverse("catalog:place_nearby")).status_code == 200
+
+
+class TestNearbyOfPlace:
+    def test_page(self):
+        here = _place("Here", 48.8574, 2.35)
+        near = _place("Near", 48.8590, 2.35)
+        far = _place("Far", 48.8700, 2.35)
+        r = _of(here)
+        assert r.status_code == 200
+        assert r.get("Referrer-Policy") != "no-referrer"
+        html = r.content.decode()
+        assert 'content="noindex, nofollow"' in html
+        assert html.index(here.url) < html.index(near.url) < html.index(far.url)
+        assert "180 m" in html
+        assert [f["properties"]["url"] for f in _markers(html)] == [
+            here.url,
+            near.url,
+            far.url,
+        ]
+        assert "data-map-manual" not in html
+        url = reverse("catalog:place_nearby_of", args=[here.uuid])
+        assert _nofollow(f"{url}?radius=5000", html)
+        assert "lat=" not in html and "place-near-me" not in html
+        assert _nofollow(reverse("catalog:place_nearby"), html)
+        assert far.url not in _of(here, radius="500").content.decode()
+
+    def test_radius_cap(self):
+        here = _place("Here", 10.0, 10.0)
+        _place("Twenty", 10.18, 10.0)
+        html = _of(here, radius="50000").content.decode()
+        assert "Twenty" not in html and "radius=50000" not in html
+        assert 'aria-current="true">10 km' in html
+        _user, client = _member("nearbyof")
+        html = _of(here, client, radius="50000").content.decode()
+        assert "Twenty" in html and 'aria-current="true">50 km' in html
+
+    def test_bad(self):
+        here = _place("Here", 1, 1)
+        assert _of(here, radius="nan").status_code == 400
+        assert _of(_place("Nowhere")).status_code == 404
+        here.is_deleted = True
+        here.save()
+        assert _of(here).status_code == 404
+
+    def test_merged(self):
+        old = _place("Old", 1, 1)
+        new = _place("New", 1, 1)
+        old.merge_to(new)
+        r = _of(old)
+        assert r.status_code == 302
+        assert r["Location"] == reverse("catalog:place_nearby_of", args=[new.uuid])
+
+    def test_head(self):
+        here = _place("Here", 1, 1)
+        url = reverse("catalog:place_nearby_of", args=[here.uuid])
+        assert Client().head(url).status_code == 200
 
     def test_events(self):
         hall = _place("Hall", 10.0, 10.0)
+        next_door = _place("Next door", 10.001, 10.0)
         elsewhere = _place("Elsewhere", 30.0, 30.0)
         Exhibition.objects.create(
             localized_title=[{"lang": "en", "text": "On now here"}],
@@ -183,8 +317,8 @@ class TestNearbyPage:
             closing_date=date(2026, 7, 1),
         )
         Exhibition.objects.create(
-            localized_title=[{"lang": "en", "text": "Next month here"}],
-            venue=hall,
+            localized_title=[{"lang": "en", "text": "Next month next door"}],
+            venue=next_door,
             opening_date=date(2026, 7, 10),
             closing_date=date(2026, 7, 20),
         )
@@ -195,63 +329,12 @@ class TestNearbyPage:
             closing_date=date(2026, 7, 1),
         )
         with patch("catalog.models.place_events.timezone.now", return_value=TODAY):
-            html = _get(
-                reverse("catalog:place_nearby"), lat="10.001", lon="10"
-            ).content.decode()
-        assert "On now here" in html and "Next month here" in html
-        assert "Far away" not in html
-        assert html.index("On now here") < html.index("Next month here")
-
-    def test_member_events(self):
-        user = User.register(email="nearby@example.com", username="nearbyhost")
-        hall = _place("Hall", 10.0, 10.0)
-        public = Event.update_local_event(
-            user.identity,
-            title="Open reading",
-            start_time=datetime(2099, 1, 1, 18, 0, tzinfo=UTC),
-            timezone="UTC",
-            place=hall,
-        )
-        Event.update_local_event(
-            user.identity,
-            title="Secret reading",
-            start_time=datetime(2099, 1, 2, 18, 0, tzinfo=UTC),
-            timezone="UTC",
-            place=hall,
-            visibility=2,
-        )
-        html = _get(reverse("catalog:place_nearby"), lat="10", lon="10").content
-        assert public.url in html.decode()
-        assert b"Secret reading" not in html
-
-    def test_decimal_comma_language(self):
-        _place("Hall", 1.001, 2.0)
-        html = _get(
-            reverse("catalog:place_nearby"), lat="1", lon="2", lang="de"
-        ).content.decode()
-        assert 'lang="de"' in html
-        # the values that Near me puts back in the address still parse
-        radius = re.search(r'data-radius="([^"]*)"', html)
-        assert radius and parse_nearby("1", "2", radius[1], None, 1, 1)[2] == 2000
-        for value in re.findall(r'data-map-[a-z-]+="([^"]*)"', html):
-            assert not re.search(r"\d,\d", value)
-        assert _markers(html)
-        place = _place("Rex", 48.8705334, 2.3476486)
-        html = _get(place.url, lang="de").content.decode()
-        link = re.search(r'place/nearby\?lat=([^&"]+)&amp;lon=([^&"]+)"', html)
-        assert link and parse_nearby(link[1], link[2], None, None, 1, 1)[:2] == (
-            48.8705334,
-            2.3476486,
-        )
-        assert re.search(r'data-map-[a-z-]+="[^"]*"', html)
-
-    def test_login_link_leaves_the_position_out(self):
-        html = _get(
-            reverse("catalog:place_nearby"), lat="48.8574", lon="2.35"
-        ).content.decode()
-        nexts = [unquote(n) for n in re.findall(r'[?&]next=([^"&]*)', html)]
-        assert "/place/nearby" in nexts
-        assert not [n for n in nexts if "48.8574" in n]
+            html = _of(hall).content.decode()
+            posted = _post({"lat": "10.001", "lon": "10"}).content.decode()
+        for text in (html, posted):
+            assert "On now here" in text and "Next month next door" in text
+            assert "Far away" not in text
+            assert text.index("On now here") < text.index("Next month next door")
 
     def test_event_lists_are_capped(self, monkeypatch):
         monkeypatch.setattr("catalog.views.place.NEARBY_EVENTS_SHOWN", 2)
@@ -264,16 +347,124 @@ class TestNearbyPage:
                 closing_date=date(2026, 7, 1 + i),
             )
         with patch("catalog.models.place_events.timezone.now", return_value=TODAY):
-            html = _get(
-                reverse("catalog:place_nearby"), lat="10", lon="10"
-            ).content.decode()
+            html = _of(hall).content.decode()
         assert "Show 0" in html and "Show 1" in html
         assert "Show 2" not in html
         assert "2 of 3 items shown." in html
 
-    def test_head(self):
-        r = Client().head(reverse("catalog:place_nearby"), {"lat": "1", "lon": "1"})
-        assert r.status_code == 200
+    def test_decimal_comma_language(self):
+        place = _place("Rex", 48.8705334, 2.3476486)
+        _place("Next door", 48.871, 2.3476486)
+        html = _get(place.url, lang="de").content.decode()
+        url = reverse("catalog:place_nearby_of", args=[place.uuid])
+        assert _nofollow(url, html)
+        html = _of(place, lang="de").content.decode()
+        assert 'lang="de"' in html
+        for value in re.findall(r'data-map-[a-z-]+="([^"]*)"', html):
+            assert not re.search(r"\d,\d", value)
+        assert _markers(html)
+
+
+class TestNearbyKinds:
+    """Countries and regions are never near; the nearby pages and Near me
+    list only the places one goes to."""
+
+    def test_area_centroid_is_not_listed(self):
+        here = _place("Here", 30.0, 30.0)
+        _place("Town centre", 30.0009, 30.0, kind=PlaceKind.CITY)
+        _place("Quarter", 30.0008, 30.0, kind=PlaceKind.DISTRICT)
+        _place("Land", 30.0007, 30.0, kind=PlaceKind.COUNTRY)
+        _place("Province", 30.0006, 30.0, kind=PlaceKind.REGION)
+        cafe = _place("Cafe", 30.0005, 30.0)
+        legacy = _place("Legacy", 30.0004, 30.0)
+        Place.objects.filter(pk=legacy.pk).update(
+            metadata={"localized_title": [{"lang": "en", "text": "Legacy"}]}
+        )
+        blank = _place("Blank", 30.0003, 30.0)
+        Place.objects.filter(pk=blank.pk).update(
+            metadata={**(blank.metadata or {}), "kind": ""}
+        )
+        areas = ("Town centre", "Quarter", "Land", "Province")
+        section = _get(
+            reverse("catalog:place_nearby_section", args=[here.uuid])
+        ).content.decode()
+        page = _of(here).content.decode()
+        posted = _post({"lat": "30", "lon": "30"}).content.decode()
+        for html in (section, page, posted):
+            assert cafe.url in html and legacy.url in html
+            assert blank.url in html
+            for name in areas:
+                assert name not in html
+        titles = [p.display_title for p in Place.nearby(30, 30, 1000, 20)]
+        assert "Town centre" in titles and "Quarter" in titles
+        assert "Land" not in titles and "Province" not in titles
+        data = Client().get("/api/place/nearby", {"lat": "30", "lon": "30"}).json()
+        titles = [p["title"] for p in data["data"]]
+        assert "Town centre" in titles and "Land" not in titles
+        assert "Province" not in titles
+
+
+class TestNearbyVisibility:
+    """Events of members on the nearby pages follow the rule of the post."""
+
+    @pytest.fixture
+    def hall(self):
+        return _place("Hall", 10.0, 10.0)
+
+    def _event(self, user: User, hall: Place, title: str, visibility: int = 0):
+        return Event.update_local_event(
+            user.identity,
+            title=title,
+            start_time=datetime(2099, 1, 1, 18, 0, tzinfo=UTC),
+            timezone="UTC",
+            place=hall,
+            visibility=visibility,
+        )
+
+    def _seen(self, hall: Place, client: Client | None = None) -> str:
+        page = _of(hall, client).content.decode()
+        posted = _post({"lat": "10", "lon": "10"}, client).content.decode()
+        assert ("Open reading" in page) == ("Open reading" in posted)
+        assert ("Friends reading" in page) == ("Friends reading" in posted)
+        return page
+
+    def test_public_and_private(self, hall):
+        host, _ = _member("nearbyhost")
+        public = self._event(host, hall, "Open reading")
+        self._event(host, hall, "Secret reading", visibility=2)
+        html = self._seen(hall)
+        assert public.url in html and "Secret reading" not in html
+
+    def test_followers_only(self, hall):
+        host, _ = _member("nearbyfriendhost")
+        self._event(host, hall, "Friends reading", visibility=1)
+        follower, follower_client = _member("nearbyfollower")
+        _stranger, stranger_client = _member("nearbystranger")
+        Takahe.follow(follower.identity.pk, host.identity.pk, True)
+        assert "Friends reading" in self._seen(hall, follower_client)
+        assert "Friends reading" not in self._seen(hall, stranger_client)
+        assert "Friends reading" not in self._seen(hall)
+
+    @pytest.mark.parametrize("viewer_blocks", [True, False])
+    def test_blocked(self, hall, viewer_blocks):
+        host, _ = _member("nearbyblockhost")
+        self._event(host, hall, "Open reading")
+        viewer, client = _member("nearbyblockviewer")
+        if viewer_blocks:
+            Takahe.block(viewer.identity.pk, host.identity.pk)
+        else:
+            Takahe.block(host.identity.pk, viewer.identity.pk)
+        assert "Open reading" not in self._seen(hall, client)
+        assert "Open reading" in self._seen(hall)
+
+    def test_not_viewable_by_guests(self, hall):
+        host, _ = _member("nearbyshyhost")
+        self._event(host, hall, "Open reading")
+        host.identity.anonymous_viewable = False
+        host.identity.save()
+        assert "Open reading" not in self._seen(hall)
+        _viewer, client = _member("nearbyshyviewer")
+        assert "Open reading" in self._seen(hall, client)
 
 
 class TestNearbySection:
@@ -284,16 +475,19 @@ class TestNearbySection:
         _place("Away", 20.1, 20.0)
         url = reverse("catalog:place_nearby_section", args=[here.uuid])
         html = _get(url).content.decode()
-        assert here.url not in html
+        assert f'href="{here.url}"' not in html
         assert html.count("<li>") == 8
         assert "P0" in html and "P8" not in html and "Away" not in html
-        assert "lat=20&amp;lon=20" in html or "lat=20&lon=20" in html
+        more = reverse("catalog:place_nearby_of", args=[here.uuid])
+        assert _nofollow(more, html)
+        assert "lat=" not in html
 
     def test_place_page(self):
         here = _place("Here", 20.0, 20.0)
         html = _get(here.url).content.decode()
         assert reverse("catalog:place_nearby_section", args=[here.uuid]) in html
-        assert f"{reverse('catalog:place_nearby')}?lat=20" in html
+        url = reverse("catalog:place_nearby_of", args=[here.uuid])
+        assert _nofollow(url, html)
         bare = _place("Nowhere")
         html = _get(bare.url).content.decode()
         assert "/nearby" not in html
@@ -317,15 +511,25 @@ class TestNearbyApi:
         r = Client().get(self.URL, {"lat": "48.8574", "lon": "2.35"})
         assert r.status_code == 200, r.content
         data = r.json()
-        assert data["count"] == 2 and data["pages"] == 1
+        assert set(data) == {"data", "has_more"}
+        assert len(data["data"]) == 2 and data["has_more"] is False
         first = data["data"][0]
         assert first["uuid"] == near.uuid
         assert first["distance"] == 178
         assert first["latitude"] == 48.859 and first["kind"] == "venue"
         r = Client().get(self.URL, {"lat": "48.8574", "lon": "2.35", "limit": "1"})
-        assert r.json()["count"] == 1
+        assert len(r.json()["data"]) == 1 and r.json()["has_more"] is True
+        r = Client().get(self.URL, {"lat": "48.8574", "lon": "2.35", "limit": "2"})
+        assert r.json()["has_more"] is False
         r = Client().get(self.URL, {"lat": "48.8574", "lon": "2.35", "radius": "100"})
-        assert r.json() == {"data": [], "pages": 0, "count": 0}
+        assert r.json() == {"data": [], "has_more": False}
+
+    def test_has_more_at_the_cap(self):
+        for i in range(101):
+            _place(f"P{i}", 7 + i * 0.0001, 7)
+        r = Client().get(self.URL, {"lat": "7", "lon": "7", "limit": "500"})
+        data = r.json()
+        assert len(data["data"]) == 100 and data["has_more"] is True
 
     def test_route_is_not_an_item(self):
         r = Client().get(self.URL)
@@ -367,7 +571,7 @@ class TestNearbyApi:
             _place(f"P{i}", 5 + i * 0.001, 5, within=city)
         with CaptureQueriesContext(connection) as many:
             r = Client().get(self.URL, {"lat": "5", "lon": "5"})
-        assert r.json()["count"] == 9
+        assert len(r.json()["data"]) == 9
         assert r.json()["data"][0]["within"]["title"] == "City"
         assert len(many.captured_queries) == len(few.captured_queries)
 
@@ -472,9 +676,7 @@ class TestPlaceMap:
         html = _get(venue.url).content.decode()
         assert "place-map" not in html
         assert "openfreemap" not in html
-        html = _get(
-            reverse("catalog:place_nearby"), lat="10.5", lon="20.25"
-        ).content.decode()
+        html = _post({"lat": "10.5", "lon": "20.25"}).content.decode()
         assert "Hall" in html and "place-map" not in html
 
     def test_dark_style(self):

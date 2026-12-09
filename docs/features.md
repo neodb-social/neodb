@@ -29,8 +29,9 @@ NeoDB has various features, and you may imagine it as a mix of Mastodon, Goodrea
   - places from OpenStreetMap and Wikidata, from countries down to venues, with the exhibitions, shows and events held there
   - check in at a place, or tell where you saw an item when you mark or review it
   - a map on place, event and check-in pages; it loads only when you press "Show map", or on every page once you tick "Always show maps", which only your browser remembers
-  - the places near a place on its page, and a nearby page with the places, the exhibitions on now and the events to come around a point
-  - "Near me" on the nearby page and in the "Where" field asks your browser for your position only when you press it, and rounds it in the browser to 3 decimals (about 100 m). The nearby page puts it in the address of the page; the site does not store it or log it beyond the normal access log of its web server. In the "Where" field it is sent in the request body and not stored, and the site sends it, rounded to 2 decimals (about 1 km), to the Photon server it uses to find OpenStreetMap places
+  - the places near a place on its page, and a nearby page for each place with the places, the exhibitions on now and the events to come around it; cities, districts, regions and countries are not listed as near
+  - "Near me" on the nearby page and in the "Where" field asks your browser for your position only when you press it, and rounds it in the browser to 3 decimals (about 100 m). It goes to the site in the body of a POST request, never in the address of a page, so it is not in the access log of the web server or in the browser history, and the site does not store it. The map of the places near you loads only when you press "Show map", even with "Always show maps" ticked. In the "Where" field, the site sends the position, rounded to 2 decimals (about 1 km), to the Photon server it uses to find OpenStreetMap places
+  - the API call for places near a point (`/api/place/nearby`) is a GET, so the point it is given is in the access log of the web server
 
 
 ## Personal collections

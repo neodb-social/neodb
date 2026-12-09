@@ -26,7 +26,7 @@ from django.views.decorators.vary import vary_on_headers
 from catalog.common.downloaders import short_requests
 from catalog.common.sites import SiteManager
 from catalog.models import Item, ItemCategory, Place
-from catalog.models.place import NEARBY_LIMIT_MAX, parse_nearby
+from catalog.models.place import NEARBY_LIMIT_MAX, POINT_KINDS, parse_nearby
 from catalog.models.place_map import PlaceMap
 from catalog.search import get_fetch_lock, release_fetch_lock, suggest_items
 from catalog.templatetags.place_map import distance
@@ -317,7 +317,11 @@ def place_near(request: AuthedHttpRequest) -> HttpResponse:
     lat, lon = round(lat, 3), round(lon, 3)
     q = request.POST.get("q", "").strip()[:PLACE_QUERY_MAX]
     nearest = Place.nearby(
-        lat, lon, PLACE_NEAR_RADIUS_M, NEARBY_LIMIT_MAX if q else PLACE_NEAR_SIZE
+        lat,
+        lon,
+        PLACE_NEAR_RADIUS_M,
+        NEARBY_LIMIT_MAX if q else PLACE_NEAR_SIZE,
+        kinds=POINT_KINDS,
     )
     if q:
         nearest = [p for p in nearest if q.casefold() in p.display_title.casefold()]
