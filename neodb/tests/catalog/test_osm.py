@@ -21,6 +21,7 @@ from catalog.models import (
 )
 from catalog.sites.osm import (
     OpenStreetMap,
+    PhotonPlace,
     classify,
     localized_names,
     nominatim_address,
@@ -28,6 +29,7 @@ from catalog.sites.osm import (
 from catalog.search import ExternalSearchResultItem, ExternalSources
 from catalog.sites import FediverseInstance
 from common.models import SiteConfig
+from common.sentry import before_breadcrumb
 
 _TEST_DATA = Path(__file__).parent.parent.parent / "test_data"
 
@@ -371,3 +373,119 @@ class TestOSMSearch:
         requests = self._patch(monkeypatch, status=500)
         assert asyncio.run(OpenStreetMap.search_task("Louvre", 1, "place", 5)) == []
         assert len(requests) == 1
+
+
+_VENUES = {
+    "type": "FeatureCollection",
+    "features": [
+        {
+            "type": "Feature",
+            "geometry": {"type": "Point", "coordinates": [2.3376, 48.8606]},
+            "properties": {
+                "osm_type": "N",
+                "osm_id": 123,
+                "name": "Café Test",
+                "osm_key": "amenity",
+                "osm_value": "cafe",
+            },
+        },
+        {
+            "geometry": {"coordinates": [2.35, 48.85]},
+            "properties": {
+                "osm_type": "R",
+                "osm_id": 7,
+                "name": "Paris",
+                "osm_key": "place",
+                "osm_value": "city",
+            },
+        },
+        {
+            "geometry": {"coordinates": [2.3]},
+            "properties": {"osm_type": "N", "osm_id": 8, "name": "No point"},
+        },
+        {
+            "geometry": {"coordinates": [2.3, 48.8]},
+            "properties": {"osm_type": "X", "osm_id": 9, "name": "Bad type"},
+        },
+        {
+            "geometry": {"coordinates": [2.3, 48.8]},
+            "properties": {"osm_type": "N", "osm_id": 10},
+        },
+        "not a feature",
+    ],
+}
+
+
+class TestPhotonVenueSearch:
+    def _patch(self, monkeypatch, body, status: int = 200) -> list[str]:
+        requests: list[str] = []
+
+        def get(self, url, **kwargs):
+            requests.append(url)
+            return httpx.Response(status, request=httpx.Request("GET", url), json=body)
+
+        monkeypatch.setattr(httpx.Client, "get", get)
+        return requests
+
+    def test_venue_search(self, monkeypatch):
+        requests = self._patch(monkeypatch, _VENUES)
+        with translation.override("en"):
+            places = OpenStreetMap.venue_search("Café Test", 48.860649, 2.337644, 10)
+        # the point goes out rounded to 3 decimals
+        assert requests == [
+            "https://photon.komoot.io/api?q=Caf%C3%A9+Test&lat=48.861&lon=2.338"
+            "&limit=10&lang=en"
+            "&osm_tag=%21highway&osm_tag=%21railway&osm_tag=%21public_transport"
+        ]
+        assert "48.8606" not in requests[0] and "2.3376" not in requests[0]
+        assert places == [
+            PhotonPlace(
+                "https://www.openstreetmap.org/node/123",
+                "Café Test",
+                48.8606,
+                2.3376,
+                PlaceKind.VENUE,
+            ),
+            PhotonPlace(
+                "https://www.openstreetmap.org/relation/7",
+                "Paris",
+                48.85,
+                2.35,
+                PlaceKind.CITY,
+            ),
+        ]
+
+    def test_venue_search_language(self, monkeypatch):
+        requests = self._patch(monkeypatch, _VENUES)
+        with translation.override("zh-hans"):
+            OpenStreetMap.venue_search("Café Test", 48.86, 2.33)
+        assert "lang=" not in requests[0]
+
+    @pytest.mark.parametrize(
+        "status,body",
+        [(500, {}), (404, _VENUES), (200, {"features": "x"}), (200, [1])],
+    )
+    def test_venue_search_failure_raises(self, monkeypatch, status, body):
+        self._patch(monkeypatch, body, status)
+        with pytest.raises(Exception):
+            OpenStreetMap.venue_search("Café Test", 48.86, 2.33)
+
+    def test_venue_search_off(self, monkeypatch, system_options):
+        requests = self._patch(monkeypatch, _VENUES)
+        system_options.photon_url = ""
+        with pytest.raises(ValueError):
+            OpenStreetMap.venue_search("Café Test", 48.86, 2.33)
+        assert requests == []
+
+    def test_venue_search_breadcrumb_keeps_no_venue(self):
+        url = OpenStreetMap.venue_url(
+            "https://photon.komoot.io", "Secret Café", 48.8606, 2.3376, 10
+        )
+        query = url.split("?", 1)[1]
+        crumb = before_breadcrumb(
+            {"type": "http", "data": {"url": url, "http.query": query}}, {}
+        )
+        assert crumb["data"] == {
+            "url": "https://photon.komoot.io/api",
+            "http.query": "",
+        }

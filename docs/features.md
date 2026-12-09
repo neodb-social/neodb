@@ -39,7 +39,7 @@ Check-ins from Foursquare Swarm and from Anchor can be imported on the data page
 
   - a place of the catalog within 75 m of the venue whose name matches, else
   - a place that the Photon server of the site finds near the venue by its name, within 150 m and with a matching name; it is added to the catalog from OpenStreetMap, as when you pick a place in the "Where" field
-  - names match when they are the same after case, accents, punctuation, spaces, a leading "the" and company suffixes such as "Inc" or "Ltd" are taken away; a name in brackets, as in "Tokyo Station (東京駅)", also matches
+  - names match when they are the same after case, accents, punctuation, spaces, a leading "the" and company suffixes such as "Inc" or "Ltd" are taken away; the name without the words in brackets also matches, and so do words in brackets in another script, as in "Tokyo Station (東京駅)"
   - a visit whose place is not found is not imported; when the import ends, the page lists these venues with their dates and positions, so you can add the places and import again
   - photos, likes, comments, tips and lists are not imported
 

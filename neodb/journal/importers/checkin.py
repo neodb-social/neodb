@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING, Any
 from django.core.cache import cache
 from django.db import transaction
 from django.db.models import Q
+from django.utils.translation import get_language
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
 
@@ -131,21 +132,38 @@ def _key_of(text: str) -> str:
     return "".join(words)
 
 
+def _scripts(text: str) -> set[str]:
+    """The scripts of the letters of a text, as LATIN, CJK or KATAKANA."""
+    return {
+        unicodedata.name(ch, "?").split(" ")[0]
+        for ch in text
+        if unicodedata.category(ch).startswith("L")
+    }
+
+
 def name_keys(name: str | None) -> set[str]:
     """The keys a name matches by.
 
     The rule: Unicode NFKC, case folded, "&" read as "and"; marks dropped
     from Latin letters; punctuation, symbols and spaces dropped; a leading
     "the" and trailing company suffixes (Inc, Ltd, LLC, Co, Corp, GmbH, AG,
-    SA, SRL, BV, PLC, KK) dropped. A name gives a key for all of it, one for
-    it without the words in brackets, and one for each word in brackets, as
-    "Tokyo Station (東京駅)" names the same place as "東京駅". A key shorter
-    than two characters is not used.
+    SA, SRL, BV, PLC, KK) dropped. A name gives a key for all of it and one
+    for it without the words in brackets. Words in brackets in another
+    script than the rest give a key too, as "Tokyo Station (東京駅)" names
+    the same place as "東京駅"; in the same script they tell where, as in
+    "Starbucks (Terminal 2)", and give none. A key shorter than two
+    characters is not used.
     """
     if not name:
         return set()
     text = unicodedata.normalize("NFKC", name).casefold().replace("&", " and ")
-    variants = [text, _BRACKETS.sub(" ", text), *_BRACKETS.findall(text)]
+    outer = _BRACKETS.sub(" ", text)
+    variants = [text, outer]
+    outer_scripts = _scripts(outer)
+    for inner in _BRACKETS.findall(text):
+        inner_scripts = _scripts(inner)
+        if inner_scripts and outer_scripts and not inner_scripts & outer_scripts:
+            variants.append(inner)
     return {key for v in variants if len(key := _key_of(v)) >= _MIN_KEY}
 
 
@@ -333,7 +351,9 @@ class PlaceResolver:
     @staticmethod
     def _cache_key(venue: Venue) -> str:
         assert venue.latitude is not None and venue.longitude is not None
-        seed = f"{venue.name}|{venue.latitude:.3f}|{venue.longitude:.3f}"
+        # Photon names its results in the language asked for
+        lang = (get_language() or "").split("-")[0]
+        seed = f"{lang}|{venue.name}|{venue.latitude:.3f}|{venue.longitude:.3f}"
         return "checkin_import:photon:" + hashlib.sha256(seed.encode()).hexdigest()
 
     def _search(self, venue: Venue) -> Resolution:

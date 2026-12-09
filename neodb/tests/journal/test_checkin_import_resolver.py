@@ -140,6 +140,7 @@ def _venue(
         ("Acme Coffee Co.", "ACME COFFEE"),
         ("Tokyo Station (東京駅)", "東京駅"),
         ("Tokyo Station (東京駅)", "Tokyo Station"),
+        ("Starbucks (Terminal 2)", "Starbucks"),
         ("ｃａｆé", "CAFE"),
     ],
 )
@@ -156,6 +157,8 @@ def test_names_match(a, b):
         ("A", "A"),
         ("", ""),
         ("Park", "Park Hyatt"),
+        ("Starbucks (Terminal 2)", "Terminal 2"),
+        ("星巴克 (国贸店)", "国贸店"),
     ],
 )
 def test_names_differ(a, b):
@@ -163,10 +166,11 @@ def test_names_differ(a, b):
 
 
 def test_name_keys_rule():
-    assert name_keys("The Café (Ünïcode) Ltd.") == {
-        "cafeunicode",
-        "cafe",
-        "unicode",
+    assert name_keys("The Café (Ünïcode) Ltd.") == {"cafeunicode", "cafe"}
+    assert name_keys("スターバックス (Starbucks)") == {
+        "スターバックスstarbucks",
+        "スターバックス",
+        "starbucks",
     }
     assert name_keys(None) == set()
 
