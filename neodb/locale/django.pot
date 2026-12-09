@@ -13311,3 +13311,103 @@ msgid "And %(counter)s more."
 msgid_plural "And %(counter)s more."
 msgstr[0] ""
 msgstr[1] ""
+
+#: journal/templates/my_events.html:79
+msgid "A private link that calendar apps can subscribe to: your events and those you are going to. Keep it to yourself; anyone with it sees these events."
+msgstr ""
+
+#: journal/templates/my_events.html:22
+msgid "Create an event"
+msgstr ""
+
+#: journal/templates/my_events.html:101
+msgid "Get calendar link"
+msgstr ""
+
+#: journal/forms.py:323
+msgid "Invite people"
+msgstr ""
+
+#: journal/templates/event.html:92
+msgid "Invited"
+msgstr ""
+
+#: social/views.py:52
+msgid "It is cancelled."
+msgstr ""
+
+#: social/views.py:53
+msgid "It is no longer cancelled."
+msgstr ""
+
+#: common/templates/_header.html:152 journal/templates/my_events.html:11
+#: journal/templates/my_events.html:19 journal/templates/my_events.html:28
+msgid "My events"
+msgstr ""
+
+#: journal/forms.py:374
+#, python-format
+msgid "No one found for %(handles)s"
+msgstr ""
+
+#: journal/forms.py:358
+#, python-format
+msgid "Not a handle: %(handle)s"
+msgstr ""
+
+#: journal/templates/my_events.html:96
+msgid "Reset link"
+msgstr ""
+
+#: journal/templates/my_events.html:90
+msgid "Reset the link? The old one stops working."
+msgstr ""
+
+#: journal/forms.py:330
+msgid "The event is sent to them and they are notified, unless the event is private"
+msgstr ""
+
+#: social/views.py:56
+msgid "The online link changed."
+msgstr ""
+
+#: social/views.py:55
+msgid "The place changed."
+msgstr ""
+
+#: social/views.py:54
+msgid "The time changed."
+msgstr ""
+
+#: journal/forms.py:365
+#, python-format
+msgid "You can invite at most %(limit)d person."
+msgid_plural "You can invite at most %(limit)d people."
+msgstr[0] ""
+msgstr[1] ""
+
+#: journal/templates/my_events.html:55
+msgid "You organize"
+msgstr ""
+
+#: social/templates/event/event_updated.html:2
+msgid "changed an event you responded to"
+msgstr ""
+
+#: social/templates/event/invited.html:2
+msgid "invited you to an event"
+msgstr ""
+
+#: social/templates/event/rsvp.html:7
+#, python-format
+msgid "is going to your event <a href=\"%(event_url)s\">%(event_title)s</a>"
+msgstr ""
+
+#: social/templates/event/rsvp.html:5
+#, python-format
+msgid "may go to your event <a href=\"%(event_url)s\">%(event_title)s</a>"
+msgstr ""
+
+#: social/templates/event/event_reminder.html:2
+msgid "organizes an event you responded to, which starts within a day"
+msgstr ""

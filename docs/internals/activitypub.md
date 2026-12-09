@@ -336,8 +336,22 @@ FEP-8a8e describes:
   turns answers off sends `external` with the event page in
   `externalParticipationUrl`. These two terms and `isOnline` have the IRIs of
   the Mobilizon context.
-- `tag` has `Hashtag` entries only. The catalog item that the event is about is
+- `tag` has `Hashtag` entries, and a `Mention` of each person the organizer
+  invites, who is also in `cc`. The catalog item that the event is about is
   in [`relatedItem`](../ns.md#relatedItem).
+
+An invitation is such a mention: the event goes to each invited person, who
+can then answer it even when it is followers-only and they do not follow the
+organizer. A mention in a public event is seen by all who see the event. A
+private event mentions no one, so its invited people are kept but not sent
+the event. NeoDB keeps at most 50 invited people for an event, and drops the
+people that the organizer blocks or who block the organizer.
+
+The actor of a member has an `upcomingEvents` collection (FEP-8a8e): an
+`OrderedCollection` of the public events of the member that are not over,
+the soonest first, at most 50, each as the `Event` object of its post. It is
+empty for a member who keeps out of search engines, or whose account is
+limited.
 
 NeoDB keeps an event from another server as a post. When the `id` or `url` of
 its `location` is a place page of NeoDB or an OpenStreetMap URL, it also lists
@@ -387,6 +401,21 @@ To an event from another server, a member here answers as the event asks:
 
 Each answer goes to the organizer only, never to followers. Members who answer
 going or maybe to a public or unlisted event get its updates and its deletion.
+
+Members here who answered going or maybe are told when an event is cancelled
+or no longer cancelled, or when its time, place or online link changes, by
+an `Update` from a peer or by an edit here; a change of the text only tells
+no one. They are also reminded within a day before an event starts. These
+notifications stay in NeoDB: the Mastodon API does not list them.
+
+## Location of a note
+
+A `Note` from another server that is not a NeoDB piece can have a
+`location`, as Pixelfed sends. NeoDB keeps the type, `id`, `url` and plain
+text `name` of at most 3 locations, and nothing else of them. When the `id`
+or `url` names a place of the catalog the same way as the location of an
+event does, the post shows a link to that place; else it shows the name.
+NeoDB never fetches a location and makes no place of it.
 
 A change of the visibility of a local event replaces its post. Answers of
 members here who still see the event move to the new post, with nothing sent;

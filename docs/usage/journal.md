@@ -26,6 +26,10 @@ The journal index holds the searchable marks, reviews, notes, collections, artic
   - Use `--dry-run` to preview, `--owner` to sync only some identities, `--remote` to sync remote pieces and identities instead of local ones
   - Example: `neodb-manage journal idx-sync --dry-run`
 
+### Event reminders
+
+The `EventReminder` cron job runs every 15 minutes. It tells each member who answered going or maybe to an event, here or on another server, that the event starts within a day, once for each start time: a new start time gives a new reminder. It skips cancelled events. To disable it, add `EventReminder` to `NEODB_DISABLE_CRON_JOBS`.
+
 ### Automatic index catch-up
 
 The `JournalIndexCatchup` cron job runs every hour at 40 minutes past the hour, half an hour after the catalog job, and does what `idx-catchup` does for the pieces edited since its last good run. It works like the [catalog index catch-up](catalog.md#automatic-index-catch-up): it starts where the last run stopped, records its progress only after a batch whose writes Typesense took, skips a piece whose doc cannot be built, writes at most 10,000 pieces of each kind per run, and looks back at most 7 days. When a comment is part of a mark, it also refreshes the mark. It skips the pieces of deactivated identities, whose docs `idx-sync` purges. To disable it, add `JournalIndexCatchup` to `NEODB_DISABLE_CRON_JOBS`.

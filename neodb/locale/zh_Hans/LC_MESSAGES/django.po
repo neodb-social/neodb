@@ -13366,3 +13366,102 @@ msgstr[0] "%(counter)s 人可能参加"
 msgid "And %(counter)s more."
 msgid_plural "And %(counter)s more."
 msgstr[0] "还有 %(counter)s 人。"
+
+#: journal/templates/my_events.html:79
+msgid "A private link that calendar apps can subscribe to: your events and those you are going to. Keep it to yourself; anyone with it sees these events."
+msgstr "可供日历应用订阅的私密链接：包含你组织的活动和你将参加的活动。请勿分享，任何持有此链接的人都能看到这些活动。"
+
+#: journal/templates/my_events.html:22
+msgid "Create an event"
+msgstr "创建活动"
+
+#: journal/templates/my_events.html:101
+msgid "Get calendar link"
+msgstr "获取日历链接"
+
+#: journal/forms.py:323
+msgid "Invite people"
+msgstr "邀请他人"
+
+#: journal/templates/event.html:92
+msgid "Invited"
+msgstr "已邀请"
+
+#: social/views.py:52
+msgid "It is cancelled."
+msgstr "活动已取消。"
+
+#: social/views.py:53
+msgid "It is no longer cancelled."
+msgstr "活动已恢复。"
+
+#: common/templates/_header.html:152 journal/templates/my_events.html:11
+#: journal/templates/my_events.html:19 journal/templates/my_events.html:28
+msgid "My events"
+msgstr "我的活动"
+
+#: journal/forms.py:374
+#, python-format
+msgid "No one found for %(handles)s"
+msgstr "未找到 %(handles)s"
+
+#: journal/forms.py:358
+#, python-format
+msgid "Not a handle: %(handle)s"
+msgstr "不是有效的用户名：%(handle)s"
+
+#: journal/templates/my_events.html:96
+msgid "Reset link"
+msgstr "重置链接"
+
+#: journal/templates/my_events.html:90
+msgid "Reset the link? The old one stops working."
+msgstr "确定重置链接吗？旧链接将失效。"
+
+#: journal/forms.py:330
+msgid "The event is sent to them and they are notified, unless the event is private"
+msgstr "活动会发送给他们并通知他们，私密活动除外"
+
+#: social/views.py:56
+msgid "The online link changed."
+msgstr "线上链接已变更。"
+
+#: social/views.py:55
+msgid "The place changed."
+msgstr "地点已变更。"
+
+#: social/views.py:54
+msgid "The time changed."
+msgstr "时间已变更。"
+
+#: journal/forms.py:365
+#, python-format
+msgid "You can invite at most %(limit)d person."
+msgid_plural "You can invite at most %(limit)d people."
+msgstr[0] "最多可邀请 %(limit)d 人。"
+
+#: journal/templates/my_events.html:55
+msgid "You organize"
+msgstr "由你组织"
+
+#: social/templates/event/event_updated.html:2
+msgid "changed an event you responded to"
+msgstr "更改了你回应过的活动"
+
+#: social/templates/event/invited.html:2
+msgid "invited you to an event"
+msgstr "邀请你参加活动"
+
+#: social/templates/event/rsvp.html:7
+#, python-format
+msgid "is going to your event <a href=\"%(event_url)s\">%(event_title)s</a>"
+msgstr "将参加你的活动 <a href=\"%(event_url)s\">%(event_title)s</a>"
+
+#: social/templates/event/rsvp.html:5
+#, python-format
+msgid "may go to your event <a href=\"%(event_url)s\">%(event_title)s</a>"
+msgstr "可能参加你的活动 <a href=\"%(event_url)s\">%(event_title)s</a>"
+
+#: social/templates/event/event_reminder.html:2
+msgid "organizes an event you responded to, which starts within a day"
+msgstr "组织的、你回应过的活动将在一天内开始"

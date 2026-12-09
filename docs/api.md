@@ -93,6 +93,21 @@ and the response will be returned accordingly:
 `url` is relative to the site; `external_acct` is deprecated in favour of
 `external_accounts`.
 
+## Events of the user
+
+`GET /api/me/event/attending` lists the events that the user organizes, of
+every visibility, and those the user answered going or maybe to, here and on
+other servers. It gives the events that are not over, the soonest first;
+with `past=true`, those that are over, the latest first. Each entry has
+`my_rsvp` (`going`, `maybe`, or null for an event the user organizes) and
+`uuid`, which is null for an event of another server that is not kept as a
+piece here. An event the user can no longer see, or whose organizer declined
+the answer, is left out.
+
+The same events are in a private calendar feed (iCalendar) at
+`/calendar/<token>.ics`. The user gets the link, and makes a new one in place
+of the old, on the My events page; the API does not give it.
+
 ## Webhooks
 
 An application can register one webhook URL per user it is authorized by,
