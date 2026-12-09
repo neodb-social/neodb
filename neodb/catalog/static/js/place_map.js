@@ -56,8 +56,10 @@
   function markerElement(props) {
     const el = document.createElement(props.url ? "a" : "span");
     el.className = "place-map-marker";
+    // with no role of its own, MapLibre gives the marker the role of a button
     if (props.url) {
       el.href = props.url;
+      el.setAttribute("role", "link");
     } else {
       el.setAttribute("role", "img");
     }

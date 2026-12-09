@@ -14,6 +14,7 @@ from django.urls import reverse
 from catalog.models import Exhibition, Place, PlaceKind
 from catalog.models.place import parse_nearby
 from catalog.models.place_map import PlaceMap, dark_style_url
+from catalog.templatetags.place_map import distance
 from common.models import SiteConfig
 from journal.models import Checkin, Event
 from users.models import User
@@ -98,6 +99,25 @@ class TestParseNearby:
     def test_bad(self, lat, lon, radius, limit):
         with pytest.raises(ValueError):
             parse_nearby(lat, lon, radius, limit, 2000, 20)
+
+
+@pytest.mark.parametrize(
+    "metres,text",
+    [
+        (0, "0 m"),
+        (177.9, "180 m"),
+        (994, "990 m"),
+        (996, "1 km"),
+        (1250, "1.2 km"),
+        (1260, "1.3 km"),
+        (3960, "4 km"),
+        (9960, "10 km"),
+        (12_600, "13 km"),
+        (50_000, "50 km"),
+    ],
+)
+def test_distance_text(metres, text):
+    assert distance(metres) == text
 
 
 class TestNearbyPage:

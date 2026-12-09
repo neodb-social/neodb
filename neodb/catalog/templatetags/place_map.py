@@ -37,5 +37,6 @@ def distance(metres: float | None) -> str:
     if metres < 995:
         return f"{round(metres / 10) * 10} m"
     km = metres / 1000
-    whole = km >= 10 or round(km, 1).is_integer()
-    return f"{number_format(km, 0 if whole else 1)} km"
+    digits = 0 if km >= 10 or round(km, 1).is_integer() else 1
+    # number_format cuts off the digits past decimal_pos, so round first
+    return f"{number_format(round(km, digits), digits)} km"
