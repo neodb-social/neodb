@@ -8,6 +8,7 @@ from activities.models import Post
 from activities.services import TimelineService
 from core import sentry
 from core.decorators import cache_page
+from core.event_time import read_event_times
 from core.json import clean_json
 from core.ld import GENERIC_AS_TYPES, canonicalise, get_str_or_id, parse_ld_date
 from core.signatures import (
@@ -18,7 +19,13 @@ from core.signatures import (
 )
 from core.views import StaticContentView
 from django.conf import settings
-from django.http import Http404, HttpResponse, HttpResponseBadRequest, JsonResponse
+from django.http import (
+    Http404,
+    HttpRequest,
+    HttpResponse,
+    HttpResponseBadRequest,
+    JsonResponse,
+)
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.decorators import method_decorator
@@ -702,6 +709,67 @@ class FeaturedCollection(FederatedView):
                 {
                     "type": "OrderedCollection",
                     "id": self.identity.actor_uri + "collections/featured/",
+                    "totalItems": len(posts),
+                    "orderedItems": [
+                        post.to_ap(replies_uris=replies.get(post.object_uri, []))
+                        for post in posts
+                    ],
+                }
+            ),
+            content_type="application/activity+json",
+        )
+
+
+class UpcomingEvents(FederatedView):
+    """
+    The public events of an identity that are not over, the soonest first
+    (FEP-8a8e upcomingEvents). Empty for one who keeps out of search, as
+    NeoDB keeps such a member's pages from those signed out, or whose
+    account is limited.
+    """
+
+    # the newest event posts read, and the events listed
+    READ = 500
+    LIMIT = 50
+
+    def get(self, request: HttpRequest, handle: str) -> JsonResponse:
+        self.identity = by_handle_or_404(request, handle, local=False, fetch=False)
+        if not self.identity.local or self.identity.deleted:
+            raise Http404("Not a local identity")
+        posts: list[Post] = []
+        if self.identity.indexable and not self.identity.limited:
+            now = timezone.now()
+            starts: list[tuple[datetime.datetime, int]] = []
+            for pk, type_data in (
+                self.identity.posts.not_hidden()
+                .filter(
+                    local=True,
+                    type=Post.Types.event,
+                    visibility=Post.Visibilities.public,
+                    in_reply_to__isnull=True,
+                )
+                .order_by("-id")
+                .values_list("pk", "type_data")[: self.READ]
+            ):
+                obj = type_data.get("object") if isinstance(type_data, dict) else None
+                times = read_event_times(obj) if isinstance(obj, dict) else None
+                if times is not None and times.over_at > now:
+                    starts.append((times.start, pk))
+            starts.sort(key=lambda s: (s[0].astimezone(datetime.UTC), s[1]))
+            pks = [pk for _, pk in starts[: self.LIMIT]]
+            found = {
+                post.pk: post
+                for post in Post.objects.filter(pk__in=pks)
+                .select_related("author", "author__domain")
+                .prefetch_related("mentions", "emojis", "attachments")
+            }
+            posts = [found[pk] for pk in pks if pk in found]
+        replies = Post.public_replies_uris(posts)
+        return JsonResponse(
+            canonicalise(
+                {
+                    "type": "OrderedCollection",
+                    "id": self.identity.upcoming_events_uri,
                     "totalItems": len(posts),
                     "orderedItems": [
                         post.to_ap(replies_uris=replies.get(post.object_uri, []))

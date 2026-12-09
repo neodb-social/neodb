@@ -29,7 +29,8 @@ from .atproto import (
     format_datetime,
 )
 from .attachment import link_attachments_to_piece
-from .common import Content
+from .checkin import UNCHANGED, Checkin, PlaceChange
+from .common import Content, Piece
 from .rating import Rating
 from .renderers import (
     cached_body_property,
@@ -127,7 +128,38 @@ class Review(Content):
                 "summary": self.display_summary,
             }
         )
+        checkin = self.embedded_checkin
+        if checkin:
+            checkin.embed_in(data)
         return data
+
+    @cached_property
+    def embedded_checkin(self) -> Checkin | None:
+        """The visit that the post of this review tells about, when it has
+        the same visibility. Checkin.update_for_source sets it again after a
+        change."""
+        return Checkin.embedded_for(self)
+
+    def sync_to_timeline(self, update_mode: int = 0):
+        post = super().sync_to_timeline(update_mode)
+        checkin = self.embedded_checkin if post else None
+        if post and checkin:
+            checkin.link_post_id(post.id)
+        return post
+
+    def private_siblings(self) -> list[Piece]:
+        return list(Checkin.objects.filter(source_id=self.pk))
+
+    def prepare_owner_view(self) -> None:
+        Checkin.attach_shown([self], self.owner.user)
+
+    def delete(self, *args, **kwargs):
+        # its visit goes with it, and takes itself out of any post left
+        linked = list(Checkin.objects.filter(source_id=self.pk))
+        r = super().delete(*args, **kwargs)
+        for checkin in linked:
+            checkin.delete()
+        return r
 
     @classmethod
     def update_by_ap_object(cls, owner, item, obj, post, crosspost=None):
@@ -217,10 +249,12 @@ class Review(Content):
 
     def to_post_params(self):
         item_link = f"{settings.SITE_INFO['site_url']}/~neodb~{self.item.url}"
+        checkin = self.embedded_checkin
         prepend_content = (
             self.get_crosspost_template().format(
                 item=f'<a href="{item_link}">{escape(self.item.display_title)}</a>'
             )
+            + (checkin.place_phrase if checkin else "")
             + f'<br><a href="{self.absolute_url}">{escape(self.title)}</a>'
         )
         content = f"{render_rating(self.rating_grade)}\n{self.get_crosspost_postfix()}"
@@ -281,7 +315,11 @@ class Review(Content):
         share_to_mastodon: bool = False,
         application_id: int | None = None,
         language: str | None = None,
+        place: PlaceChange = UNCHANGED,
+        place_private: bool | None = None,
     ):
+        """``place`` is where the owner saw the item: UNCHANGED keeps the
+        current one and None removes it."""
         review = Review.objects.filter(owner=owner, item=item).first()
         if title is None:
             # title=None signals deletion: drop the existing review if any,
@@ -300,26 +338,51 @@ class Review(Content):
             defaults["created_time"] = (
                 created_time if created_time < timezone.now() else timezone.now()
             )
+        last_visibility = review.visibility if review else None
+        created = review is None
         if not review:
             review = Review(item=item, owner=owner, **defaults)
         else:
             for name, value in defaults.items():
                 setattr(review, name, value)
+        if created and place not in (UNCHANGED, None):
+            # posted by the last save, once the visit is there to tell about
+            review.save(post_when_save=False, index_when_save=False)
+        if review.pk:
+            post = review.latest_post_id
+            Checkin.update_for_source(
+                review,
+                place,
+                place_private,
+                last_visibility,
+                rerendered={post} if post else None,
+            )
         review.crosspost_when_save = share_to_mastodon
         review.application_id_when_save = application_id
         review.language_when_save = language
-        review.save(update_fields=[*defaults, "edited_time"] if review.pk else None)
+        review.save(
+            update_fields=[*defaults, "edited_time"] if review.pk else None,
+            created=created,
+        )
         # see Article.update_local_article: local-author path only
         link_attachments_to_piece(review, review.body or "")
         return review
 
     def to_indexable_doc(self) -> dict[str, Any]:
-        return {
-            "item_id": [self.item.id],
-            "item_class": [self.item.__class__.__name__],
-            "item_title": self.item.to_indexable_titles(),
-            "content": [self.title, self.body],
-        }
+        items = [self.item]
+        doc: dict[str, Any] = {"content": [self.title, self.body]}
+        checkin = self.embedded_checkin
+        if checkin:
+            items.append(checkin.item)
+            doc["piece_class"] = ["Review", "Checkin"]
+        doc.update(
+            {
+                "item_id": [i.id for i in items],
+                "item_class": [i.__class__.__name__ for i in items],
+                "item_title": [t for i in items for t in i.to_indexable_titles()],
+            }
+        )
+        return doc
 
     def to_schema_org(self):
         """Generate Schema.org structured data for review."""

@@ -1,4 +1,6 @@
+import copy
 import logging
+from typing import TYPE_CHECKING
 
 import httpx
 from django.db import models
@@ -11,6 +13,9 @@ from stator.exceptions import TryAgainLater
 from stator.models import State, StateField, StateGraph, StatorModel
 from users.models import Block, FollowStates, Identity
 from users.models.system_actor import SystemActor
+
+if TYPE_CHECKING:
+    from activities.models.post_interaction import PostInteraction
 
 logger = logging.getLogger(__name__)
 
@@ -111,6 +116,33 @@ class FanOutStates(StateGraph):
             logger.info("FanOut %s was refused: %s", instance.pk, error)
             return cls.failed
         return None
+
+    @classmethod
+    def _deliver_rsvp(cls, instance: "FanOut", interaction: "PostInteraction") -> State:
+        """
+        Sends the activity an answer to an event queued: from a member here
+        to the organizer, or the organizer's Accept to a peer who joined.
+        """
+        post = interaction.post
+        if not instance.subject_document or post.type != post.Types.event:
+            return cls.skipped
+        # a change of answer queues an Undo or Leave and then the new one,
+        # which must arrive in that order
+        if FanOut.objects.filter(
+            subject_post_interaction=interaction,
+            state=cls.new,
+            pk__lt=instance.pk,
+        ).exists():
+            raise TryAgainLater()
+        sender = (
+            interaction.identity
+            if interaction.identity.local
+            else interaction.post.author
+        )
+        if not sender.local:
+            return cls.skipped
+        body = canonicalise(copy.deepcopy(instance.subject_document))
+        return cls._deliver(sender, instance, body) or cls.sent
 
     @classmethod
     def handle_new(cls, instance: "FanOut"):
@@ -222,6 +254,19 @@ class FanOutStates(StateGraph):
                     instance.subject_document or post.to_fan_out_ap(instance.type),
                 ):
                     return state
+
+            # answers to events go to peers only
+            case (
+                (FanOut.Types.interaction | FanOut.Types.undo_interaction),
+                True,
+            ) if instance.subject_post_interaction.type == PostInteraction.Types.rsvp:
+                return cls.skipped
+
+            case (
+                (FanOut.Types.interaction | FanOut.Types.undo_interaction),
+                False,
+            ) if instance.subject_post_interaction.type == PostInteraction.Types.rsvp:
+                return cls._deliver_rsvp(instance, instance.subject_post_interaction)
 
             # Handle local boosts/likes
             case (FanOut.Types.interaction, True):

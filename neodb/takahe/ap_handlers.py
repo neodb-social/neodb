@@ -15,8 +15,10 @@ from common.sentry import url_domain
 from common.utils import discord_send
 from journal.models import (
     Article,
+    Checkin,
     Collection,
     Comment,
+    Event,
     Note,
     Piece,
     PieceInteraction,
@@ -26,11 +28,12 @@ from journal.models import (
     ShelfMember,
     cleanup_deleted_post,
 )
+from journal.models.event import related_item_at
 from journal.search import JournalIndex
 from users.middlewares import activate_language_for_user
 from users.models.apidentity import APIdentity
 
-from .models import Identity, Post, Report, TimelineEvent
+from .models import Follow, Identity, Post, Report, TimelineEvent
 from .utils import Takahe
 
 logger = logging.getLogger(__name__)
@@ -47,6 +50,8 @@ _supported_ap_catalog_item_types = [
     "PodcastEpisode",
     "Performance",
     "PerformanceProduction",
+    "Exhibition",
+    "Place",
 ]
 
 
@@ -71,6 +76,7 @@ _supported_ap_journal_types = {
     "Comment": Comment,
     "Review": Review,
     "Note": Note,
+    "Checkin": Checkin,
     "Shelf": _ShelfDispatcher,
 }
 
@@ -310,6 +316,9 @@ def _post_fetched(pk, local, post_data, create: bool | None = None):
             retry += 1
     if not local:
         remote_obj = post_data or (post.type_data or {}).get("object") or {}
+        if post.type == "Event" and "relatedWith" not in remote_obj:
+            _mirror_event(post, remote_obj)
+            return
         if "relatedWith" not in remote_obj and not is_bookwyrm_review(post, remote_obj):
             # takahe hands over every remote Article; leave the others alone
             return
@@ -403,8 +412,35 @@ def _post_fetched(pk, local, post_data, create: bool | None = None):
         pc = cls.update_by_ap_object(owner, item, p, post)
         if pc and cls in [ShelfMember] and not local:
             remote_marks.append(pc)
+    if not local and not any(p["type"] == "Checkin" for p in pieces):
+        Checkin.forget_untold(post)
     for mark in remote_marks:
         mark.update_index()
+
+
+def _mirror_event(post: Post, obj: dict[str, Any]) -> None:
+    """Keep a piece of an event from a peer only at a place of this catalog,
+    which its location names by URL; an update that moves it elsewhere
+    removes the piece."""
+    # the times first: an event that cannot be read makes no request
+    place = None
+    may_fetch = False
+    if Event.fields_from_ap_event(post, obj) is not None:
+        # a place or an item new to the catalog is fetched only for an author
+        # whom someone here follows, not for any unsolicited post
+        may_fetch = Follow.objects.filter(
+            target_id=post.author_id, source__local=True, state="accepted"
+        ).exists()
+        place = Event.place_from_ap_location(obj.get("location"), may_fetch)
+    if place is None:
+        mirror = Event.get_by_post_id(post.pk)
+        if mirror is not None and not mirror.local:
+            mirror.delete()
+        return
+    _record_remote_post_fetched(post)
+    owner = Takahe.get_or_create_remote_apidentity(post.author)
+    related = related_item_at(obj.get("relatedItem"), may_fetch)
+    Event.update_by_ap_object(owner, related, obj, post, place=place)
 
 
 def post_deleted(pk, local, post_data):

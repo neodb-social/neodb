@@ -14,6 +14,7 @@ from urllib.parse import quote, urlparse
 import httpx
 import urlman
 from api.streaming_events import publish_post
+from core.event_time import event_changes, event_over_at
 from core.exceptions import ActivityPubFormatError, ActorMismatchError
 from core.html import ContentRenderer, FediverseHtmlParser
 from core.json import json_from_response
@@ -196,6 +197,37 @@ def _as_place_address(address: Any) -> str:
         )
         return ", ".join(p for p in parts if p)
     return _as_text(address)
+
+
+# the locations of a plain Note that are kept, and the length of each value
+_NOTE_LOCATIONS = 3
+_NOTE_LOCATION_NAME = 200
+_NOTE_LOCATION_URL = 2048
+
+
+def _note_locations(value: Any) -> list[dict[str, str]]:
+    """The locations of a Note that is not a NeoDB piece, which NeoDB shows
+    under the post: of each, its type, id, url and name, as plain text and
+    http URLs; nothing else of a peer's object is kept."""
+    found: list[dict[str, str]] = []
+    for loc in (value if isinstance(value, list) else [value])[: _NOTE_LOCATIONS * 2]:
+        if not isinstance(loc, dict) or loc.get("type") == "VirtualLocation":
+            continue
+        kept: dict[str, str] = {}
+        if isinstance(loc.get("type"), str):
+            kept["type"] = loc["type"][:50]
+        for key in ("id", "url"):
+            url = _as_http_url(loc.get(key))
+            if url and len(url) <= _NOTE_LOCATION_URL:
+                kept[key] = url
+        name = _as_text(loc.get("name"))[:_NOTE_LOCATION_NAME]
+        if name:
+            kept["name"] = name
+        if kept.keys() - {"type"}:
+            found.append(kept)
+        if len(found) >= _NOTE_LOCATIONS:
+            break
+    return found
 
 
 def _attach_preview_card(post_pk: int, content: str) -> None:
@@ -1704,9 +1736,11 @@ class Post(StatorModel):
                     "type": "Hashtag",
                 }
             )
-        # Emoji
-        for emoji in self.emojis.all():
-            value["tag"].append(emoji.to_ap_tag())
+        # Emoji; not on an Event, which Gancio drops for a tag other than
+        # a Mention or a Hashtag
+        if self.type != Post.Types.event:
+            for emoji in self.emojis.all():
+                value["tag"].append(emoji.to_ap_tag())
         # Attachments
         for attachment in self.attachments.all():
             value["attachment"].append(attachment.to_ap())
@@ -1842,14 +1876,30 @@ class Post(StatorModel):
         Returns a list of Identities that need to see posts and their changes;
         ``visibility`` overrides the post's own, to find a past audience
         """
+        from activities.models.post_interaction import (
+            RSVP_DECLINED,
+            PostInteraction,
+            PostInteractionStates,
+        )
+
         if visibility is None:
             visibility = self.visibility
         targets = set()
         for mention in self.mentions.all():
             targets.add(mention)
         if visibility in [Post.Visibilities.public, Post.Visibilities.unlisted]:
-            # deliver edit to all previously interacted to this post
-            for interaction in self.interactions.all():
+            # deliver edit to all previously interacted to this post; of the
+            # answers to an event, to those going or maybe
+            interactions = self.interactions.exclude(
+                type=PostInteraction.Types.rsvp, value=RSVP_DECLINED
+            )
+            if self.state not in [PostStates.deleted, PostStates.deleted_fanned_out]:
+                # NeoDB takes back every answer before a deletion fans out
+                interactions = interactions.exclude(
+                    models.Q(type=PostInteraction.Types.rsvp)
+                    & ~models.Q(state__in=PostInteractionStates.group_active())
+                )
+            for interaction in interactions.select_related("identity"):
                 targets.add(interaction.identity)
             # deliver to all hashtag followers
             if self.hashtags:
@@ -2124,6 +2174,15 @@ class Post(StatorModel):
             stored = post.edited or post.published
             if incoming and stored and incoming < stored:
                 return post
+        # an event as stored before the update, to tell those going what changed
+        old_event = (
+            post.type_data.get("object")
+            if update
+            and not created
+            and post.type == cls.Types.event
+            and isinstance(post.type_data, dict)
+            else None
+        )
         if update or created:
             post.type = data["type"]
             url, _ = get_ap_link(data.get("url"), preferred_media_type="text/html")
@@ -2166,6 +2225,10 @@ class Post(StatorModel):
                 # metadata, while presenting the object as a normal status to
                 # Mastodon clients.
                 post.type_data = {"object": data}
+            elif post.type == cls.Types.note and (
+                locations := _note_locations(data.get("location"))
+            ):
+                post.type_data = {"location": locations}
             else:
                 post.type_data = None
             if post.type in cls.CONVERTED_TYPES:
@@ -2337,6 +2400,8 @@ class Post(StatorModel):
 
             if post.type in cls.CONVERTED_TYPES:
                 post._sync_converted_preview_card(data)
+            if isinstance(old_event, dict) and post.type == cls.Types.event:
+                post._notify_event_changed(old_event, data)
 
             # Assign to conversation if this is a direct message
             if post.visibility == Post.Visibilities.mentioned:
@@ -2367,8 +2432,11 @@ class Post(StatorModel):
                         )
                 else:
                     parent.calculate_stats()
-            # NeoDB picks which Articles it maps to its own pieces
-            if "relatedWith" in data or post.type == cls.Types.article:
+            # NeoDB picks which Articles and Events it maps to its own pieces
+            if "relatedWith" in data or post.type in (
+                cls.Types.article,
+                cls.Types.event,
+            ):
                 settings.NEODB_MQ.enqueue(
                     "takahe.ap_handlers.post_fetched", post.pk, data
                 )
@@ -2671,26 +2739,52 @@ class Post(StatorModel):
                 raise
             cls.refresh_from_origin(object_uri)
 
-    def perform_remote_deletion(self):
-        """
-        Removes our copy of a remote post, cleaning up any NeoDB piece
-        data attached to it.
-        """
-        if self.type == "Article" or (
+    def notify_neodb_deleted(self) -> None:
+        """Tell NeoDB that this remote post goes, if a piece may be linked to
+        it: Reviews and Comments by ``relatedWith``, standalone Articles and
+        Events, which omit it. Otherwise the piece row and its search
+        document are orphaned."""
+        if self.type in (self.Types.article, self.Types.event) or (
             self.type_data
             and "object" in self.type_data
             and "relatedWith" in self.type_data.get("object", {})
         ):
-            # NeoDB-managed posts (Reviews/Comments via ``relatedWith``,
-            # plus standalone Articles which deliberately omit it) need
-            # the post_deleted callback so the linked Piece row + search
-            # document are cleaned up; otherwise we orphan them.
             settings.NEODB_MQ.enqueue(
                 "takahe.ap_handlers.post_deleted",
                 self.pk,
                 False,
                 self.type_data["object"] if self.type_data else {},
             )
+
+    def _notify_event_changed(self, old: dict, new: dict) -> None:
+        """Tells the members here going to a peer's event what an update
+        changed of its time, place, link or status. A failure is logged and
+        dropped, never raised into the inbox."""
+        from activities.models.timeline_event import TimelineEvent
+
+        try:
+            changes = event_changes(old, new)
+            if changes:
+                with transaction.atomic():
+                    TimelineEvent.add_event_updated(self, changes)
+        except Exception:
+            logger.exception("Unable to tell what changed of event %s", self.pk)
+
+    def is_over_event(self, now: datetime.datetime | None = None) -> bool:
+        """False for an Event that is not over, as NeoDB reads it (see
+        core.event_time); True for any other post."""
+        if self.type != self.Types.event:
+            return True
+        obj = self.type_data.get("object") if isinstance(self.type_data, dict) else None
+        over_at = event_over_at(obj if isinstance(obj, dict) else {}, self.created)
+        return over_at is None or over_at <= (now or timezone.now())
+
+    def perform_remote_deletion(self):
+        """
+        Removes our copy of a remote post, cleaning up any NeoDB piece
+        data attached to it.
+        """
+        self.notify_neodb_deleted()
         with transaction.atomic():
             publish_post(self, "delete")
             self.delete()
@@ -2925,6 +3019,98 @@ class Post(StatorModel):
                 )
             except Exception as e:
                 logger.warning("Error sending quote Reject: %s", e)
+
+    @classmethod
+    def handle_event_invitees(cls, data: dict) -> None:
+        """
+        Handles the internal message NeoDB sends when an edit changes whom a
+        local event mentions, its invitations. ``removed`` and ``added`` are
+        identity ids; one removed whom the event still mentions is skipped.
+
+        A member here who is removed loses a followers-only event unless they
+        follow the organizer: deliveries to them not sent yet are dropped,
+        and it leaves their timeline. A peer keeps the copy its server
+        received; later changes are not sent to them. No Delete is sent:
+        Mastodon keeps a Tombstone of a deleted status and then refuses a
+        Create of it, so the event could not reach that server again, by a
+        new invitation or a new follower there. A delivery to a removed peer
+        not sent yet is dropped only when no one else on that server is
+        still reached, as one delivery stands for a whole shared inbox.
+
+        A peer that the edit adds gets a Create, one for each inbox: the
+        Update of the edit alone does not show them an event they never had.
+        Not one whom the organizer blocks, or who blocks the organizer.
+        """
+        from .timeline_event import TimelineEvent
+
+        post = (
+            cls.objects.filter(pk=data.get("object"), local=True, type=cls.Types.event)
+            .exclude(state__in=[PostStates.deleted, PostStates.deleted_fanned_out])
+            .select_related("author")
+            .first()
+        )
+        if post is None:
+            return
+        mentioned = set(post.mentions.values_list("pk", flat=True))
+        removed = {pk for pk in data.get("removed") or [] if pk not in mentioned}
+        added = {pk for pk in data.get("added") or [] if pk in mentioned}
+        if post.visibility == cls.Visibilities.local_only:
+            return
+        if removed and post.visibility == cls.Visibilities.followers:
+            following = set(
+                post.author.inbound_follows.accepted()
+                .filter(source_id__in=removed)
+                .values_list("source_id", flat=True)
+            )
+            remote_targets = [t for t in post.get_targets() if not t.local]
+            domains = {t.domain_id for t in remote_targets}
+            inboxes = {t.shared_inbox_uri or t.inbox_uri for t in remote_targets}
+            dropped = [
+                identity.pk
+                for identity in Identity.objects.filter(pk__in=removed - following)
+                if identity.local
+                or (
+                    identity.domain_id not in domains
+                    and (identity.shared_inbox_uri or identity.inbox_uri) not in inboxes
+                )
+            ]
+            if dropped:
+                FanOut.transition_perform_queryset(
+                    FanOut.objects.filter(
+                        subject_post=post,
+                        identity_id__in=dropped,
+                        type__in=[FanOut.Types.post, FanOut.Types.post_edited],
+                        state=FanOutStates.new,
+                        state_locked_until__isnull=True,
+                    ),
+                    FanOutStates.skipped,
+                )
+            TimelineEvent.objects.filter(
+                subject_post=post,
+                identity_id__in=removed - following,
+                identity__local=True,
+                type__in=[TimelineEvent.Types.post, TimelineEvent.Types.mentioned],
+            ).delete()
+        if added:
+            added -= set(
+                post.author.outbound_blocks.active()
+                .filter(mute=False, target_id__in=added)
+                .values_list("target_id", flat=True)
+            )
+            added -= set(
+                Block.objects.active()
+                .filter(mute=False, source_id__in=added, target=post.author)
+                .values_list("source_id", flat=True)
+            )
+            sent: set[str] = set()
+            for identity in Identity.objects.filter(pk__in=added, local=False):
+                inbox = identity.shared_inbox_uri or identity.inbox_uri
+                if not inbox or inbox in sent:
+                    continue
+                sent.add(inbox)
+                FanOut.objects.create(
+                    identity=identity, type=FanOut.Types.post, subject_post=post
+                )
 
     @classmethod
     def handle_fetch_internal(cls, data):

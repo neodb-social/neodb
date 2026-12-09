@@ -1,0 +1,9 @@
+{% load i18n %}
+{% blocktrans with item_url=event.item.url item_title=event.item.display_title %}
+boosted your check-in at <a href="{{ item_url }}">{{ item_title }}</a>
+{% endblocktrans %}
+{% if event.piece.content %}
+  <blockquote class="tldr" _="on click toggle .tldr on me">
+    {{ event.piece.html|safe }}
+  </blockquote>
+{% endif %}

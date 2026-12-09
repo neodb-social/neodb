@@ -23,7 +23,7 @@ from common.utils import (
     user_identity_required,
 )
 from journal.jobs.list_sync import extract_items_url
-from journal.models import Collection, Note, Review, Shelf, Tag
+from journal.models import Checkin, Collection, Note, Review, Shelf, Tag
 from journal.models.mark import Mark
 from journal.models.rating import Rating
 from journal.search import PERSONAL_SEARCH_SCOPE_ALIASES, PERSONAL_SEARCH_SCOPES
@@ -107,7 +107,7 @@ def fetch(request, url, site: AbstractSite | None, is_refetch: bool = False):
 
 
 def _maybe_remote_piece(url: str, user):
-    """Return a locally-mirrored remote Piece (Collection, Review, Note) whose
+    """Return a locally-mirrored remote Piece (Collection, Review, Note, Checkin) whose
     AP id matches the pasted URL, if one exists *and* is visible to ``user``.
 
     Visibility is applied here so a non-authorized viewer cannot use the
@@ -119,7 +119,7 @@ def _maybe_remote_piece(url: str, user):
     trigger an analogous refetch for Review / Note so out-of-sync
     mirrors can be refreshed by URL paste.
     """
-    for cls in (Collection, Shelf, Review, Note):
+    for cls in (Collection, Shelf, Review, Note, Checkin):
         piece = cls.objects.filter(remote_id=url, local=False).first()
         if piece and piece.is_visible_to(user):
             if isinstance(piece, (Collection, Shelf)):

@@ -93,6 +93,21 @@ and the response will be returned accordingly:
 `url` is relative to the site; `external_acct` is deprecated in favour of
 `external_accounts`.
 
+## Events of the user
+
+`GET /api/me/event/attending` lists the events that the user organizes, of
+every visibility, and those the user answered going or maybe to, here and on
+other servers. It gives the events that are not over, the soonest first;
+with `past=true`, those that are over, the latest first. Each entry has
+`my_rsvp` (`going`, `maybe`, or null for an event the user organizes) and
+`uuid`, which is null for an event of another server that is not kept as a
+piece here. An event the user can no longer see, or whose organizer declined
+the answer, is left out.
+
+The same events are in a private calendar feed (iCalendar) at
+`/calendar/<token>.ics`. The user gets the link, and makes a new one in place
+of the old, on the My events page; the API does not give it.
+
 ## Webhooks
 
 An application can register one webhook URL per user it is authorized by,
@@ -112,9 +127,9 @@ Once the application holds no token with `push` scope for the user any more
 everywhere), its webhook is removed, at the latest when the next change
 would have been delivered.
 
-When the user's marks, reviews, notes, collections or articles change,
-a JSON document is POSTed to the URL with `Content-Type: application/json`
-and a `User-Agent` like `NeoDB/1.0 (+https://neodb.social)`:
+When the user's marks, reviews, notes, collections, articles, check-ins or
+events change, a JSON document is POSTed to the URL with
+`Content-Type: application/json` and a `User-Agent` like `NeoDB/1.0 (+https://neodb.social)`:
 
 ```
 {
@@ -145,14 +160,20 @@ and a `User-Agent` like `NeoDB/1.0 (+https://neodb.social)`:
 - `changes` is a list. Today each delivery carries one entry; consumers
   should nonetheless loop over it. A ping from the developer console sends
   the same document with an empty list.
-- `type` is one of `mark`, `review`, `note`, `collection`, `article`;
+- `type` is one of `mark`, `review`, `note`, `collection`, `article`,
+  `checkin`, `event`;
   `action` is `create`, `update` or `delete`.
 - On `create` and `update`, `object` is exactly what the API returns for the
   piece (as in `GET /api/me/shelf/item/{uuid}`, `/api/me/note/item/{uuid}/`,
-  `/api/review/{uuid}`, `/api/collection/{uuid}`, `/api/article/{uuid}`),
-  minus fields the API documents as deprecated.
+  `/api/review/{uuid}`, `/api/collection/{uuid}`, `/api/article/{uuid}`,
+  `/api/me/checkin/item/{uuid}/`, `/api/me/event/{uuid}`),
+  minus fields the API documents as deprecated. An event leaves out
+  `going_count`, `maybe_count` and `my_rsvp`.
 - On `delete`, `object` only identifies the piece: `{"uuid": "..."}`, or
   `{"item": {"uuid": "..."}}` for a mark, since marks are addressed by item.
+
+An answer to an event (`POST /api/event/{uuid}/rsvp`) is not a change to
+the user's pieces, so it sends no webhook.
 
 One delivery is sent per change: editing a mark's shelf, comment, rating and
 tags together yields one `mark` `update`. Delivery is one attempt, without

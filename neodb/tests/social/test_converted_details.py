@@ -7,7 +7,9 @@ from django.contrib.auth.models import AnonymousUser
 from django.template.loader import render_to_string
 from django.test import RequestFactory
 from django.utils import translation
+from django.utils.timezone import now as timezone_now
 
+from common.event_time import event_over_at
 from takahe.models import Post, PreviewCard
 from users.models import User
 
@@ -103,6 +105,8 @@ def test_gancio_event():
     tz = timezone(timedelta(hours=-5))
     assert details == {
         "start": datetime(2026, 11, 14, 16, 0, tzinfo=tz),
+        "zone_abbr": "UTC-05:00",
+        "over": details["start"] < timezone_now(),
         "venue": "St. Anne's Parish Hall",
         "address": "651 Dufferin Street",
     }
@@ -182,9 +186,63 @@ def test_event_empty_name_and_malformed_times():
     bad = dict(obj, location={"type": "Place", "name": "<a" * 1000, "address": "Hall"})
     assert _post(bad).converted_details == {"address": "Hall"}
     obj["startTime"] = ["2026-11-14T16:00:00Z"]
+    # an unreadable end is none; the card also needs the zone label and
+    # whether the event is over
     assert _post(obj).converted_details == {
-        "start": datetime(2026, 11, 14, 16, 0, tzinfo=UTC)
+        "start": datetime(2026, 11, 14, 16, 0, tzinfo=UTC),
+        "zone_abbr": "UTC",
+        "over": True,
     }
+
+
+def test_long_event_is_not_past_while_it_runs():
+    now = timezone_now()
+    obj = dict(
+        GANCIO_EVENT,
+        startTime=(now - timedelta(days=35)).isoformat(),
+        endTime=(now + timedelta(days=5)).isoformat(),
+    )
+    details = _details(obj)
+    assert not details["over"]
+    # a prune still counts it as over 31 days after its start
+    over_at = event_over_at(obj, now - timedelta(days=36))
+    assert over_at is not None and over_at < now
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_entities_are_decoded_once():
+    owner = User.register(email="entity@example.com", username="entityowner")
+    obj = dict(
+        GANCIO_EVENT,
+        content="<p>&lt;script&gt; Tom &amp; Jerry</p>",
+        location={
+            "type": "Place",
+            "name": "Cafe &amp; Bar",
+            "address": "1 &lt;Main&gt; St",
+        },
+    )
+    post = _remote_post(owner, obj)
+    assert post.converted_text == "<script> Tom & Jerry"
+    details = post.converted_details
+    assert details is not None
+    assert details["venue"] == "Cafe & Bar"
+    assert details["address"] == "1 <Main> St"
+    # the template escapes it once
+    html = _render(post)
+    assert "Cafe &amp; Bar" in html and "&amp;amp;" not in html
+    assert "1 &lt;Main&gt; St" in html and "<Main>" not in html
+
+
+def test_venue_links_only_to_a_local_place_page(settings):
+    site = settings.SITE_INFO["site_url"]
+    for url, linked in (
+        (f"{site}/place/0abcdefghijklmnopqrstu", True),
+        (f"{site}/users/someone/", False),
+        (f"{site}/book/0abcdefghijklmnopqrstu", False),
+        ("https://other.example/place/0abcdefghijklmnopqrstu", False),
+    ):
+        obj = dict(GANCIO_EVENT, location={"type": "Place", "name": "Hall", "url": url})
+        assert ("venue_url" in _details(obj)) == linked, url
 
 
 def test_naive_event_time_is_utc():

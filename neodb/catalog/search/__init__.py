@@ -10,6 +10,7 @@ from .utils import (
     mark_fetch_completed,
     query_index,
     record_search_failure,
+    release_fetch_lock,
 )
 
 __all__ = [
@@ -29,6 +30,7 @@ __all__ = [
     "mark_fetch_completed",
     "enqueue_fetch",
     "record_search_failure",
+    "release_fetch_lock",
     "ExternalSources",
     "ExternalSearchResultItem",
 ]

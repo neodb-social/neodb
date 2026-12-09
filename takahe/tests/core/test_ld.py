@@ -307,6 +307,7 @@ def test_actor_terms_are_defined(identity: Identity, config_system):
     identity.public_key_id = identity.actor_uri + "#main-key"
     document = canonicalise(identity.to_ap(), include_security=True)
     assert document["featuredTags"] == identity.featured_tags_uri
+    assert document["upcomingEvents"] == identity.actor_uri + "collections/events/"
     assert document["attributionDomains"] == [identity.domain_id]
     assert document["interactionPolicy"] == {
         "canFeature": {"automaticApproval": "as:Public"}
