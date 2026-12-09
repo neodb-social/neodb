@@ -19,6 +19,7 @@ from activities.models import (
     PostStates,
 )
 from activities.models.post_interaction import RSVP_ACCEPTED, RSVP_PENDING
+from core.event_time import rsvp_dialect
 from core.ld import canonicalise
 from stator.exceptions import TryAgainLater
 from users.models import (
@@ -798,3 +799,40 @@ def test_rsvp_is_not_a_like(identity, remote_identity, config_system):
     assert not status.get("reblogged")
     assert status["favourites_count"] == 0
     assert status["reblogs_count"] == 0
+
+
+@pytest.mark.django_db
+def test_nothing_sent_without_an_event_object(identity, remote_identity, config_system):
+    post = _remote_event(remote_identity)
+    Post.objects.filter(pk=post.pk).update(type_data=None)
+    row = _set(identity, Post.objects.get(pk=post.pk), "going")
+    assert row.state == "fanned_out"
+    assert _sent(row) == []
+
+
+@pytest.mark.parametrize(
+    "obj,dialect",
+    [
+        ({"type": "Event"}, "accept"),
+        ({"type": "Event", "joinMode": "free"}, "join"),
+        ({"type": "Event", "joinMode": "Restricted"}, "join"),
+        ({"type": "Event", "joinMode": ["invite"]}, "join"),
+        (
+            {
+                "type": "Event",
+                "joinMode": {"@value": "free", "@type": "mz:joinModeType"},
+            },
+            "join",
+        ),
+        ({"type": "Event", "https://w3id.org/fep/8a8e/joinMode": "free"}, "join"),
+        ({"type": "Event", "https://mobilizon.org/ns#joinMode": "external"}, None),
+        ({"type": "Event", "joinMode": "https://w3id.org/fep/8a8e/free"}, "join"),
+        ({"type": "Event", "joinMode": "external"}, None),
+        ({"type": "Event", "joinMode": "none"}, None),
+        ({"type": "Event", "joinMode": "open"}, None),
+        ({"type": "Event", "joinMode": 3}, None),
+        ({}, None),
+    ],
+)
+def test_join_mode_forms(obj, dialect):
+    assert rsvp_dialect(obj) == dialect

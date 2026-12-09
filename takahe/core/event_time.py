@@ -190,7 +190,9 @@ def rsvp_dialect(obj: dict[str, Any]) -> str | None:
     and Bonfire) for joinMode free, restricted or invite; RSVP_ACCEPT
     (Accept, TentativeAccept, Reject and Undo, as Friendica and Hubzilla)
     when it tells no joinMode; None when it takes none here: external, none
-    or a mode that is not of FEP-8a8e."""
+    or a mode that is not of FEP-8a8e, and for no event at all."""
+    if not obj:
+        return None
     mode = join_mode(obj)
     if mode is None:
         return RSVP_ACCEPT

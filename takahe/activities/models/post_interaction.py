@@ -206,7 +206,8 @@ class PostInteractionStates(StateGraph):
         """
         with transaction.atomic():
             row = (
-                PostInteraction.objects.select_for_update()
+                # the row only: NeoDB locks the post first, then the row
+                PostInteraction.objects.select_for_update(of=("self",))
                 .select_related("identity", "post", "post__author")
                 .filter(pk=instance.pk)
                 .first()
