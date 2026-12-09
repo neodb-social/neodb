@@ -39,7 +39,7 @@ def _note(author: APIdentity, locations: Any, local: bool = False) -> Post:
 @pytest.mark.django_db(databases="__all__")
 class TestNoteLocation:
     @pytest.fixture(autouse=True)
-    def setup_data(self, monkeypatch):
+    def setup_data(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.viewer = User.register(email="nlview@test.com", username="nlview")
         self.remote = _make_remote_identity("nlremote")
         self.place = Place.objects.create(
@@ -63,7 +63,7 @@ class TestNoteLocation:
         assert response.status_code == 200
         return response.content.decode()
 
-    def test_resolves_to_place(self):
+    def test_resolves_to_place(self) -> None:
         _note(
             self.remote,
             [{"type": "Place", "id": self.place.absolute_url, "name": "Elsewhere"}],
@@ -73,7 +73,7 @@ class TestNoteLocation:
         assert "Corner Cafe" in html
         assert "Elsewhere" not in html
 
-    def test_unknown_place_shows_name(self):
+    def test_unknown_place_shows_name(self) -> None:
         _note(
             self.remote,
             [
@@ -92,12 +92,12 @@ class TestNoteLocation:
         assert "Harbour &lt;script&gt;alert(1)&lt;/script&gt; &amp; pier" in html
         assert "pixel.example/places" not in html
 
-    def test_no_location(self):
+    def test_no_location(self) -> None:
         _note(self.remote, None)
         _note(self.remote, [{"type": "Place"}])
         assert "note-location" not in self._page()
 
-    def test_query_count(self):
+    def test_query_count(self) -> None:
         _note(self.remote, [{"type": "Place", "id": self.place.absolute_url}])
         _note(self.remote, [{"type": "Place", "name": "Plain"}])
 

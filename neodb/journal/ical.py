@@ -2,7 +2,7 @@
 
 import re
 from collections.abc import Iterable
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from django.conf import settings
 from django.utils import timezone
@@ -52,8 +52,14 @@ def fold(line: str) -> str:
     return "\r\n ".join(p.decode() for p in parts)
 
 
+def _date(value: date) -> str:
+    # strftime does not pad a year before 1000 on every platform
+    return f"{value.year:04d}{value.month:02d}{value.day:02d}"
+
+
 def _utc(value: datetime) -> str:
-    return value.astimezone(UTC).strftime("%Y%m%dT%H%M%SZ")
+    value = value.astimezone(UTC)
+    return f"{_date(value)}T{value.hour:02d}{value.minute:02d}{value.second:02d}Z"
 
 
 def _location(event: Event) -> str:
@@ -86,8 +92,8 @@ def vevent(
     ]
     if event.all_day:
         end = event.last_date + timedelta(days=1)
-        lines.append(f"DTSTART;VALUE=DATE:{event.first_date:%Y%m%d}")
-        lines.append(f"DTEND;VALUE=DATE:{end:%Y%m%d}")
+        lines.append(f"DTSTART;VALUE=DATE:{_date(event.first_date)}")
+        lines.append(f"DTEND;VALUE=DATE:{_date(end)}")
     else:
         lines.append(f"DTSTART:{_utc(event.start_time)}")
         if event.end_time:

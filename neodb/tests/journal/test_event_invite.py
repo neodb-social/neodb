@@ -39,7 +39,7 @@ def _mentions(event: Event) -> set[int]:
 @pytest.mark.django_db(databases="__all__")
 class TestEventInvite:
     @pytest.fixture(autouse=True)
-    def setup_data(self):
+    def setup_data(self) -> None:
         self.organizer = User.register(email="invorg@test.com", username="invorg")
         self.guest = User.register(email="invguest@test.com", username="invguest")
         self.other = User.register(email="invoth@test.com", username="invoth")
@@ -67,7 +67,7 @@ class TestEventInvite:
             **kwargs,
         )
 
-    def test_form_invites_mentions_and_keeps(self):
+    def test_form_invites_mentions_and_keeps(self) -> None:
         client = _client(self.organizer)
         r = client.post(
             reverse("journal:event_compose"),
@@ -91,7 +91,7 @@ class TestEventInvite:
         event.set_cover(None)
         assert _mentions(event) == {self.guest.identity.pk, self.remote.pk}
 
-    def test_add_and_remove_on_edit(self):
+    def test_add_and_remove_on_edit(self) -> None:
         event = self._event(invitees=[self.guest.identity])
         TimelineEvent.objects.create(
             identity_id=self.guest.identity.pk,
@@ -115,11 +115,11 @@ class TestEventInvite:
         r = client.post(event.edit_url, self._form(invitees=""))
         assert _mentions(Event.objects.get(pk=event.pk)) == set()
 
-    def test_body_mention_stays_with_invitees(self):
+    def test_body_mention_stays_with_invitees(self) -> None:
         event = self._event(body="Hello @invoth", invitees=[self.guest.identity])
         assert _mentions(event) == {self.guest.identity.pk, self.other.identity.pk}
 
-    def test_blocks_are_dropped_quietly(self):
+    def test_blocks_are_dropped_quietly(self) -> None:
         Takahe.block(self.guest.identity.pk, self.organizer.identity.pk)
         Takahe.block(self.organizer.identity.pk, self.remote.pk)
         r = _client(self.organizer).post(
@@ -133,7 +133,7 @@ class TestEventInvite:
         ]
         assert _mentions(event) == {self.other.identity.pk}
 
-    def test_cap_and_unknown(self):
+    def test_cap_and_unknown(self) -> None:
         client = _client(self.organizer)
         handles = " ".join(f"@someone{i}" for i in range(INVITEE_LIMIT + 1))
         r = client.post(reverse("journal:event_compose"), self._form(invitees=handles))
@@ -155,7 +155,7 @@ class TestEventInvite:
         event = self._event(invitees=many)
         assert event.invitees.count() == INVITEE_LIMIT
 
-    def test_private_event_mentions_no_one(self):
+    def test_private_event_mentions_no_one(self) -> None:
         event = self._event(visibility=2, invitees=[self.guest.identity])
         assert event.invitees.count() == 1
         assert _mentions(event) == set()
@@ -163,7 +163,7 @@ class TestEventInvite:
         assert post.conversation_id is None
         assert not event.is_visible_to(self.guest)
 
-    def test_invitee_answers_followers_only_event(self):
+    def test_invitee_answers_followers_only_event(self) -> None:
         event = self._event(visibility=1, invitees=[self.guest.identity])
         assert event.is_visible_to(self.guest)
         assert not event.is_visible_to(self.other)
@@ -192,7 +192,7 @@ class TestEventInvite:
         event = Event.objects.get(pk=event.pk)
         assert not event.is_visible_to(self.guest)
 
-    def test_invited_list_visibility(self):
+    def test_invited_list_visibility(self) -> None:
         event = self._event(invitees=[self.guest.identity, self.remote])
         html = _client(self.organizer).get(event.url).content.decode()
         assert "Invited" in html
@@ -204,7 +204,7 @@ class TestEventInvite:
         html = _client().get(event.url).content.decode()
         assert "Invited" not in html
 
-    def test_account_removal_drops_invitations(self):
+    def test_account_removal_drops_invitations(self) -> None:
         event = self._event(invitees=[self.guest.identity])
         identity = APIdentity.objects.get(pk=self.guest.identity.pk)
         identity.clear()

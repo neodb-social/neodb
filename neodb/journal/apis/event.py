@@ -31,7 +31,7 @@ from ..models import (
     rsvp_refusal,
     zone_of,
 )
-from ..models.attending import entry_events, event_entries
+from ..models.attending import EventEntry, entry_events, event_entries
 from ..models.common import prefetch_latest_posts
 from .article import cover_from_upload
 from .checkin import prefetch_for_item_schema
@@ -312,7 +312,7 @@ class AttendingPagination(PageNumberPagination):
         pagination: PageNumberPagination.Input,
         request: HttpRequest,
         **params: Any,
-    ):
+    ) -> dict[str, Any]:
         val = super().paginate_queryset(queryset, pagination, request, **params)
         val["data"] = [
             {
@@ -347,7 +347,9 @@ class AttendingPagination(PageNumberPagination):
     tags=["event"],
 )
 @paginate(AttendingPagination)
-def list_attending_events(request, past: bool = False):
+def list_attending_events(
+    request: AuthedHttpRequest, past: bool = False
+) -> list[EventEntry]:
     """
     Get the events of current user: those it organizes, of every visibility,
     and those it answered going or maybe to, here and on other servers.

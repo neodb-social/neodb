@@ -1,12 +1,14 @@
 """The locations of a plain Note of a peer, kept for NeoDB to show."""
 
+from typing import Any
+
 import pytest
 
 from activities.models import Post
 from users.models import Identity
 
 
-def _note(remote: Identity, n: int = 1, **extra) -> dict:
+def _note(remote: Identity, n: int = 1, **extra: Any) -> dict:
     return {
         "id": f"https://remote.test/notes/{n}",
         "type": "Note",
@@ -19,7 +21,7 @@ def _note(remote: Identity, n: int = 1, **extra) -> dict:
 
 
 @pytest.mark.django_db
-def test_note_keeps_locations(remote_identity: Identity, config_system):
+def test_note_keeps_locations(remote_identity: Identity, config_system: Any) -> None:
     post = Post.by_ap(
         _note(
             remote_identity,
@@ -56,7 +58,7 @@ def test_note_keeps_locations(remote_identity: Identity, config_system):
 
 
 @pytest.mark.django_db
-def test_note_without_location(remote_identity: Identity, config_system):
+def test_note_without_location(remote_identity: Identity, config_system: Any) -> None:
     post = Post.by_ap(_note(remote_identity, 2), create=True)
     assert post.type_data is None
     post = Post.by_ap(

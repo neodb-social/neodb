@@ -1,6 +1,8 @@
 import json
 import zipfile
-from datetime import timedelta
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
@@ -21,7 +23,7 @@ from users.models import Preference, User
 @pytest.mark.django_db(databases="__all__")
 class TestEventAnswerExport:
     @pytest.fixture(autouse=True)
-    def setup_data(self, tmp_path, settings):
+    def setup_data(self, tmp_path: Path, settings: Any) -> None:
         settings.MEDIA_ROOT = str(tmp_path)
         self.host = User.register(email="axhost@test.com", username="axhost")
         self.member = User.register(email="axmem@test.com", username="axmem")
@@ -41,7 +43,7 @@ class TestEventAnswerExport:
         Takahe.set_rsvp(self.peer.pk, me, "going")
         self.cancelled.cancel()
 
-    def _event(self, title: str, start, **kwargs) -> Event:
+    def _event(self, title: str, start: datetime, **kwargs: Any) -> Event:
         return Event.update_local_event(
             self.host.identity, title=title, start_time=start, timezone="UTC", **kwargs
         )
@@ -55,7 +57,7 @@ class TestEventAnswerExport:
             ).values_list("post_id", "value")
         )
 
-    def test_round_trip(self, monkeypatch, tmp_path):
+    def test_round_trip(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         _client(self.member).post(reverse("journal:calendar_link"))
         token = Preference.objects.get(user=self.member).calendar_token
         assert token
@@ -91,7 +93,7 @@ class TestEventAnswerExport:
             "answer": "going",
         }
 
-        def no_fetch(*args, **kwargs):
+        def no_fetch(*args: Any, **kwargs: Any) -> None:
             raise AssertionError("no fetch")
 
         monkeypatch.setattr(httpx.Client, "send", no_fetch)

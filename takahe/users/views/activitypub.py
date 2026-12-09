@@ -19,7 +19,13 @@ from core.signatures import (
 )
 from core.views import StaticContentView
 from django.conf import settings
-from django.http import Http404, HttpResponse, HttpResponseBadRequest, JsonResponse
+from django.http import (
+    Http404,
+    HttpRequest,
+    HttpResponse,
+    HttpResponseBadRequest,
+    JsonResponse,
+)
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from django.utils.decorators import method_decorator
@@ -726,15 +732,15 @@ class UpcomingEvents(FederatedView):
     READ = 500
     LIMIT = 50
 
-    def get(self, request, handle):
+    def get(self, request: HttpRequest, handle: str) -> JsonResponse:
         self.identity = by_handle_or_404(request, handle, local=False, fetch=False)
         if not self.identity.local or self.identity.deleted:
             raise Http404("Not a local identity")
         posts: list[Post] = []
         if self.identity.indexable and not self.identity.limited:
             now = timezone.now()
-            starts: list[tuple[datetime.datetime, Post]] = []
-            for post in (
+            starts: list[tuple[datetime.datetime, int]] = []
+            for pk, type_data in (
                 self.identity.posts.not_hidden()
                 .filter(
                     local=True,
@@ -742,19 +748,22 @@ class UpcomingEvents(FederatedView):
                     visibility=Post.Visibilities.public,
                     in_reply_to__isnull=True,
                 )
-                .prefetch_related("mentions", "emojis", "attachments")
-                .order_by("-created")[: self.READ]
+                .order_by("-created")
+                .values_list("pk", "type_data")[: self.READ]
             ):
-                obj = (
-                    post.type_data.get("object")
-                    if isinstance(post.type_data, dict)
-                    else None
-                )
+                obj = type_data.get("object") if isinstance(type_data, dict) else None
                 times = read_event_times(obj) if isinstance(obj, dict) else None
                 if times is not None and times.over_at > now:
-                    starts.append((times.start, post))
-            starts.sort(key=lambda s: (s[0].astimezone(datetime.UTC), s[1].pk))
-            posts = [post for _, post in starts[: self.LIMIT]]
+                    starts.append((times.start, pk))
+            starts.sort(key=lambda s: (s[0].astimezone(datetime.UTC), s[1]))
+            pks = [pk for _, pk in starts[: self.LIMIT]]
+            found = {
+                post.pk: post
+                for post in Post.objects.filter(pk__in=pks)
+                .select_related("author", "author__domain")
+                .prefetch_related("mentions", "emojis", "attachments")
+            }
+            posts = [found[pk] for pk in pks if pk in found]
         replies = Post.public_replies_uris(posts)
         return JsonResponse(
             canonicalise(

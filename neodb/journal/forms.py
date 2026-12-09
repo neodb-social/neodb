@@ -337,7 +337,9 @@ class EventForm(forms.Form):
         required=False,
     )
 
-    def __init__(self, *args: Any, owner: APIdentity | None = None, **kwargs: Any):
+    def __init__(
+        self, *args: Any, owner: APIdentity | None = None, **kwargs: Any
+    ) -> None:
         super().__init__(*args, **kwargs)
         self.owner = owner
 

@@ -27,7 +27,7 @@ def _client(user: User | None = None) -> Client:
 @pytest.mark.django_db(databases="__all__")
 class TestMyEvents:
     @pytest.fixture(autouse=True)
-    def setup_data(self):
+    def setup_data(self) -> None:
         self.me = User.register(email="myev@test.com", username="myev")
         self.host = User.register(email="myhost@test.com", username="myhost")
         self.stranger = User.register(email="mystr@test.com", username="mystr")
@@ -71,7 +71,7 @@ class TestMyEvents:
             **kwargs,
         )
 
-    def test_page_lists_mine_and_answered(self):
+    def test_page_lists_mine_and_answered(self) -> None:
         client = _client(self.me)
         html = client.get(reverse("journal:my_events")).content.decode()
         for title in (
@@ -96,7 +96,7 @@ class TestMyEvents:
         other = _client(self.stranger).get(reverse("journal:my_events")).content
         assert b"Mine private" not in other
 
-    def test_followers_only_answer_needs_to_see_it(self):
+    def test_followers_only_answer_needs_to_see_it(self) -> None:
         Takahe.unfollow(self.me.identity.pk, self.host.identity.pk)
         html = _client(self.me).get(reverse("journal:my_events")).content.decode()
         assert "Host going" in html
@@ -105,7 +105,58 @@ class TestMyEvents:
         html = _client(self.me).get(reverse("journal:my_events")).content.decode()
         assert "Host going" not in html
 
-    def test_api(self):
+    def test_member_blocks_organizer(self) -> None:
+        _client(self.me).post(reverse("journal:calendar_link"))
+        token = Preference.objects.get(user=self.me).calendar_token
+        assert token
+        feed = reverse("journal:private_events_ics", args=[token])
+        Takahe.block(self.me.identity.pk, self.host.identity.pk)
+        Takahe.block(self.me.identity.pk, self.remote.pk)
+        html = _client(self.me).get(reverse("journal:my_events")).content.decode()
+        text = Client().get(feed).content.decode()
+        for shown in (html, text):
+            assert "Host going" not in shown
+            assert "Peer" not in shown
+            assert "Mine public" in shown
+
+    def test_peer_times_and_text_at_the_edges(self) -> None:
+        far = _peer_event(
+            self.remote,
+            32,
+            name="Far",
+            startTime="9997-01-01T00:00:00-12:00",
+            content="<p>Line one\r\nEND:VCALENDAR</p>",
+            location={
+                "type": "Place",
+                "name": "Hall",
+                "address": "1 Main St\r\nATTENDEE:x",
+            },
+        )
+        early = _peer_event(
+            self.remote, 33, name="Early", startTime="0003-06-01T00:00:00+14:00"
+        )
+        _answer(self.me, far.pk, "going")
+        _answer(self.me, early.pk, "maybe")
+        client = _client(self.me)
+        assert client.get(reverse("journal:my_events")).status_code == 200
+        past = client.get(reverse("journal:my_events") + "?tab=past")
+        assert past.status_code == 200 and b"Early" in past.content
+        headers = {"HTTP_AUTHORIZATION": f"Bearer {api_token(self.me)}"}
+        for query in ("", "?past=true"):
+            r = Client().get("/api/me/event/attending" + query, **headers)
+            assert r.status_code == 200
+        client.post(reverse("journal:calendar_link"))
+        token = Preference.objects.get(user=self.me).calendar_token
+        assert token
+        r = Client().get(reverse("journal:private_events_ics", args=[token]))
+        assert r.status_code == 200
+        lines = r.content.decode().replace("\r\n ", "").split("\r\n")
+        assert "DTSTART:99970101T120000Z" in lines
+        assert "DTSTART:00030531T100000Z" in lines
+        assert lines.count("END:VCALENDAR") == 1
+        assert not any(line.startswith(("ATTENDEE", "X-EVIL")) for line in lines)
+
+    def test_api(self) -> None:
         headers = {"HTTP_AUTHORIZATION": f"Bearer {api_token(self.me)}"}
         data = Client().get("/api/me/event/attending", **headers).json()
         titles = [e["title"] for e in data["data"]]
@@ -125,7 +176,7 @@ class TestMyEvents:
         assert [e["title"] for e in data["data"]] == ["Mine past"]
         assert Client().get("/api/me/event/attending").status_code == 401
 
-    def test_private_feed(self):
+    def test_private_feed(self) -> None:
         client = _client(self.me)
         assert client.get(reverse("journal:my_events")).context["calendar_url"] is None
         client.post(reverse("journal:calendar_link"))
@@ -166,7 +217,7 @@ class TestMyEvents:
         assert r.status_code == 404
         assert b"BEGIN:VCALENDAR" not in r.content
 
-    def test_feed_gone_with_account(self):
+    def test_feed_gone_with_account(self) -> None:
         _client(self.me).post(reverse("journal:calendar_link"))
         token = Preference.objects.get(user=self.me).calendar_token
         assert token
@@ -174,7 +225,7 @@ class TestMyEvents:
         r = Client().get(reverse("journal:private_events_ics", args=[token]))
         assert r.status_code == 404
 
-    def test_page_query_count(self):
+    def test_page_query_count(self) -> None:
         def queries() -> int:
             client = _client(self.me)
             with (
@@ -196,7 +247,7 @@ class TestMyEvents:
         many = queries()
         assert many == few, (few, many)
 
-    def test_feed_post_deleted(self):
+    def test_feed_post_deleted(self) -> None:
         Takahe.delete_posts([self.going.latest_post_id or 0])
         assert not Post.objects.filter(
             pk=self.going.latest_post_id, state="fanned_out"

@@ -71,7 +71,7 @@ def _events(user: User, kind: str | None = None) -> list[TimelineEvent]:
 @pytest.mark.django_db(databases="__all__")
 class TestEventNotify:
     @pytest.fixture(autouse=True)
-    def setup_data(self):
+    def setup_data(self) -> None:
         self.organizer = User.register(email="ntforg@test.com", username="ntforg")
         self.going = User.register(email="ntfgo@test.com", username="ntfgo")
         self.maybe = User.register(email="ntfmay@test.com", username="ntfmay")
@@ -98,7 +98,7 @@ class TestEventNotify:
         Takahe.mute(self.muting.identity.pk, self.organizer.identity.pk)
         return event
 
-    def test_local_change_tells_those_going(self):
+    def test_local_change_tells_those_going(self) -> None:
         event = self._answered()
         start = event.start_time
         # the text alone, and the same time in another zone, tell nothing
@@ -144,7 +144,7 @@ class TestEventNotify:
         html = _client(self.going).get(reverse("social:events")).content.decode()
         assert "changed an event you responded to" not in html
 
-    def test_online_and_uncancel(self):
+    def test_online_and_uncancel(self) -> None:
         event = self._answered()
         same = {
             "location_name": "Back room",
@@ -159,7 +159,7 @@ class TestEventNotify:
         ]
         assert sorted(changes) == [["cancelled"], ["online"], ["uncancelled"]]
 
-    def test_followers_only_event_tells_only_those_who_see_it(self):
+    def test_followers_only_event_tells_only_those_who_see_it(self) -> None:
         event = self._event(visibility=1)
         Takahe.follow(self.going.identity.pk, self.organizer.identity.pk, True)
         _answer(self.going, event.latest_post_id, "going")
@@ -180,7 +180,7 @@ class TestEventNotify:
         html = _client(self.maybe).get(reverse("social:events")).content.decode()
         assert "changed an event you responded to" not in html
 
-    def test_invitation_renders_with_answers(self):
+    def test_invitation_renders_with_answers(self) -> None:
         event = self._event(invitees=[self.going.identity])
         TimelineEvent.objects.create(
             identity_id=self.going.identity.pk,
@@ -206,7 +206,7 @@ class TestEventNotify:
         assert "<b>party</b>" not in html
         assert reverse("journal:post_rsvp", args=[post.pk]) in html
 
-    def test_rsvp_notification_renders(self):
+    def test_rsvp_notification_renders(self) -> None:
         event = self._event()
         row = _answer(self.maybe, event.latest_post_id, "maybe")
         TimelineEvent.objects.create(
@@ -227,7 +227,7 @@ class TestEventNotify:
             identity_id=self.organizer.identity.pk, type="rsvp", seen=False
         ).exists()
 
-    def test_notification_page_query_count(self):
+    def test_notification_page_query_count(self) -> None:
         def page_queries() -> int:
             client = _client(self.going)
             with (
@@ -275,7 +275,7 @@ class TestEventNotify:
 @pytest.mark.django_db(databases="__all__")
 class TestEventReminder:
     @pytest.fixture(autouse=True)
-    def setup_data(self):
+    def setup_data(self) -> None:
         self.organizer = User.register(email="remorg@test.com", username="remorg")
         self.member = User.register(email="remmem@test.com", username="remmem")
         self.other = User.register(email="remoth@test.com", username="remoth")
@@ -293,7 +293,7 @@ class TestEventReminder:
     def _reminders(self, user: User) -> list[TimelineEvent]:
         return _events(user, "event_reminder")
 
-    def test_window_and_once_per_start(self):
+    def test_window_and_once_per_start(self) -> None:
         now = timezone.now()
         soon = self._event(now + timedelta(hours=23, minutes=59))
         later = self._event(now + timedelta(hours=24, minutes=1), title="Later")
@@ -319,7 +319,7 @@ class TestEventReminder:
         assert remind_events(now) == 1
         assert len(self._reminders(self.member)) == 3
 
-    def test_no_reminder_for_cancelled_declined_taken_back(self):
+    def test_no_reminder_for_cancelled_declined_taken_back(self) -> None:
         now = timezone.now()
         cancelled = self._event(now + timedelta(hours=2), status="cancelled")
         _answer(self.member, cancelled.latest_post_id, "going")
@@ -332,7 +332,7 @@ class TestEventReminder:
         assert remind_events(now) == 0
         assert not self._reminders(self.member)
 
-    def test_all_day_waits_for_its_day(self):
+    def test_all_day_waits_for_its_day(self) -> None:
         now = datetime(2030, 5, 1, 12, 0, tzinfo=UTC)
         berlin_midnight = datetime(2030, 5, 3, 0, 0, tzinfo=UTC) - timedelta(hours=2)
         event = self._event(
@@ -344,7 +344,7 @@ class TestEventReminder:
         assert event.latest_post_id not in due_events(now)
         assert event.latest_post_id in due_events(now + timedelta(hours=12))
 
-    def test_peer_event(self):
+    def test_peer_event(self) -> None:
         now = timezone.now()
         post = _peer_event(self.remote, 7)
         cancelled = _peer_event(self.remote, 8, eventStatus="EventCancelled")
@@ -361,7 +361,9 @@ class TestEventReminder:
         _answer(self.other, post.pk, "going")
         assert remind_events(now) == 0
 
-    def test_one_bad_row_does_not_stop_the_run(self, monkeypatch):
+    def test_one_bad_row_does_not_stop_the_run(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         now = timezone.now()
         first = self._event(now + timedelta(hours=1))
         second = self._event(now + timedelta(hours=2), title="Second")
@@ -377,13 +379,13 @@ class TestEventReminder:
         monkeypatch.setattr(Takahe, "attendees_here", staticmethod(flaky))
         assert remind_events(now) == 1
 
-    def test_cron_switch(self, monkeypatch):
+    def test_cron_switch(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(SiteConfig.system, "disable_cron_jobs", [])
         assert EventReminder.get_enabled_interval() == timedelta(minutes=15)
         monkeypatch.setattr(SiteConfig.system, "disable_cron_jobs", ["EventReminder"])
         assert EventReminder.get_enabled_interval() is None
 
-    def test_account_removal_drops_notifications(self):
+    def test_account_removal_drops_notifications(self) -> None:
         now = timezone.now()
         event = self._event(now + timedelta(hours=1))
         _answer(self.member, event.latest_post_id, "going")

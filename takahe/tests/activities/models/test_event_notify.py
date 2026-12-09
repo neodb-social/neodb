@@ -2,8 +2,11 @@
 what changed, and what the Mastodon API keeps out."""
 
 import datetime
+from collections.abc import Iterator
+from typing import Any
 
 import pytest
+from django.test import Client
 from django.utils import timezone
 
 from activities.models import (
@@ -22,7 +25,7 @@ RSVP = PostInteraction.Types.rsvp
 
 
 @pytest.fixture(autouse=True)
-def _quiet_neodb(monkeypatch):
+def _quiet_neodb(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         "django.conf.settings.NEODB_MQ",
         type("Queue", (), {"enqueue": lambda self, *a, **kw: None})(),
@@ -30,7 +33,7 @@ def _quiet_neodb(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _enable_federation(settings):
+def _enable_federation(settings: Any) -> Iterator[None]:
     original = settings.SETUP.NO_FEDERATION
     settings.SETUP.NO_FEDERATION = False
     yield
@@ -64,7 +67,7 @@ def _local_event(
     return Post.objects.get(pk=post.pk)
 
 
-def _remote_event(remote: Identity, **extra) -> dict:
+def _remote_event(remote: Identity, **extra: Any) -> dict:
     return {
         "id": "https://remote.test/events/1",
         "type": "Event",
@@ -118,8 +121,11 @@ def _notes(identity: Identity, kind: str) -> list[TimelineEvent]:
 
 @pytest.mark.django_db
 def test_invitees_are_mentioned_and_reached(
-    identity, other_identity, remote_identity, config_system
-):
+    identity: Identity,
+    other_identity: Identity,
+    remote_identity: Identity,
+    config_system: Any,
+) -> None:
     post = _local_event(
         identity,
         visibility=Post.Visibilities.followers,
@@ -154,8 +160,8 @@ def test_invitees_are_mentioned_and_reached(
 
 @pytest.mark.django_db
 def test_peer_invitee_answers_followers_only_event(
-    identity, remote_identity, config_system
-):
+    identity: Identity, remote_identity: Identity, config_system: Any
+) -> None:
     post = _local_event(identity, visibility=Post.Visibilities.followers)
 
     def join(n: int) -> None:
@@ -181,8 +187,11 @@ def test_peer_invitee_answers_followers_only_event(
 
 @pytest.mark.django_db
 def test_organizer_told_of_answers_once(
-    identity, other_identity, remote_identity, config_system
-):
+    identity: Identity,
+    other_identity: Identity,
+    remote_identity: Identity,
+    config_system: Any,
+) -> None:
     post = _local_event(identity)
     row = _set(other_identity, post, "going")
     [note] = _notes(identity, "rsvp")
@@ -226,8 +235,8 @@ def test_organizer_told_of_answers_once(
 @pytest.mark.django_db
 @pytest.mark.parametrize("mute", [True, False])
 def test_no_answer_notification_from_one_muted_or_blocked(
-    identity, other_identity, config_system, mute
-):
+    identity: Identity, other_identity: Identity, config_system: Any, mute: bool
+) -> None:
     Block.objects.create(source=identity, target=other_identity, mute=mute)
     post = _local_event(identity)
     _set(other_identity, post, "going")
@@ -236,9 +245,12 @@ def test_no_answer_notification_from_one_muted_or_blocked(
 
 @pytest.mark.django_db
 def test_answer_notification_failure_does_not_hold_the_answer(
-    identity, other_identity, config_system, monkeypatch
-):
-    def boom(*args, **kwargs):
+    identity: Identity,
+    other_identity: Identity,
+    config_system: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def boom(*args: Any, **kwargs: Any) -> None:
         raise RuntimeError("boom")
 
     monkeypatch.setattr(TimelineEvent, "sync_rsvp", classmethod(boom))
@@ -247,7 +259,7 @@ def test_answer_notification_failure_does_not_hold_the_answer(
     assert row.state == PostInteractionStates.fanned_out
 
 
-def _update(remote: Identity, n: int, **changes) -> str:
+def _update(remote: Identity, n: int, **changes: Any) -> str:
     obj = _remote_event(remote, updated=f"2026-01-0{n + 1}T00:00:00Z", **changes)
     return _receive(
         {
@@ -261,8 +273,11 @@ def _update(remote: Identity, n: int, **changes) -> str:
 
 @pytest.mark.django_db
 def test_update_of_a_peer_event_tells_what_changed(
-    identity, other_identity, remote_identity, config_system
-):
+    identity: Identity,
+    other_identity: Identity,
+    remote_identity: Identity,
+    config_system: Any,
+) -> None:
     post = Post.by_ap(_remote_event(remote_identity), create=True)
     _set(identity, post, "going")
     _set(other_identity, post, "declined")
@@ -306,12 +321,15 @@ def test_update_of_a_peer_event_tells_what_changed(
 
 @pytest.mark.django_db
 def test_update_never_fails_on_the_notification(
-    identity, remote_identity, config_system, monkeypatch
-):
+    identity: Identity,
+    remote_identity: Identity,
+    config_system: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     post = Post.by_ap(_remote_event(remote_identity), create=True)
     _set(identity, post, "going")
 
-    def boom(*args, **kwargs):
+    def boom(*args: Any, **kwargs: Any) -> None:
         raise RuntimeError("boom")
 
     monkeypatch.setattr(TimelineEvent, "add_event_updated", classmethod(boom))
@@ -322,7 +340,7 @@ def test_update_never_fails_on_the_notification(
     assert post.type_data["object"]["startTime"] == "2030-06-02T19:00:00+02:00"
 
 
-def test_event_changes():
+def test_event_changes() -> None:
     base = {
         "startTime": "2030-06-01T19:00:00+02:00",
         "location": [
@@ -359,8 +377,12 @@ def test_event_changes():
 
 @pytest.mark.django_db
 def test_mastodon_api_keeps_event_notifications_out(
-    api_client, identity, other_identity, remote_identity, config_system
-):
+    api_client: Client,
+    identity: Identity,
+    other_identity: Identity,
+    remote_identity: Identity,
+    config_system: Any,
+) -> None:
     post = _local_event(identity)
     row = _set(other_identity, post, "going")
     assert _notes(identity, "rsvp")

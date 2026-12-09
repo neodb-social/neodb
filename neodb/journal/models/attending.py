@@ -3,6 +3,7 @@ maybe to, here and on other servers. The My events page, its API and the
 private calendar feed read them from here."""
 
 import hashlib
+import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -16,6 +17,8 @@ from users.models import APIdentity
 
 from .common import PiecePost
 from .event import Event
+
+logger = logging.getLogger(__name__)
 
 # how many organized events, and how many answers, are read for a member;
 # the newest of each
@@ -137,7 +140,14 @@ def entry_events(
         piece = pieces.get(links.get(post.pk, 0))
         if piece is not None:
             result.append((entry, post, piece, True))
-        elif not post.local and (event := _event_of_post(post)) is not None:
+            continue
+        try:
+            event = None if post.local else _event_of_post(post)
+        except Exception:
+            # one event a peer sent in a form not foreseen leaves out only it
+            logger.exception(f"unable to read the event of post {post.pk}")
+            continue
+        if event is not None:
             result.append((entry, post, event, False))
     return result
 
