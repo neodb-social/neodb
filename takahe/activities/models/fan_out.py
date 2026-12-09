@@ -1,5 +1,6 @@
 import copy
 import logging
+from typing import TYPE_CHECKING
 
 import httpx
 from django.db import models
@@ -12,6 +13,9 @@ from stator.exceptions import TryAgainLater
 from stator.models import State, StateField, StateGraph, StatorModel
 from users.models import Block, FollowStates, Identity
 from users.models.system_actor import SystemActor
+
+if TYPE_CHECKING:
+    from activities.models.post_interaction import PostInteraction
 
 logger = logging.getLogger(__name__)
 
@@ -114,12 +118,13 @@ class FanOutStates(StateGraph):
         return None
 
     @classmethod
-    def _deliver_rsvp(cls, instance: "FanOut", interaction) -> State:
+    def _deliver_rsvp(cls, instance: "FanOut", interaction: "PostInteraction") -> State:
         """
         Sends the activity an answer to an event queued: from a member here
         to the organizer, or the organizer's Accept to a peer who joined.
         """
-        if not instance.subject_document:
+        post = interaction.post
+        if not instance.subject_document or post.type != post.Types.event:
             return cls.skipped
         # a change of answer queues an Undo or Leave and then the new one,
         # which must arrive in that order

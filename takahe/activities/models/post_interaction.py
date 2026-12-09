@@ -9,6 +9,7 @@ from core.event_time import (
     RSVP_ACCEPT,
     RSVP_JOIN,
     needs_approval,
+    parse_time,
     rsvp_dialect,
     takes_attendees,
 )
@@ -25,7 +26,7 @@ from django.db import models, transaction
 from django.utils import timezone
 from stator.models import State, StateField, StateGraph, StatorModel
 
-from activities.models.fan_out import FanOut
+from activities.models.fan_out import FanOut, FanOutStates
 from activities.models.post import Post, PostStates
 from activities.models.post_types import QuestionData, vote_value
 from activities.models.timeline_event import TimelineEvent
@@ -56,6 +57,21 @@ _RSVP_TO_AP = {
     RSVP_DECLINED: "Reject",
 }
 _DELETED_POST_STATES = ("deleted", "deleted_fanned_out")
+
+
+def _answer_time(value: Any) -> datetime.datetime | None:
+    """When a peer published an answer, or a Leave or Undo of it: in UTC
+    and not after now. None when it is missing or does not parse."""
+    when = parse_time(value)
+    if when is None:
+        return None
+    return min(when.astimezone(datetime.UTC), timezone.now())
+
+
+def _kept_time(meta: dict[str, Any], *keys: str) -> datetime.datetime | None:
+    """The latest of the times kept under ``keys`` in an answer's metadata."""
+    times = [_answer_time(meta.get(key)) for key in keys]
+    return max((t for t in times if t is not None), default=None)
 
 
 class PostInteractionStates(StateGraph):
@@ -286,6 +302,22 @@ class PostInteraction(StatorModel):
     class Meta:
         indexes = [models.Index(fields=["type", "identity", "post"])]
 
+    def transition_attempt(self) -> State | None:
+        """
+        As for every stator model. But handle_rsvp sets the state of an
+        answer itself, and NeoDB may set it again in the meantime; the next
+        attempt that the stator then schedules would hold that change back
+        by one interval, so it is taken back when the state changed since
+        this attempt began.
+        """
+        changed = self.state_changed
+        result = super().transition_attempt()
+        if result is None and self.type == self.Types.rsvp:
+            PostInteraction.objects.filter(pk=self.pk).exclude(
+                state_changed=changed
+            ).update(state_next_attempt=None)
+        return result
+
     @classmethod
     def transition_delete_due(cls) -> int | None:
         """
@@ -487,7 +519,10 @@ class PostInteraction(StatorModel):
 
     @property
     def rsvp_event(self) -> dict[str, Any]:
-        """The AS Event of the post answered, as kept in its type_data."""
+        """The AS Event of the post answered, as kept in its type_data;
+        empty for any other post, as an Article also keeps its object."""
+        if self.post.type != Post.Types.event:
+            return {}
         data = self.post.type_data
         obj = data.get("object") if isinstance(data, dict) else None
         return obj if isinstance(obj, dict) else {}
@@ -571,7 +606,10 @@ class PostInteraction(StatorModel):
 
     def fan_out_rsvp(self, active: bool) -> None:
         """Queues what this answer owes a peer, and saves it."""
-        if self.post.state in _DELETED_POST_STATES:
+        if (
+            self.post.state in _DELETED_POST_STATES
+            or self.post.type != Post.Types.event
+        ):
             return
         documents: list[dict[str, Any]] = []
         recipient = None
@@ -587,6 +625,9 @@ class PostInteraction(StatorModel):
             and not self.identity.local
             and self.value == RSVP_GOING
             and self.rsvp_metadata.get("dialect") == RSVP_JOIN
+            and not FanOut.objects.filter(
+                subject_post_interaction=self, state=FanOutStates.new
+            ).exists()
         ):
             documents = [self.to_rsvp_accept_ap()]
             recipient = self.identity
@@ -882,6 +923,9 @@ class PostInteraction(StatorModel):
             except cls.DoesNotExist, Post.DoesNotExist:
                 # Well I guess we don't need to undo it do we
                 return
+            if interaction.type == cls.Types.rsvp:
+                # an answer is taken back by Leave or by Undo of the answer
+                return
             # Verify the actor matches
             if not interaction.identity.is_actor_uri(data["actor"]):
                 raise ActorMismatchError("Actor mismatch on interaction undo")
@@ -1077,14 +1121,14 @@ class PostInteraction(StatorModel):
                 .order_by("-pk")
                 .first()
             )
-            published = parse_ld_date(data.get("published"))
-            if published is not None:
-                if published.tzinfo is None:
-                    published = published.replace(tzinfo=datetime.UTC)
-                published = published.astimezone(datetime.UTC)
-            told = row.rsvp_metadata.get("published") if row is not None else None
-            if published and told and published < parse_ld_date(told):
-                # a late copy of an answer since replaced
+            published = _answer_time(data.get("published"))
+            told = (
+                _kept_time(row.rsvp_metadata, "published", "left")
+                if row is not None
+                else None
+            )
+            if published and told and published < told:
+                # a late copy of an answer since replaced or taken back
                 return
             dialect = RSVP_JOIN if kind == "join" else RSVP_ACCEPT
             meta: dict[str, Any] = {"dialect": dialect}
@@ -1117,23 +1161,60 @@ class PostInteraction(StatorModel):
 
     @classmethod
     def withdraw_rsvp(
-        cls, post: Post, identity: Identity, object_uri: str | None = None
+        cls,
+        post: Post,
+        identity: Identity,
+        object_uri: str | None = None,
+        published: datetime.datetime | None = None,
     ) -> None:
-        """Takes back the answer of a peer to a local event: the one that
-        stands, or only the one with this id."""
-        rows = cls.objects.filter(
-            type=cls.Types.rsvp,
-            identity=identity,
-            post=post,
-            state__in=PostInteractionStates.group_active(),
-        )
-        if object_uri:
-            rows = rows.filter(object_uri=object_uri)
+        """
+        Takes back the answer of a peer to a local event: the one that
+        stands, or only the one with this id. A Leave or Undo published
+        before the answer kept is a late copy and is dropped. Its time is
+        kept, also without an answer yet, so an answer published before it
+        that arrives later is dropped too. An Accept of the Join that is
+        still queued is not sent.
+        """
         with transaction.atomic():
-            Post.objects.select_for_update(no_key=True).filter(pk=post.pk).first()
-            cls.transition_perform_queryset(
-                rows, PostInteractionStates.undone_fanned_out
+            post = (
+                Post.objects.select_for_update(no_key=True).filter(pk=post.pk).first()
             )
+            if post is None:
+                return
+            row = (
+                cls.objects.select_for_update()
+                .filter(type=cls.Types.rsvp, identity=identity, post=post)
+                .order_by("-pk")
+                .first()
+            )
+            if row is None:
+                if published is not None:
+                    row = cls.objects.create(
+                        type=cls.Types.rsvp,
+                        identity=identity,
+                        post=post,
+                        metadata={"left": format_ld_date(published)},
+                    )
+                    row.transition_perform(PostInteractionStates.undone_fanned_out)
+                return
+            if object_uri and row.object_uri != object_uri:
+                return
+            meta = dict(row.rsvp_metadata)
+            if published is not None:
+                answered = _kept_time(meta, "published")
+                if answered is not None and published < answered:
+                    return
+                meta["left"] = format_ld_date(published)
+                row.metadata = meta
+                row.save(update_fields=["metadata", "updated"])
+            if row.state in PostInteractionStates.group_active():
+                FanOut.transition_perform_queryset(
+                    FanOut.objects.filter(
+                        subject_post_interaction=row, state=FanOutStates.new
+                    ),
+                    FanOutStates.skipped,
+                )
+                row.transition_perform(PostInteractionStates.undone_fanned_out)
 
     @classmethod
     def handle_rsvp_leave_ap(cls, data: dict) -> None:
@@ -1141,7 +1222,9 @@ class PostInteraction(StatorModel):
         post = cls.local_event(cls.rsvp_event_uri(data.get("object")))
         identity = cls.known_actor(get_str_or_id(data.get("actor")))
         if post is not None and identity is not None:
-            cls.withdraw_rsvp(post, identity)
+            cls.withdraw_rsvp(
+                post, identity, published=_answer_time(data.get("published"))
+            )
 
     @classmethod
     def handle_rsvp_undo_ap(cls, data: dict) -> None:
@@ -1160,6 +1243,7 @@ class PostInteraction(StatorModel):
         identity = cls.known_actor(actor_uri)
         if identity is None:
             return
+        published = _answer_time(data.get("published"))
         inner_id = get_str_or_id(inner)
         if inner_id:
             row = (
@@ -1170,12 +1254,12 @@ class PostInteraction(StatorModel):
                 .first()
             )
             if row is not None:
-                cls.withdraw_rsvp(row.post, identity, inner_id)
+                cls.withdraw_rsvp(row.post, identity, inner_id, published)
             return
         if get_first_concrete_type(inner.get("type")) == "join":
             post = cls.local_event(cls.rsvp_event_uri(inner.get("object")))
             if post is not None:
-                cls.withdraw_rsvp(post, identity)
+                cls.withdraw_rsvp(post, identity, published=published)
 
     def is_organizer(self, actor_uri: str | None) -> bool:
         """Whether an actor answers Joins of the peer's event answered: its
@@ -1229,7 +1313,7 @@ class PostInteraction(StatorModel):
                     .select_related("post__author")
                     .first()
                 )
-        if row is None:
+        if row is None or row.post.type != Post.Types.event:
             return False
         if not row.is_organizer(get_str_or_id(data.get("actor"))):
             raise ActorMismatchError("Only the organizer answers a Join")

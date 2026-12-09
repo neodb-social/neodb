@@ -234,6 +234,7 @@ def test_join_is_accepted_with_the_join_embedded(
     # signed by the organizer, delivered to the joiner alone
     httpx_mock.add_response(url=INBOX, status_code=202)
     assert FanOutStates.handle_new(fan_outs[0]) == FanOutStates.sent
+    fan_outs[0].transition_perform(FanOutStates.sent)
     request = httpx_mock.get_request(url=INBOX)
     assert "signature" in request.headers
     body = json.loads(request.content)
@@ -884,7 +885,7 @@ def test_post_is_locked_before_the_answer(identity, remote_identity, config_syst
         "activities_postinteraction",
     ]
     leave = dict(join, type="Leave", id="https://remote.test/answers/2")
-    assert _locks(lambda: _receive(leave)) == [
+    assert _locks(lambda: _receive(leave))[:2] == [
         "activities_post",
         "activities_postinteraction",
     ]
@@ -1106,3 +1107,189 @@ def test_post_or_answer_gone_before_the_lock(
         "object": {"type": "Join", "id": row.object_uri},
     }
     assert _receive(accept) == "processed"
+
+
+# --- times, order and kinds of posts ---
+
+
+def _activity(remote: Identity, kind: str, n: int, obj, published=None) -> dict:
+    data = {
+        "type": kind,
+        "id": f"https://remote.test/activities/{n}",
+        "actor": remote.actor_uri,
+        "object": obj,
+    }
+    if published is not None:
+        data["published"] = published
+    return data
+
+
+@pytest.mark.django_db
+def test_published_times_that_do_not_compute(identity, remote_identity, config_system):
+    post = _local_event(identity)
+    for n, published in enumerate(
+        ["0001-01-01T00:00:00+14:00", "9999-12-31T23:59:59-14:00", "yesterday", 7]
+    ):
+        answer = _activity(remote_identity, "Accept", n, post.object_uri, published)
+        assert _receive(answer) == "processed"
+        row = _live(post, remote_identity)
+        assert row is not None
+        assert "published" not in row.metadata
+    # a time to come counts as now, so it does not sort the peer first
+    soon = (timezone.now() + datetime.timedelta(days=30)).isoformat()
+    assert _receive(_activity(remote_identity, "Join", 9, post.object_uri, soon))
+    row = _live(post, remote_identity)
+    assert row.published <= timezone.now()
+
+
+@pytest.mark.django_db
+def test_leave_in_order_of_publication(identity, remote_identity, config_system):
+    post = _local_event(identity)
+    uri = post.object_uri
+    _receive(_activity(remote_identity, "Join", 1, uri, "2026-12-01T10:00:00Z"))
+    _receive(_activity(remote_identity, "Leave", 2, uri, "2026-12-01T11:00:00Z"))
+    assert _live(post, remote_identity) is None
+    _receive(_activity(remote_identity, "Join", 3, uri, "2026-12-01T12:00:00Z"))
+    assert _live(post, remote_identity) is not None
+    # a late copy of the Leave does not take back the newer Join
+    _receive(_activity(remote_identity, "Leave", 4, uri, "2026-12-01T11:00:00Z"))
+    assert _live(post, remote_identity).object_uri.endswith("/activities/3")
+    _receive(_activity(remote_identity, "Leave", 5, uri, "2026-12-01T13:00:00Z"))
+    assert _live(post, remote_identity) is None
+    # a Join that arrives after the Leave that followed it does not count
+    _receive(_activity(remote_identity, "Join", 6, uri, "2026-12-01T12:30:00Z"))
+    assert _live(post, remote_identity) is None
+    # a Leave before any Join, and then that Join
+    other = _local_event(identity)
+    ouri = other.object_uri
+    _receive(_activity(remote_identity, "Leave", 8, ouri, "2026-12-01T11:00:00Z"))
+    _receive(_activity(remote_identity, "Join", 7, ouri, "2026-12-01T10:00:00Z"))
+    assert _live(other, remote_identity) is None
+    # without a published time, as today: applied
+    _receive(_activity(remote_identity, "Join", 9, ouri))
+    assert _live(other, remote_identity) is not None
+    _receive(_activity(remote_identity, "Leave", 10, ouri))
+    assert _live(other, remote_identity) is None
+
+
+@pytest.mark.django_db
+def test_one_accept_queued_at_a_time(identity, remote_identity, config_system):
+    post = _local_event(identity)
+    _answer(remote_identity, post, "Join", post.object_uri, 1)
+    row = _run(_live(post, remote_identity))
+    assert len(_sent(row)) == 1
+    _answer(remote_identity, post, "Join", post.object_uri, 2)
+    row = _run(_live(post, remote_identity))
+    assert row.object_uri == "https://remote.test/answers/2"
+    assert len(_sent(row)) == 1
+
+
+@pytest.mark.django_db
+def test_leave_cancels_a_queued_accept(identity, remote_identity, config_system):
+    post = _local_event(identity)
+    _answer(remote_identity, post, "Join", post.object_uri, 1)
+    row = _run(_live(post, remote_identity))
+    [fan_out] = FanOut.objects.filter(subject_post_interaction=row)
+    assert fan_out.state == "new"
+    _answer(remote_identity, post, "Leave", post.object_uri, 2)
+    fan_out.refresh_from_db()
+    assert fan_out.state == "skipped"
+
+
+@pytest.mark.django_db
+def test_answers_belong_to_events_only(
+    identity, other_identity, remote_identity, config_system
+):
+    # an Article keeps its object in type_data as an Event does
+    article = _remote_event(remote_identity, joinMode="free")
+    Post.objects.filter(pk=article.pk).update(type=Post.Types.article)
+    article = Post.objects.get(pk=article.pk)
+    row = _set(identity, article, "going")
+    assert row.state == "fanned_out"
+    assert _sent(row) == []
+    assert row.rsvp_event == {}
+    local = _local_event(other_identity)
+    Post.objects.filter(pk=local.pk).update(type=Post.Types.article)
+    assert _answer(remote_identity, local, "Join", local.object_uri) == "processed"
+    assert not _rows(local).exists()
+    # a row there from before sends no Accept
+    peer = PostInteraction.objects.create(
+        type=RSVP,
+        identity=remote_identity,
+        post=local,
+        value="going",
+        metadata={"dialect": "join"},
+    )
+    assert _sent(_run(peer)) == []
+    # and a queued delivery is skipped
+    fan_out = FanOut.objects.create(
+        type=FanOut.Types.interaction,
+        identity=remote_identity,
+        subject_post=local,
+        subject_post_interaction=peer,
+        subject_document={"type": "Accept", "id": "x"},
+    )
+    fan_out = FanOut.objects.get(pk=fan_out.pk)
+    assert FanOutStates.handle_new(fan_out) == FanOutStates.skipped
+
+
+@pytest.mark.django_db
+def test_undo_of_a_like_leaves_an_answer(identity, remote_identity, config_system):
+    post = _local_event(identity)
+    _answer(remote_identity, post, "Join", post.object_uri, 1)
+    undo = {
+        "type": "Undo",
+        "id": "https://remote.test/undo/1",
+        "actor": remote_identity.actor_uri,
+        "object": {
+            "type": "Like",
+            "id": "https://remote.test/answers/1",
+            "actor": remote_identity.actor_uri,
+            "object": post.object_uri,
+        },
+    }
+    assert _receive(undo) == "processed"
+    assert _live(post, remote_identity) is not None
+    assert _receive(dict(undo, object=dict(undo["object"], type="Announce")))
+    assert _live(post, remote_identity) is not None
+
+
+@pytest.mark.django_db
+def test_stator_keeps_a_change_made_meanwhile(
+    identity, remote_identity, config_system, monkeypatch
+):
+    post = _remote_event(remote_identity, joinMode="free")
+    row = _set(identity, post, "going")
+    row.value = "maybe"
+    row.save()
+    row.transition_perform(PostInteractionStates.new)
+    handle = PostInteractionStates.handle_rsvp
+
+    def changed_meanwhile(instance: PostInteraction) -> None:
+        handle(instance)
+        # NeoDB sets the answer again once the lock is released
+        again = PostInteraction.objects.get(pk=instance.pk)
+        again.value = "going"
+        again.save()
+        again.transition_perform(PostInteractionStates.new)
+
+    monkeypatch.setattr(PostInteractionStates, "handle_rsvp", changed_meanwhile)
+    PostInteraction.objects.get(pk=row.pk).transition_attempt()
+    row = PostInteraction.objects.get(pk=row.pk)
+    assert row.state == "new"
+    assert row.state_next_attempt is None
+
+
+@pytest.mark.django_db
+def test_member_answer_on_a_replaced_post_sends_nothing(
+    identity, other_identity, config_system
+):
+    # NeoDB replaces the post of an event whose visibility changed: it marks
+    # the old one deleted and its answers undone, and gives the answers of
+    # members here again on the new post
+    post = _local_event(identity)
+    row = _set(other_identity, post, "going")
+    Post.objects.filter(pk=post.pk).update(state="deleted")
+    PostInteraction.objects.filter(pk=row.pk).update(state="undone")
+    assert _run(row).state == "undone_fanned_out"
+    assert _sent(row) == []
