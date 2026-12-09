@@ -378,6 +378,15 @@ def test_file_of_empty_objects_refused_before_parsing(tmp_path, monkeypatch):
         read_export(_write(tmp_path, swarm_zip({"checkins1.json": bomb})))
 
 
+def test_long_history_in_one_file(tmp_path):
+    items = [swarm_checkin(checkin_id=f"c{i}", shout="s" * 200) for i in range(20_000)]
+    raw = swarm_file(items)
+    assert 8 * 1024 * 1024 < len(raw) < swarm.MAX_CHECKIN_FILE_SIZE
+    assert len(read_export(_write(tmp_path, raw, "checkins.json")).visits) == 20_000
+
+
 def test_file_limits():
-    assert swarm.MAX_CHECKIN_FILE_SIZE == 8 * 1024 * 1024
-    assert swarm.MAX_OBJECTS_PER_FILE == 400_000
+    assert swarm.MAX_CHECKIN_FILE_SIZE == 32 * 1024 * 1024
+    assert swarm.MAX_OBJECTS_PER_FILE == 2_000_000
+    assert swarm.MAX_CHECKIN_TOTAL_SIZE == 256 * 1024 * 1024
+    assert swarm.MAX_VISITS == 100_000

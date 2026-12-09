@@ -56,15 +56,16 @@ _CHECKIN_FILE = re.compile(r"^checkins\d*\.json$", re.IGNORECASE)
 # a zip holds photos too, so its members are many
 MAX_ZIP_MEMBERS = 100_000
 MAX_CHECKIN_FILES = 100
-# uncompressed size of one check-in file, and of all of them
-MAX_CHECKIN_FILE_SIZE = 8 * 1024 * 1024
+# uncompressed size of one check-in file, and of all of them; older exports
+# put all the check-ins of a long history in one checkins.json
+MAX_CHECKIN_FILE_SIZE = 32 * 1024 * 1024
 MAX_CHECKIN_TOTAL_SIZE = 256 * 1024 * 1024
 # JSON objects of one check-in file, counted as "{" before it is parsed. A
-# check-in takes hundreds of bytes and a few objects (it, its venue, its
-# comments), so a file of 8 MiB holds some tens of thousands of objects;
-# "[{},{},...]" would hold millions, each a Python dict of some hundred
-# bytes in memory.
-MAX_OBJECTS_PER_FILE = 400_000
+# check-in has about 5 to 10 objects (it, its venue, its comments and so
+# on), so MAX_VISITS of them stay far below this; a file of "[{},{},...]"
+# is refused before it becomes millions of Python dicts, each of some
+# hundred bytes in memory.
+MAX_OBJECTS_PER_FILE = 2_000_000
 # a zone offset beyond this is not one
 _MAX_OFFSET_MINUTES = 18 * 60
 _NO_VENUE_TYPES = frozenset({"venueless", "shout"})
