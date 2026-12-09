@@ -24,6 +24,7 @@ import httpx
 from atproto_identity.did.resolver import DidResolver
 from django.conf import settings
 from django.utils.translation import gettext as _
+from django.utils.translation import ngettext
 
 from catalog.models.place import coerce_coordinates
 from common.validators import is_valid_url
@@ -234,7 +235,11 @@ class AnchorImporter(CheckinImportMixin, BaseImporter):
         self.metadata["processed"] += bad
         if bad:
             self.metadata["failed_items"].append(
-                _("{count} records of Anchor could not be read.").format(count=bad)
+                ngettext(
+                    "{count} record of Anchor could not be read.",
+                    "{count} records of Anchor could not be read.",
+                    bad,
+                ).format(count=bad)
             )
         if not records:
             self.metadata["notes"].append(

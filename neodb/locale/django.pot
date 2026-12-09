@@ -13512,131 +13512,137 @@ msgstr ""
 msgid "Hide map"
 msgstr ""
 
-#: journal/importers/anchor.py:62
+#: journal/importers/anchor.py:63
 msgid "Unable to find the server of your ATProto account."
 msgstr ""
 
-#: journal/importers/anchor.py:114
+#: journal/importers/anchor.py:115
 #, python-brace-format
 msgid "Your repository has more than {count} records of Anchor."
 msgstr ""
 
-#: journal/importers/anchor.py:207
+#: journal/importers/anchor.py:208
 msgid "The ATProto account of this import is no longer linked."
 msgstr ""
 
-#: journal/importers/anchor.py:224
+#: journal/importers/anchor.py:225
 msgid "Unable to read your ATProto repository. Try again later."
 msgstr ""
 
-#: journal/importers/anchor.py:237
+#: journal/importers/anchor.py:239
 #, python-brace-format
-msgid "{count} records of Anchor could not be read."
-msgstr ""
+msgid "{count} record of Anchor could not be read."
+msgid_plural "{count} records of Anchor could not be read."
+msgstr[0] ""
+msgstr[1] ""
 
-#: journal/importers/anchor.py:241
+#: journal/importers/anchor.py:246
 msgid "No check-ins of Anchor were found in your ATProto repository."
 msgstr ""
 
-#: journal/importers/checkin.py:484
+#: journal/importers/checkin.py:496
 #, python-brace-format
 msgid "{imported} imported, {skipped} skipped, {unresolved} not found, {failed} failed."
 msgstr ""
 
-#: journal/importers/checkin.py:531
+#: journal/importers/checkin.py:543
 msgid "place not found"
 msgstr ""
 
-#: journal/importers/checkin.py:532
+#: journal/importers/checkin.py:544
 msgid "no place name"
 msgstr ""
 
-#: journal/importers/checkin.py:533
+#: journal/importers/checkin.py:545
 msgid "place search failed, import again later"
 msgstr ""
 
-#: journal/importers/checkin.py:534
+#: journal/importers/checkin.py:546
 msgid "not searched yet, import again to continue"
 msgstr ""
 
-#: journal/importers/checkin.py:545
+#: journal/importers/checkin.py:557
 #, python-brace-format
 msgid "{first} to {last}, {count} visit"
 msgid_plural "{first} to {last}, {count} visits"
 msgstr[0] ""
 msgstr[1] ""
 
-#: journal/importers/checkin.py:554
+#: journal/importers/checkin.py:566
 msgid "no position"
 msgstr ""
 
-#: journal/importers/checkin.py:556
+#: journal/importers/checkin.py:568
 msgid "no name"
 msgstr ""
 
-#: journal/importers/checkin.py:560
+#: journal/importers/checkin.py:574
 #, python-brace-format
-msgid "and {count} more places"
-msgstr ""
+msgid "and {count} more place"
+msgid_plural "and {count} more places"
+msgstr[0] ""
+msgstr[1] ""
 
-#: journal/importers/checkin.py:629
+#: journal/importers/checkin.py:652
 #, python-brace-format
 msgid "{date}: unable to save the check-in"
 msgstr ""
 
-#: journal/importers/checkin.py:706
+#: journal/importers/checkin.py:729
 msgid "This server does not search OpenStreetMap, so only places already in the catalog were found."
 msgstr ""
 
-#: journal/importers/checkin.py:714
+#: journal/importers/checkin.py:737
 #, python-brace-format
 msgid "Some places were not searched, as one import searches at most {count}: import again to continue."
 msgstr ""
 
-#: journal/importers/swarm.py:75
+#: journal/importers/swarm.py:76
 msgid "The zip file has too many files."
 msgstr ""
 
-#: journal/importers/swarm.py:79
+#: journal/importers/swarm.py:80
 msgid "The zip file names a file outside of it."
 msgstr ""
 
-#: journal/importers/swarm.py:86 journal/importers/swarm.py:209
+#: journal/importers/swarm.py:87 journal/importers/swarm.py:210
 #, python-brace-format
 msgid "{name} is too large."
 msgstr ""
 
-#: journal/importers/swarm.py:90
+#: journal/importers/swarm.py:91
 msgid "The zip file has too many check-in files."
 msgstr ""
 
-#: journal/importers/swarm.py:103
+#: journal/importers/swarm.py:104
 #, python-brace-format
 msgid "{name} is not valid JSON."
 msgstr ""
 
-#: journal/importers/swarm.py:108
+#: journal/importers/swarm.py:109
 #, python-brace-format
 msgid "{name} is not a list of check-ins."
 msgstr ""
 
-#: journal/importers/swarm.py:203
+#: journal/importers/swarm.py:204
 msgid "The zip file has no check-in files."
 msgstr ""
 
-#: journal/importers/swarm.py:216
+#: journal/importers/swarm.py:217
 msgid "The file is too large."
 msgstr ""
 
-#: journal/importers/swarm.py:220
+#: journal/importers/swarm.py:221
 #, python-brace-format
 msgid "The export has more than {count} check-ins."
 msgstr ""
 
-#: journal/importers/swarm.py:271
+#: journal/importers/swarm.py:272
 #, python-brace-format
-msgid "{count} check-ins in the file have no id or time."
-msgstr ""
+msgid "{count} check-in in the file has no id or time."
+msgid_plural "{count} check-ins in the file have no id or time."
+msgstr[0] ""
+msgstr[1] ""
 
 #: users/templates/users/import/_checkin_form.html:5
 #, python-format
@@ -13709,6 +13715,6 @@ msgstr ""
 msgid "Import check-ins from Anchor"
 msgstr ""
 
-#: users/views/data.py:815
+#: users/views/data.py:814
 msgid "Link an ATProto account first."
 msgstr ""

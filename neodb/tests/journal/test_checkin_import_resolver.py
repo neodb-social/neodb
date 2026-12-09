@@ -355,3 +355,17 @@ def test_merged_place_resolves_to_its_target(owner, photon):
     old.save()
     # a merged place is not near
     assert _resolver(owner).resolve(_venue()).found == Found.NOT_FOUND
+
+
+def test_an_unexpected_error_is_one_venue_not_found(owner, photon, monkeypatch):
+    calls: list[int] = []
+
+    def nearby(*args, **kwargs):
+        calls.append(1)
+        raise RuntimeError("broken")
+
+    monkeypatch.setattr(Place, "nearby", nearby)
+    resolver = _resolver(owner)
+    assert resolver.resolve(_venue()).found == Found.ERROR
+    assert resolver.resolve(_venue()).found == Found.ERROR
+    assert calls == [1]

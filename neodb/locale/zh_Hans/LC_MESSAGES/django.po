@@ -13565,130 +13565,133 @@ msgstr "用两根手指移动地图"
 msgid "Hide map"
 msgstr "隐藏地图"
 
-#: journal/importers/anchor.py:62
+#: journal/importers/anchor.py:63
 msgid "Unable to find the server of your ATProto account."
 msgstr "无法找到你的 ATProto 账号所在的服务器。"
 
-#: journal/importers/anchor.py:114
+#: journal/importers/anchor.py:115
 #, python-brace-format
 msgid "Your repository has more than {count} records of Anchor."
 msgstr "你的数据仓库中有超过 {count} 条 Anchor 记录。"
 
-#: journal/importers/anchor.py:207
+#: journal/importers/anchor.py:208
 msgid "The ATProto account of this import is no longer linked."
 msgstr "此次导入所用的 ATProto 账号已不再关联。"
 
-#: journal/importers/anchor.py:224
+#: journal/importers/anchor.py:225
 msgid "Unable to read your ATProto repository. Try again later."
 msgstr "无法读取你的 ATProto 数据仓库，请稍后再试。"
 
-#: journal/importers/anchor.py:237
+#: journal/importers/anchor.py:239
 #, python-brace-format
-msgid "{count} records of Anchor could not be read."
-msgstr "有 {count} 条 Anchor 记录无法读取。"
+msgid "{count} record of Anchor could not be read."
+msgid_plural "{count} records of Anchor could not be read."
+msgstr[0] "有 {count} 条 Anchor 记录无法读取。"
 
-#: journal/importers/anchor.py:241
+#: journal/importers/anchor.py:246
 msgid "No check-ins of Anchor were found in your ATProto repository."
 msgstr "在你的 ATProto 数据仓库中没有找到 Anchor 签到。"
 
-#: journal/importers/checkin.py:484
+#: journal/importers/checkin.py:496
 #, python-brace-format
 msgid "{imported} imported, {skipped} skipped, {unresolved} not found, {failed} failed."
 msgstr "已导入 {imported} 条，跳过 {skipped} 条，未找到地点 {unresolved} 条，失败 {failed} 条。"
 
-#: journal/importers/checkin.py:531
+#: journal/importers/checkin.py:543
 msgid "place not found"
 msgstr "未找到地点"
 
-#: journal/importers/checkin.py:532
+#: journal/importers/checkin.py:544
 msgid "no place name"
 msgstr "没有地点名称"
 
-#: journal/importers/checkin.py:533
+#: journal/importers/checkin.py:545
 msgid "place search failed, import again later"
 msgstr "地点搜索失败，请稍后再次导入"
 
-#: journal/importers/checkin.py:534
+#: journal/importers/checkin.py:546
 msgid "not searched yet, import again to continue"
 msgstr "尚未搜索，再次导入即可继续"
 
-#: journal/importers/checkin.py:545
+#: journal/importers/checkin.py:557
 #, python-brace-format
 msgid "{first} to {last}, {count} visit"
 msgid_plural "{first} to {last}, {count} visits"
 msgstr[0] "{first} 至 {last}，共 {count} 次到访"
 
-#: journal/importers/checkin.py:554
+#: journal/importers/checkin.py:566
 msgid "no position"
 msgstr "没有位置"
 
-#: journal/importers/checkin.py:556
+#: journal/importers/checkin.py:568
 msgid "no name"
 msgstr "没有名称"
 
-#: journal/importers/checkin.py:560
+#: journal/importers/checkin.py:574
 #, python-brace-format
-msgid "and {count} more places"
-msgstr "以及另外 {count} 个地点"
+msgid "and {count} more place"
+msgid_plural "and {count} more places"
+msgstr[0] "以及另外 {count} 个地点"
 
-#: journal/importers/checkin.py:629
+#: journal/importers/checkin.py:652
 #, python-brace-format
 msgid "{date}: unable to save the check-in"
 msgstr "{date}：无法保存签到"
 
-#: journal/importers/checkin.py:706
+#: journal/importers/checkin.py:729
 msgid "This server does not search OpenStreetMap, so only places already in the catalog were found."
 msgstr "本站不搜索 OpenStreetMap，因此只匹配了目录中已有的地点。"
 
-#: journal/importers/checkin.py:714
+#: journal/importers/checkin.py:737
 #, python-brace-format
 msgid "Some places were not searched, as one import searches at most {count}: import again to continue."
 msgstr "每次导入最多搜索 {count} 个地点，部分地点尚未搜索：再次导入即可继续。"
 
-#: journal/importers/swarm.py:75
+#: journal/importers/swarm.py:76
 msgid "The zip file has too many files."
 msgstr "zip 文件中的文件过多。"
 
-#: journal/importers/swarm.py:79
+#: journal/importers/swarm.py:80
 msgid "The zip file names a file outside of it."
 msgstr "zip 文件中有指向其外部的文件路径。"
 
-#: journal/importers/swarm.py:86 journal/importers/swarm.py:209
+#: journal/importers/swarm.py:87 journal/importers/swarm.py:210
 #, python-brace-format
 msgid "{name} is too large."
 msgstr "{name} 过大。"
 
-#: journal/importers/swarm.py:90
+#: journal/importers/swarm.py:91
 msgid "The zip file has too many check-in files."
 msgstr "zip 文件中的签到文件过多。"
 
-#: journal/importers/swarm.py:103
+#: journal/importers/swarm.py:104
 #, python-brace-format
 msgid "{name} is not valid JSON."
 msgstr "{name} 不是有效的 JSON。"
 
-#: journal/importers/swarm.py:108
+#: journal/importers/swarm.py:109
 #, python-brace-format
 msgid "{name} is not a list of check-ins."
 msgstr "{name} 不是签到列表。"
 
-#: journal/importers/swarm.py:203
+#: journal/importers/swarm.py:204
 msgid "The zip file has no check-in files."
 msgstr "zip 文件中没有签到文件。"
 
-#: journal/importers/swarm.py:216
+#: journal/importers/swarm.py:217
 msgid "The file is too large."
 msgstr "文件过大。"
 
-#: journal/importers/swarm.py:220
+#: journal/importers/swarm.py:221
 #, python-brace-format
 msgid "The export has more than {count} check-ins."
 msgstr "导出的数据中有超过 {count} 条签到。"
 
-#: journal/importers/swarm.py:271
+#: journal/importers/swarm.py:272
 #, python-brace-format
-msgid "{count} check-ins in the file have no id or time."
-msgstr "文件中有 {count} 条签到缺少 ID 或时间。"
+msgid "{count} check-in in the file has no id or time."
+msgid_plural "{count} check-ins in the file have no id or time."
+msgstr[0] "文件中有 {count} 条签到缺少 ID 或时间。"
 
 #: users/templates/users/import/_checkin_form.html:5
 #, python-format
@@ -13761,6 +13764,6 @@ msgstr "从 Foursquare Swarm 导入签到"
 msgid "Import check-ins from Anchor"
 msgstr "从 Anchor 导入签到"
 
-#: users/views/data.py:815
+#: users/views/data.py:814
 msgid "Link an ATProto account first."
 msgstr "请先关联 ATProto 账号。"

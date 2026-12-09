@@ -36,6 +36,7 @@ from typing import TYPE_CHECKING, Any
 
 from django.core.cache import cache
 from django.db import transaction
+from django.db.models import Q
 from django.utils.translation import gettext as _
 from django.utils.translation import ngettext
 
@@ -275,7 +276,13 @@ class PlaceResolver:
 
     def resolve(self, venue: Venue) -> Resolution:
         if venue.key not in self._cache:
-            self._cache[venue.key] = self._resolve(venue)
+            try:
+                resolution = self._resolve(venue)
+            except Exception as e:
+                # the error may hold the venue, so only its type is logged
+                logger.error(f"finding the place of a visit failed: {type(e).__name__}")
+                resolution = Resolution(Found.ERROR)
+            self._cache[venue.key] = resolution
         return self._cache[venue.key]
 
     def checked_in(self, place: Place) -> None:
@@ -560,11 +567,12 @@ class CheckinImportMixin(_ImporterBase):
             )
             name = e.name or _("no name")
             lines.append(f"{name} | {when} | {where} | {reasons[e.found]}")
-        if len(entries) > MAX_UNRESOLVED_LINES:
+        more = len(entries) - MAX_UNRESOLVED_LINES
+        if more > 0:
             lines.append(
-                _("and {count} more places").format(
-                    count=len(entries) - MAX_UNRESOLVED_LINES
-                )
+                ngettext(
+                    "and {count} more place", "and {count} more places", more
+                ).format(count=more)
             )
         return lines
 
@@ -624,6 +632,16 @@ class CheckinImportMixin(_ImporterBase):
         when = Checkin.visit_time(visit.time)
         if (place.pk, when) in instants:
             # the same visit, from another source or made by hand
+            return "skipped", None
+        if (
+            Checkin.objects.filter(owner=self.user.identity)
+            .filter(
+                Q(**{f"metadata__{IMPORT_REF_KEY}": visit.ref})
+                | Q(item=place, created_time=when)
+            )
+            .exists()
+        ):
+            # made since the import started, by another import that runs
             return "skipped", None
         visibility = max(int(self.metadata.get("visibility", 2)), visit.visibility)
         try:

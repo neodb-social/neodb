@@ -22,6 +22,7 @@ from typing import Any
 
 from django.utils.dateparse import parse_datetime
 from django.utils.translation import gettext as _
+from django.utils.translation import ngettext
 
 from catalog.models.place import coerce_coordinates
 from journal.models.common import VisibilityType
@@ -263,11 +264,14 @@ class SwarmImporter(CheckinImportMixin, BaseImporter):
 
     def read_visits(self) -> list[Visit]:
         visits, bad = read_export(self.local_path())
-        for _i in range(bad):
-            self.metadata["failed"] += 1
-            self.metadata["processed"] += 1
+        self.metadata["failed"] += bad
+        self.metadata["processed"] += bad
         if bad:
             self.metadata["failed_items"].append(
-                _("{count} check-ins in the file have no id or time.").format(count=bad)
+                ngettext(
+                    "{count} check-in in the file has no id or time.",
+                    "{count} check-ins in the file have no id or time.",
+                    bad,
+                ).format(count=bad)
             )
         return visits

@@ -159,6 +159,27 @@ def test_same_place_and_time_is_skipped(user, place, photon, tmp_path):
     assert len(_checkins(user)) == 1
 
 
+def test_visit_made_by_another_running_import_is_skipped(
+    user, place, photon, tmp_path, monkeypatch
+):
+    original = SwarmImporter.make_resolver
+
+    def make_resolver(self):
+        # after this import read what was imported before
+        Checkin(
+            owner=user.identity,
+            item=place,
+            created_time=datetime.datetime(2001, 1, 1, tzinfo=datetime.UTC),
+            metadata={IMPORT_REF_KEY: "swarm:5f0000000000000000000001"},
+        ).save(post_when_save=False, index_when_save=False)
+        return original(self)
+
+    monkeypatch.setattr(SwarmImporter, "make_resolver", make_resolver)
+    task = _run(user, tmp_path, [swarm_checkin()])
+    assert task.metadata["skipped"] == 1
+    assert len(_checkins(user)) == 1
+
+
 def test_result_counts_and_unresolved_list(user, place, photon, tmp_path):
     items = [
         swarm_checkin(checkin_id="ok"),
