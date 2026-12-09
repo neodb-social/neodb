@@ -13021,3 +13021,202 @@ msgid ""
 "\n"
 "replied to your check-in at <a href=\"%(item_url)s\">%(item_title)s</a>\n"
 msgstr ""
+
+#: journal/forms.py:282
+msgid "About an item"
+msgstr ""
+
+#: journal/templates/event.html:61
+msgid "Add to calendar"
+msgstr ""
+
+#: journal/forms.py:277
+msgid "Address"
+msgstr ""
+
+#: journal/forms.py:266
+msgid "All day"
+msgstr ""
+
+#: journal/models/event.py:103
+msgid "An end date needs an end time."
+msgstr ""
+
+#: journal/models/event.py:99 journal/models/event.py:421
+msgid "An event needs a start time."
+msgstr ""
+
+#: journal/models/event.py:419
+msgid "An event needs a title."
+msgstr ""
+
+#: catalog/templates/place.html:85 journal/templates/event.html:64
+msgid "Calendar feed"
+msgstr ""
+
+#: journal/templates/event.html:101
+msgid "Cancel event"
+msgstr ""
+
+#: journal/templates/event.html:96
+msgid "Cancel this event? It stays visible, marked as cancelled."
+msgstr ""
+
+#: journal/models/event.py:62 takahe/models.py:158
+msgid "Cancelled"
+msgstr ""
+
+#: journal/models/event.py:60
+msgid "Confirmed"
+msgstr ""
+
+#: journal/forms.py:294
+msgid "Cover image (optional)"
+msgstr ""
+
+#: journal/forms.py:288
+msgid "Description (Markdown)"
+msgstr ""
+
+#: journal/templates/event_edit.html:9 journal/templates/event_edit.html:18
+msgid "Edit event"
+msgstr ""
+
+#: journal/forms.py:257
+msgid "End date"
+msgstr ""
+
+#: journal/forms.py:262
+msgid "End time"
+msgstr ""
+
+#: catalog/templates/_item_user_pieces.html:197
+msgid "Events"
+msgstr ""
+
+#: journal/forms.py:275
+msgid "For a venue that is not in the catalog"
+msgstr ""
+
+#: journal/forms.py:322 journal/models/event.py:428
+msgid "Give a place as the place of the event."
+msgstr ""
+
+#: social/templates/_compose_menu.html:42
+msgid "Invite people to a time and a place"
+msgstr ""
+
+#: journal/forms.py:285
+msgid "Link to an item in the catalog, such as the book to discuss"
+msgstr ""
+
+#: takahe/models.py:159
+msgid "Moved online"
+msgstr ""
+
+#: catalog/templates/place.html:82
+msgid "New event here"
+msgstr ""
+
+#: catalog/templates/_item_user_pieces.html:201
+#: journal/templates/event_edit.html:9 journal/templates/event_edit.html:20
+#: social/templates/_compose_menu.html:41
+msgid "New event"
+msgstr ""
+
+#: journal/forms.py:320
+msgid "No item found at this link."
+msgstr ""
+
+#: journal/forms.py:279
+msgid "Online link"
+msgstr ""
+
+#: takahe/models.py:160
+msgid "Postponed"
+msgstr ""
+
+#: catalog/templates/place.html:85
+msgid "Public events here, for a calendar app"
+msgstr ""
+
+#: journal/templates/event.html:64
+msgid "Public events of the organizer, for a calendar app"
+msgstr ""
+
+#: journal/templates/event_edit.html:97
+msgid "Publish event"
+msgstr ""
+
+#: takahe/models.py:161
+msgid "Rescheduled"
+msgstr ""
+
+#: journal/forms.py:249
+msgid "Start date"
+msgstr ""
+
+#: journal/forms.py:252
+msgid "Start time"
+msgstr ""
+
+#: journal/models/event.py:61 takahe/models.py:157
+msgid "Tentative"
+msgstr ""
+
+#: journal/models/event.py:423
+msgid "The end must be after the start."
+msgstr ""
+
+#: journal/forms.py:267
+msgid "Time zone"
+msgstr ""
+
+#: journal/models/event.py:463
+msgid "Unknown status."
+msgstr ""
+
+#: journal/models/event.py:425
+msgid "Unknown time zone."
+msgstr ""
+
+#: journal/forms.py:272
+msgid "Venue"
+msgstr ""
+
+#: journal/templates/event_edit.html:32
+msgid "When"
+msgstr ""
+
+#: social/templates/_converted_object_card.html:62
+msgid "Your time"
+msgstr ""
+
+#: social/templates/event/boosted_event.html:2
+#, python-format
+msgid ""
+"\n"
+"boosted your event <a href=\"%(piece_url)s\">%(piece_title)s</a>\n"
+msgstr ""
+
+#: social/templates/event/liked_event.html:2
+#, python-format
+msgid ""
+"\n"
+"liked your event <a href=\"%(piece_url)s\">%(piece_title)s</a>\n"
+msgstr ""
+
+#: social/templates/event/mentioned_event.html:2
+#, python-format
+msgid ""
+"\n"
+"replied to your event <a href=\"%(piece_url)s\">%(piece_title)s</a>\n"
+msgstr ""
+
+#: social/templates/_event_post.html:102
+msgid "created an event"
+msgstr ""
+
+#: catalog/models/place_events.py:92
+msgid "event"
+msgstr ""

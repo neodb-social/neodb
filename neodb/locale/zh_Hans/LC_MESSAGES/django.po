@@ -13073,3 +13073,208 @@ msgid ""
 msgstr ""
 "\n"
 "回应了你在 <a href=\"%(item_url)s\">%(item_title)s</a> 的签到\n"
+
+#: journal/forms.py:282
+msgid "About an item"
+msgstr "关于作品"
+
+#: journal/templates/event.html:61
+msgid "Add to calendar"
+msgstr "添加到日历"
+
+#: journal/forms.py:277
+msgid "Address"
+msgstr "地址"
+
+#: journal/forms.py:266
+msgid "All day"
+msgstr "全天"
+
+#: journal/models/event.py:103
+msgid "An end date needs an end time."
+msgstr "填写结束日期时也需填写结束时间。"
+
+#: journal/models/event.py:99 journal/models/event.py:421
+msgid "An event needs a start time."
+msgstr "活动需要开始时间。"
+
+#: journal/models/event.py:419
+msgid "An event needs a title."
+msgstr "活动需要标题。"
+
+#: catalog/templates/place.html:85 journal/templates/event.html:64
+msgid "Calendar feed"
+msgstr "日历订阅"
+
+#: journal/templates/event.html:101
+msgid "Cancel event"
+msgstr "取消活动"
+
+#: journal/templates/event.html:96
+msgid "Cancel this event? It stays visible, marked as cancelled."
+msgstr "确定取消此活动吗？活动仍然可见，并标为已取消。"
+
+#: journal/models/event.py:62 takahe/models.py:158
+msgid "Cancelled"
+msgstr "已取消"
+
+#: journal/models/event.py:60
+msgid "Confirmed"
+msgstr "已确定"
+
+#: journal/forms.py:294
+msgid "Cover image (optional)"
+msgstr "封面图片（选填）"
+
+#: journal/forms.py:288
+msgid "Description (Markdown)"
+msgstr "说明（Markdown格式）"
+
+#: journal/templates/event_edit.html:9 journal/templates/event_edit.html:18
+msgid "Edit event"
+msgstr "编辑活动"
+
+#: journal/forms.py:257
+msgid "End date"
+msgstr "结束日期"
+
+#: journal/forms.py:262
+msgid "End time"
+msgstr "结束时间"
+
+#: catalog/templates/_item_user_pieces.html:197
+msgid "Events"
+msgstr "活动"
+
+#: journal/forms.py:275
+msgid "For a venue that is not in the catalog"
+msgstr "用于不在目录中的场所"
+
+#: journal/forms.py:322 journal/models/event.py:428
+msgid "Give a place as the place of the event."
+msgstr "请将地点填为活动地点。"
+
+#: social/templates/_compose_menu.html:42
+msgid "Invite people to a time and a place"
+msgstr "邀请大家在某时某地相聚"
+
+#: journal/forms.py:285
+msgid "Link to an item in the catalog, such as the book to discuss"
+msgstr "目录中作品的链接，例如要讨论的书"
+
+#: takahe/models.py:159
+msgid "Moved online"
+msgstr "改为线上"
+
+#: catalog/templates/place.html:82
+msgid "New event here"
+msgstr "在此新建活动"
+
+#: catalog/templates/_item_user_pieces.html:201
+#: journal/templates/event_edit.html:9 journal/templates/event_edit.html:20
+#: social/templates/_compose_menu.html:41
+msgid "New event"
+msgstr "新建活动"
+
+#: journal/forms.py:320
+msgid "No item found at this link."
+msgstr "此链接没有对应的作品。"
+
+#: journal/forms.py:279
+msgid "Online link"
+msgstr "线上链接"
+
+#: takahe/models.py:160
+msgid "Postponed"
+msgstr "已延期"
+
+#: catalog/templates/place.html:85
+msgid "Public events here, for a calendar app"
+msgstr "此处的公开活动，可用于日历应用"
+
+#: journal/templates/event.html:64
+msgid "Public events of the organizer, for a calendar app"
+msgstr "组织者的公开活动，可用于日历应用"
+
+#: journal/templates/event_edit.html:97
+msgid "Publish event"
+msgstr "发布活动"
+
+#: takahe/models.py:161
+msgid "Rescheduled"
+msgstr "已改期"
+
+#: journal/forms.py:249
+msgid "Start date"
+msgstr "开始日期"
+
+#: journal/forms.py:252
+msgid "Start time"
+msgstr "开始时间"
+
+#: journal/models/event.py:61 takahe/models.py:157
+msgid "Tentative"
+msgstr "待定"
+
+#: journal/models/event.py:423
+msgid "The end must be after the start."
+msgstr "结束时间须晚于开始时间。"
+
+#: journal/forms.py:267
+msgid "Time zone"
+msgstr "时区"
+
+#: journal/models/event.py:463
+msgid "Unknown status."
+msgstr "未知状态。"
+
+#: journal/models/event.py:425
+msgid "Unknown time zone."
+msgstr "未知时区。"
+
+#: journal/forms.py:272
+msgid "Venue"
+msgstr "场所"
+
+#: journal/templates/event_edit.html:32
+msgid "When"
+msgstr "时间"
+
+#: social/templates/_converted_object_card.html:62
+msgid "Your time"
+msgstr "你的时间"
+
+#: social/templates/event/boosted_event.html:2
+#, python-format
+msgid ""
+"\n"
+"boosted your event <a href=\"%(piece_url)s\">%(piece_title)s</a>\n"
+msgstr ""
+"\n"
+"转播了你的活动 <a href=\"%(piece_url)s\">%(piece_title)s</a>\n"
+
+#: social/templates/event/liked_event.html:2
+#, python-format
+msgid ""
+"\n"
+"liked your event <a href=\"%(piece_url)s\">%(piece_title)s</a>\n"
+msgstr ""
+"\n"
+"赞了你的活动 <a href=\"%(piece_url)s\">%(piece_title)s</a>\n"
+
+#: social/templates/event/mentioned_event.html:2
+#, python-format
+msgid ""
+"\n"
+"replied to your event <a href=\"%(piece_url)s\">%(piece_title)s</a>\n"
+msgstr ""
+"\n"
+"回应了你的活动 <a href=\"%(piece_url)s\">%(piece_title)s</a>\n"
+
+#: social/templates/_event_post.html:102
+msgid "created an event"
+msgstr "创建了活动"
+
+#: catalog/models/place_events.py:92
+msgid "event"
+msgstr "活动"
