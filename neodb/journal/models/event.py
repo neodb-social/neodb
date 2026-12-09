@@ -5,16 +5,19 @@ catalog, which are shared records. Its post is the event itself, as the post
 of an article is the article.
 """
 
+import hashlib
 import logging
 import mimetypes
 import re
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
-from functools import cache
+from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Self, TypeGuard
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo, available_timezones
 
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
+from django.core.validators import URLValidator
 from django.core.files.base import File
 from django.db import models
 from django.db.models.functions import Coalesce
@@ -31,6 +34,7 @@ from catalog.models.place import place_from_ref
 from catalog.sites.fedi import FediverseInstance
 from catalog.sites.osm import OpenStreetMap
 from catalog.models.utils import piece_cover_path
+from common.event_time import first_str, parse_time, read_event_times
 from common.models.misc import MISSING_COVER
 from common.utils import get_default_cover_image_url, get_file_absolute_url
 from takahe.models import ap_event_status
@@ -62,7 +66,7 @@ class EventStatus(models.TextChoices):
     CANCELLED = "cancelled", gettext_lazy("Cancelled")
 
 
-@cache
+@lru_cache(maxsize=1)
 def time_zone_names() -> frozenset[str]:
     return frozenset(available_timezones())
 
@@ -127,7 +131,10 @@ def _postal_address(address: dict[str, str]) -> dict[str, str] | None:
 
 # how much of the location of an event from a peer is read
 _AP_LOCATIONS = 5
-_AP_LOCATION_URLS = 5
+_AP_LOCATION_URLS = 2
+# a place URL that a peer's event names is fetched at most once in this time
+_PLACE_FETCH_KEY = "event_place_fetch:"
+_PLACE_FETCH_TTL = 3600
 _PEER_PLACE_PATH = re.compile(r"^/place/[A-Za-z0-9]{21,22}/?$")
 _STATUS_FROM_AP = {
     "EventTentative": EventStatus.TENTATIVE,
@@ -135,13 +142,31 @@ _STATUS_FROM_AP = {
 }
 
 
+_URL_VALIDATOR = URLValidator(schemes=["http", "https"])
+
+
+def online_url_ok(value: str) -> bool:
+    """Whether a value can be the online link of an event: empty, or an http
+    or https URL of at most 1000 characters."""
+    if not value:
+        return True
+    if not isinstance(value, str) or len(value) > 1000:
+        return False
+    try:
+        _URL_VALIDATOR(value)
+    except ValidationError:
+        return False
+    return True
+
+
+def kept_online_url(value: Any) -> str:
+    """The online link from an archive, or "" when it is not an http or https
+    URL, so that the rest of the event can still be imported."""
+    return value if isinstance(value, str) and online_url_ok(value) else ""
+
+
 def _as_list(value: Any) -> list[Any]:
     return value if isinstance(value, list) else [] if value is None else [value]
-
-
-def _first_str(value: Any) -> str | None:
-    value = value[0] if isinstance(value, list) and value else value
-    return value if isinstance(value, str) else None
 
 
 def _is_http_url(value: Any) -> TypeGuard[str]:
@@ -153,43 +178,60 @@ def _ap_utc(value: datetime) -> str:
     return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
-def _ap_time(value: Any) -> datetime | None:
-    """A time of an AS object; one with no offset is UTC."""
-    value = _first_str(value)
-    if not value:
-        return None
-    try:
-        when = datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    return when if when.tzinfo else when.replace(tzinfo=UTC)
+def _live_place(item: Item | None) -> Place | None:
+    final = item.final_item if item is not None else None
+    return final if isinstance(final, Place) and not final.is_deleted else None
 
 
-def _place_at(url: str) -> Place | None:
+def _place_at(url: str, may_fetch: bool) -> Place | None:
     """The live place at a place page of this site or of a NeoDB peer, or at
     an OpenStreetMap element; a URL of any other site gives none and makes no
-    request. A place not yet in the catalog is fetched."""
-    host = urlparse(url).hostname
+    request. A place not in the catalog yet is fetched only when
+    ``may_fetch``, and a URL fetched lately is not fetched again."""
+    if FediverseInstance.is_local_item_url(url):
+        return _live_place(Item.get_by_url(url, True))
     if not (
-        FediverseInstance.is_local_item_url(url)
-        or OpenStreetMap.validate_url(url)
+        OpenStreetMap.validate_url(url)
         or (
-            host in Takahe.get_neodb_peers()
+            urlparse(url).hostname in Takahe.get_neodb_peers()
             and _PEER_PLACE_PATH.match(urlparse(url).path)
         )
     ):
         return None
     if known := place_from_ref({"id": url}):
         return known
+    if not may_fetch:
+        return None
+    key = _PLACE_FETCH_KEY + hashlib.sha256(url.encode()).hexdigest()
+    fetched = cache.get(key)
+    if fetched is not None:
+        return _live_place(Item.objects.filter(pk=fetched).first()) if fetched else None
     try:
-        item = Item.get_by_ap_object({"type": "Place", "href": url})
+        place = _live_place(Item.get_by_ap_object({"type": "Place", "href": url}))
     except Exception as e:
         logger.warning(f"unable to resolve place {url}: {e}")
+        place = None
+    cache.set(key, place.pk if place else 0, _PLACE_FETCH_TTL)
+    return place
+
+
+def related_item_at(url: Any, may_fetch: bool) -> Item | None:
+    """The catalog item at the relatedItem of a peer's event, not a place;
+    fetched only when ``may_fetch``."""
+    if not _is_http_url(url):
         return None
-    final = item.final_item if item is not None else None
-    if isinstance(final, Place) and not final.is_deleted:
-        return final
-    return None
+    if FediverseInstance.is_local_item_url(url):
+        item = Item.get_by_url(url, True)
+    else:
+        item = Item.get_by_remote_url(url)
+        if item is None and may_fetch:
+            try:
+                item = Item.get_by_ap_object({"href": url})
+            except Exception as e:
+                logger.warning(f"unable to resolve {url}: {e}")
+    if item is None or item.is_deleted or isinstance(item, Place):
+        return None
+    return item
 
 
 class Event(Piece):
@@ -419,6 +461,7 @@ class Event(Piece):
         end_time: datetime | None,
         timezone: str,
         related_item: Item | None,
+        online_url: str = "",
     ) -> None:
         if not title or not title.strip():
             raise ValidationError(gettext_lazy("An event needs a title."))
@@ -431,6 +474,10 @@ class Event(Piece):
         if isinstance(related_item, Place):
             raise ValidationError(
                 gettext_lazy("Give a place as the place of the event.")
+            )
+        if not online_url_ok(online_url):
+            raise ValidationError(
+                gettext_lazy("The online link must be an http or https URL.")
             )
 
     @classmethod
@@ -461,9 +508,12 @@ class Event(Piece):
         """Create or change an event of a local organizer, and its post.
 
         Raises ValidationError for a missing title or start, an end not after
-        the start, an unknown zone, or a place given as the related item.
+        the start, an unknown zone, a place given as the related item, or an
+        online link that is not an http or https URL.
         """
-        cls.check_fields(title, start_time, end_time, timezone, related_item)
+        cls.check_fields(
+            title, start_time, end_time, timezone, related_item, online_url or ""
+        )
         if status not in EventStatus.values:
             raise ValidationError(gettext_lazy("Unknown status."))
         if event is None:
@@ -709,7 +759,9 @@ class Event(Piece):
         return events
 
     @classmethod
-    def place_from_ap_location(cls, location: Any) -> Place | None:
+    def place_from_ap_location(
+        cls, location: Any, may_fetch: bool = False
+    ) -> Place | None:
         """The live place here that the location of an event from a peer
         names by its id or url: a place page of this site or of a NeoDB peer,
         or an OpenStreetMap element (openstreetmap.org or places.pub). Never
@@ -724,7 +776,7 @@ class Event(Piece):
                 if _is_http_url(url) and url not in urls:
                     urls.append(url)
         for url in urls[:_AP_LOCATION_URLS]:
-            if place := _place_at(url):
+            if place := _place_at(url, may_fetch):
                 return place
         return None
 
@@ -732,21 +784,23 @@ class Event(Piece):
     def fields_from_ap_event(
         cls, post: "Post", obj: dict[str, Any]
     ) -> dict[str, Any] | None:
-        """The fields of an event from its AS object; None with no start."""
-        start = _ap_time(obj.get("startTime"))
-        if start is None:
+        """The fields of an event from its AS object; None with no start.
+        Times are read as takahe reads them for the prune."""
+        times = read_event_times(obj)
+        if times is None:
             return None
-        zone = zone_of(_first_str(obj.get("timezone")))
-        tz_name = zone.key if zone else "UTC"
-        zone = zone or ZoneInfo("UTC")
-        end = _ap_time(obj.get("endTime"))
-        all_day = obj.get("isAllDayEvent") is True
+        start, end, all_day = times.start, times.end, times.all_day
         if all_day:
-            last = end.astimezone(zone).date() if end else None
+            # the dates as written, in the zone of the event when it names one
             start, end = local_times(
-                start.astimezone(zone).date(), None, last, None, zone, True
+                start.date(),
+                None,
+                end.date() if end else None,
+                None,
+                times.zone or ZoneInfo("UTC"),
+                True,
             )
-        elif obj.get("displayEndTime") is False or (end and end <= start):
+        elif not times.end_shown:
             end = None
         source = obj.get("source")
         if (
@@ -779,15 +833,16 @@ class Event(Piece):
             and a.get("name") == "Website"
         ]
         for url in links:
-            if _is_http_url(url) and len(url) <= 1000:
+            # a link that is not http or https is dropped
+            if _is_http_url(url) and online_url_ok(url):
                 online = url
                 break
         return {
-            "title": (_first_str(obj.get("name")) or "")[:500],
+            "title": (first_str(obj.get("name")) or "")[:500],
             "body": body,
             "start_time": start.astimezone(UTC),
             "end_time": end.astimezone(UTC) if end else None,
-            "timezone": tz_name,
+            "timezone": times.zone.key if times.zone else "UTC",
             "all_day": all_day,
             "status": _STATUS_FROM_AP.get(ap_event_status(obj), EventStatus.CONFIRMED),
             "location_name": "",
@@ -823,24 +878,29 @@ class Event(Piece):
         if d is None:
             logger.warning(f"event {obj.get('id')} has no start time")
             return None
-        published = _ap_time(obj.get("published")) or post.published
-        edited = _ap_time(obj.get("updated")) or published
+        published = parse_time(obj.get("published")) or post.published
+        updated = parse_time(obj.get("updated"))
         d["place"] = place
         d["related_item"] = None if isinstance(item, Place) else item
         d["visibility"] = Takahe.visibility_t2n(post.visibility)
         if existing is not None:
-            if existing.edited_time >= edited:
+            # without updated, as from a peer that does not send it, the
+            # update is applied
+            if updated is not None and existing.edited_time >= updated:
                 existing.relink_post_id(post.pk)
                 return existing
             for k, v in d.items():
                 setattr(existing, k, v)
-            existing.edited_time = edited
+            existing.edited_time = updated or existing.edited_time
+            # calendar clients take a change only with a higher SEQUENCE
+            existing.sequence += 1
             existing.save(
-                update_fields=[*d, "edited_time"],
+                update_fields=[*d, "edited_time", "sequence"],
                 post_when_save=False,
                 link_post_id=post.pk,
             )
             return existing
+        edited = updated or published
         event = cls(
             **d,
             owner=owner,

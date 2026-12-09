@@ -3,7 +3,9 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+from django.db import connection, connections
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 
 from catalog.models import Edition, Place
 from journal.models import Event, EventStatus
@@ -94,13 +96,49 @@ class TestEventApi:
             ),
         )
         assert r.status_code == 200, r.content
-        assert r.json()["end_time"] == "2026-12-26T05:00:00Z"
+        data = r.json()
+        # the first and the last day, at midnight in the event zone
+        assert data["start_time"] == "2026-12-24T00:00:00-05:00"
+        assert data["end_time"] == "2026-12-25T00:00:00-05:00"
+        event = Event.objects.get()
+        assert event.end_time == datetime(2026, 12, 26, 5, 0, tzinfo=UTC)
+        # what GET gives, PUT takes back unchanged
+        fields = ("title", "start_time", "end_time", "timezone", "all_day")
+        body = {k: data[k] for k in fields} | {"visibility": 0}
+        uuid = data["uuid"]
+        r = self._call("put", f"/api/me/event/{uuid}", body)
+        assert r.status_code == 200
+        assert {k: r.json()[k] for k in fields} == {k: data[k] for k in fields}
+        event.refresh_from_db()
+        assert event.end_time == datetime(2026, 12, 26, 5, 0, tzinfo=UTC)
+        # in Tokyo too, where midnight is the day before in UTC
+        body |= {"timezone": "Asia/Tokyo"}
+        r = self._call("put", f"/api/me/event/{uuid}", body)
+        data = r.json()
+        assert data["start_time"] == "2026-12-24T00:00:00+09:00"
+        r = self._call("put", f"/api/me/event/{uuid}", body | data)
+        assert r.json()["start_time"] == "2026-12-24T00:00:00+09:00"
+        # the date as written counts, not the date in the event zone
+        r = self._call(
+            "put",
+            f"/api/me/event/{uuid}",
+            body
+            | {
+                "timezone": "America/New_York",
+                "start_time": "2026-12-10T00:00:00Z",
+                "end_time": "2026-12-10T00:00:00Z",
+            },
+        )
+        assert r.json()["start_time"] == "2026-12-10T00:00:00-05:00"
+        assert r.json()["end_time"] == "2026-12-10T00:00:00-05:00"
         for bad in (
             {"timezone": "Nowhere/City"},
             {"end_time": "2026-12-12T18:00:00"},
             {"place_uuid": self.book.uuid},
             {"related_item_uuid": self.place.uuid},
             {"status": "postponed"},
+            {"online_url": "javascript:alert(1)"},
+            {"online_url": "ftp://files.example/room"},
         ):
             r = self._call("post", "/api/me/event/", self._input(**bad))
             assert r.status_code == 400, bad
@@ -139,3 +177,30 @@ class TestEventApi:
         assert [e["uuid"] for e in r.json()["data"]] == [public.uuid]
         r = self._call("get", f"/api/place/{self.place.uuid}/event/")
         assert [e["uuid"] for e in r.json()["data"]] == [public.uuid, event.uuid]
+
+    def test_list_query_count(self):
+        def queries(n: int) -> int:
+            Event.objects.filter(owner=self.user.identity).delete()
+            for i in range(n):
+                book = Edition.objects.create(
+                    localized_title=[{"lang": "en", "text": f"Book {n}-{i}"}]
+                )
+                Event.update_local_event(
+                    self.user.identity,
+                    title=f"Event {i}",
+                    start_time=datetime(2026, 12, 12 + i, tzinfo=UTC),
+                    timezone="UTC",
+                    place=self.place,
+                    related_item=book,
+                )
+            with (
+                CaptureQueriesContext(connection) as ctx,
+                CaptureQueriesContext(connections["takahe"]) as takahe_ctx,
+            ):
+                r = self._call("get", "/api/me/event/")
+            assert len(r.json()["data"]) == n
+            return len(ctx.captured_queries) + len(takahe_ctx.captured_queries)
+
+        # the first request loads what later ones read from a cache
+        self._call("get", "/api/me/event/")
+        assert queries(2) == queries(5)

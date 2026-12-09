@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 
 from catalog.bookwyrm import resolve_book
 from catalog.common.downloaders import DownloadError
-from catalog.models import Item, Place
+from catalog.models import Item
 from catalog.sites.bookwyrm import BookWyrm
 from common.sentry import count as sentry_count
 from common.sentry import url_domain
@@ -28,11 +28,12 @@ from journal.models import (
     ShelfMember,
     cleanup_deleted_post,
 )
+from journal.models.event import related_item_at
 from journal.search import JournalIndex
 from users.middlewares import activate_language_for_user
 from users.models.apidentity import APIdentity
 
-from .models import Identity, Post, Report, TimelineEvent
+from .models import Follow, Identity, Post, Report, TimelineEvent
 from .utils import Takahe
 
 logger = logging.getLogger(__name__)
@@ -421,7 +422,16 @@ def _mirror_event(post: Post, obj: dict[str, Any]) -> None:
     """Keep a piece of an event from a peer only at a place of this catalog,
     which its location names by URL; an update that moves it elsewhere
     removes the piece."""
-    place = Event.place_from_ap_location(obj.get("location"))
+    # the times first: an event that cannot be read makes no request
+    place = None
+    may_fetch = False
+    if Event.fields_from_ap_event(post, obj) is not None:
+        # a place or an item new to the catalog is fetched only for an author
+        # whom someone here follows, not for any unsolicited post
+        may_fetch = Follow.objects.filter(
+            target_id=post.author_id, source__local=True, state="accepted"
+        ).exists()
+        place = Event.place_from_ap_location(obj.get("location"), may_fetch)
     if place is None:
         mirror = Event.get_by_post_id(post.pk)
         if mirror is not None and not mirror.local:
@@ -429,15 +439,7 @@ def _mirror_event(post: Post, obj: dict[str, Any]) -> None:
         return
     _record_remote_post_fetched(post)
     owner = Takahe.get_or_create_remote_apidentity(post.author)
-    related = None
-    ref = obj.get("relatedItem")
-    if isinstance(ref, str) and ref.startswith(("https://", "http://")):
-        try:
-            related = Item.get_by_ap_object({"href": ref})
-        except Exception as e:
-            logger.warning(f"unable to resolve {ref}: {e}")
-    if isinstance(related, Place):
-        related = None
+    related = related_item_at(obj.get("relatedItem"), may_fetch)
     Event.update_by_ap_object(owner, related, obj, post, place=place)
 
 

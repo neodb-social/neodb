@@ -19,6 +19,7 @@ from journal.models import (
 )
 from journal.models.checkin import MADE_BY_CHECKIN_KEY, PLACE_PRIVATE_KEY
 from journal.models.common import VisibilityType
+from journal.models.event import kept_online_url
 
 from .base import (
     BaseImporter,
@@ -388,7 +389,7 @@ class CsvImporter(BaseImporter):
                 place=place if isinstance(place, Place) else None,
                 location_name=row.get("location_name", ""),
                 address=row.get("address", ""),
-                online_url=row.get("online_url", ""),
+                online_url=kept_online_url(row.get("online_url", "")),
                 related_item=None if isinstance(related, Place) else related,
                 visibility=self.metadata.get("visibility", 0),
                 tags=self.parse_tags(row.get("tags", "")),

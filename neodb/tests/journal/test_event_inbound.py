@@ -1,5 +1,6 @@
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import uuid4
 from unittest.mock import patch
 
 import pytest
@@ -8,7 +9,7 @@ from django.test import Client
 from catalog.models import Edition, IdType, Place
 from journal.models import Event, EventStatus
 from takahe.ap_handlers import post_deleted, post_fetched
-from takahe.models import Post
+from takahe.models import Follow, Post
 from tests.journal.test_shelf_federation import _make_remote_identity
 from tests.social.test_converted_details import GANCIO_EVENT
 from users.models import User
@@ -272,15 +273,16 @@ class TestEventInbound:
 
     def test_which_place_urls_are_fetched(self):
         peer = "peer.example"
+        n = uuid4().int % 10**9
         urls = {
             # an OpenStreetMap element not yet in the catalog
-            "https://www.openstreetmap.org/node/99": True,
-            "https://places.pub/way/7": True,
+            f"https://www.openstreetmap.org/node/{n}": True,
+            f"https://places.pub/way/{n}": True,
             # a place page of a NeoDB peer
-            f"https://{peer}/place/0abcdefghijklmnopqrstu": True,
+            f"https://{peer}/place/{n:022d}": True,
             # another page of a peer, or any other site
-            f"https://{peer}/book/0abcdefghijklmnopqrstu": False,
-            "https://other.example/place/0abcdefghijklmnopqrstu": False,
+            f"https://{peer}/book/{n:022d}": False,
+            f"https://other.example/place/{n:022d}": False,
             "https://mobilizon.example/address/3f2a": False,
         }
         with (
@@ -288,8 +290,105 @@ class TestEventInbound:
             patch("takahe.utils.Takahe.get_neodb_peers", return_value=[peer]),
         ):
             for url, fetched in urls.items():
+                location = {"type": "Place", "id": url}
                 fetch.reset_mock()
-                assert (
-                    Event.place_from_ap_location({"type": "Place", "id": url}) is None
-                )
+                assert Event.place_from_ap_location(location) is None
+                assert not fetch.called, url
+                assert Event.place_from_ap_location(location, True) is None
                 assert fetch.called == fetched, url
+                # a URL that failed lately is not fetched again
+                fetch.reset_mock()
+                Event.place_from_ap_location(location, True)
+                assert not fetch.called, url
+
+    def _follow(self) -> None:
+        local = User.register(email="evfollow@test.com", username="evfollow")
+        Follow.objects.create(
+            source_id=local.identity.pk, target_id=self.identity.pk, state="accepted"
+        )
+
+    def test_unknown_author_makes_no_request(self):
+        n = uuid4().int % 10**9
+        osm = f"https://www.openstreetmap.org/node/{n}"
+        obj = self._obj(
+            location={"type": "Place", "id": osm, "name": "Cafe"},
+            relatedItem="https://books.example/book/1",
+        )
+        places = Place.objects.count()
+        with patch("catalog.models.Item.get_by_ap_object") as fetch:
+            self._fetch(obj)
+        fetch.assert_not_called()
+        assert Place.objects.count() == places
+        assert not Event.objects.exists()
+
+    def test_followed_author_fetches_a_new_place_once(self):
+        self._follow()
+        n = uuid4().int % 10**9
+        osm = f"https://www.openstreetmap.org/node/{n}"
+        fetched = Place.objects.create(
+            localized_title=[{"lang": "en", "text": "New cafe"}]
+        )
+        obj = self._obj(location={"type": "Place", "id": osm, "name": "Cafe"})
+        with patch(
+            "catalog.models.Item.get_by_ap_object", return_value=fetched
+        ) as fetch:
+            post = self._fetch(obj)
+            assert Event.objects.get(owner=self.identity).place == fetched
+            # an update in the next hour does not fetch it again
+            self._fetch({**obj, "name": "Book club 2"}, post)
+        assert fetch.call_count == 1
+        assert Event.objects.get(owner=self.identity).title == "Book club 2"
+
+    def test_unreadable_times_make_no_request(self):
+        self._follow()
+        with patch("catalog.models.Item.get_by_ap_object") as fetch:
+            for start in ("0001-01-01T00:00:00+05:00", "9999-12-31T23:00:00-05:00"):
+                self._fetch(
+                    self._obj(
+                        location={
+                            "type": "Place",
+                            "id": "https://www.openstreetmap.org/node/5",
+                            "name": "Cafe",
+                        },
+                        startTime=start,
+                    )
+                )
+            # a far end is dropped, the event kept
+            self._fetch(
+                self._obj(
+                    location={"type": "Place", "id": self.place.absolute_url},
+                    endTime="9999-12-31T23:59:59+14:00",
+                )
+            )
+        fetch.assert_not_called()
+        assert [e.end_time for e in Event.objects.all()] == [None]
+
+    def test_update_without_updated_is_applied(self):
+        obj = self._obj(location={"type": "Place", "id": self.place.absolute_url})
+        post = self._fetch(obj)
+        event = Event.objects.get(owner=self.identity)
+        assert event.sequence == 0
+        # a cancel from a peer that sends no updated
+        self._fetch({**obj, "eventStatus": "EventCancelled"}, post)
+        event.refresh_from_db()
+        assert event.status == EventStatus.CANCELLED
+        # each change of the peer reaches calendar clients
+        assert event.sequence == 1
+
+    def test_bad_online_link_is_dropped(self):
+        self._fetch(
+            self._obj(
+                location=[{"type": "VirtualLocation", "url": "https://x"}],
+                attachment=[
+                    {"type": "Link", "href": "javascript:alert(1)", "name": "Website"}
+                ],
+            )
+        )
+        obj = self._obj(
+            location={"type": "Place", "id": self.place.absolute_url},
+            attachment=[
+                {"type": "Link", "href": "javascript:alert(1)", "name": "Website"}
+            ],
+        )
+        self._fetch(obj)
+        assert Event.objects.get(owner=self.identity).online_url == ""

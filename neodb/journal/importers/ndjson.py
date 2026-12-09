@@ -40,6 +40,7 @@ from journal.models import (
 )
 from journal.models.attachment import link_attachments_to_piece
 from journal.models.checkin import MADE_BY_CHECKIN_KEY
+from journal.models.event import kept_online_url
 from journal.models.renderers import RE_MD_IMAGE
 from takahe.utils import Takahe
 from users.models import APIdentity
@@ -593,7 +594,7 @@ class NdjsonImporter(BaseImporter):
                     place=place if isinstance(place, Place) else None,
                     location_name=data.get("location_name") or "",
                     address=data.get("address") or "",
-                    online_url=data.get("online_url") or "",
+                    online_url=kept_online_url(data.get("online_url")),
                     related_item=None if isinstance(related, Place) else related,
                     visibility=self._visibility(data),
                     language=data.get("language") or "",

@@ -227,15 +227,26 @@ def update_journal_for_merged_item(
         Q(place_id=legacy_item.pk) | Q(related_item_id=legacy_item.pk)
     ):
         if e.place_id == legacy_item.pk:
-            e.place = new_item if isinstance(new_item, Place) else None
+            if isinstance(new_item, Place):
+                e.place = new_item
+            elif isinstance(legacy_item, Place):
+                # keep the venue as text, as a recast to another type does
+                e.place = None
+                e.location_name = e.location_name or legacy_item.display_title[:500]
+                e.address = e.address or legacy_item.display_address[:1000]
         if e.related_item_id == legacy_item.pk:
             e.related_item = None if isinstance(new_item, Place) else new_item
         # the post keeps the old link until the organizer edits the event
-        e.save(update_fields=["place", "related_item"], post_when_save=False)
+        e.save(
+            update_fields=["place", "related_item", "location_name", "address"],
+            post_when_save=False,
+        )
 
 
 def journal_exists_for_item(item: Item) -> bool:
     for cls in list(Content.__subclasses__()) + list(ListMember.__subclasses__()):
         if cls.objects.filter(item=item).exists():
             return True
-    return False
+    # the place of an event; what an event is about is a soft link, as the
+    # item seen at a check-in
+    return Event.objects.filter(place_id=item.pk).exists()

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, time
 from typing import Any
 
 from django.core.exceptions import ValidationError
@@ -38,8 +38,13 @@ class EventSchema(Schema):
     title: str
     content: str = Field(alias="body")
     html_content: str
-    start_time: datetime
-    end_time: datetime | None = None
+    start_time: datetime = Field(
+        description="for an all-day event, midnight of its first day in its zone"
+    )
+    end_time: datetime | None = Field(
+        None,
+        description="for an all-day event, midnight of its last day in its zone",
+    )
     timezone: str
     all_day: bool
     status: str
@@ -53,16 +58,29 @@ class EventSchema(Schema):
     cover_image_url: str | None = None
     sequence: int
 
+    # an all-day event has its first and last day, as the input takes them
+    @staticmethod
+    def resolve_start_time(obj: Event) -> datetime:
+        if obj.all_day:
+            return datetime.combine(obj.first_date, time(0), obj.zone)
+        return obj.start_time
+
+    @staticmethod
+    def resolve_end_time(obj: Event) -> datetime | None:
+        if obj.all_day:
+            return datetime.combine(obj.last_date, time(0), obj.zone)
+        return obj.end_time
+
 
 class EventInSchema(Schema):
     title: str = Field(max_length=500)
     content: str = ""
     start_time: datetime = Field(
-        description="a time without an offset is read in the zone of the event; for an all-day event only its date counts"
+        description="a time without an offset is read in the zone of the event; for an all-day event only the date as written counts"
     )
     end_time: datetime | None = Field(
         None,
-        description="after start_time; for an all-day event, the date of its last day",
+        description="after start_time; for an all-day event, its last day: only the date as written counts",
     )
     timezone: str = Field(
         max_length=64, description="IANA name of the zone of the event"
@@ -100,7 +118,13 @@ class EventPageNumberPagination(PageNumberPagination):
             events = list(data)
             prefetch_latest_posts(events)
             Takahe.prefetch_takahe_identities([e.owner for e in events])
-            prefetch_for_item_schema([e.related_item for e in events if e.related_item])
+            # polymorphic, so not by select_related, which gives base items
+            ids = {e.related_item_id for e in events if e.related_item_id}
+            items = {i.pk: i for i in Item.objects.filter(pk__in=ids)}
+            for e in events:
+                if item := items.get(e.related_item_id):
+                    e.related_item = item
+            prefetch_for_item_schema(list(items.values()))
         return val
 
 
@@ -133,13 +157,9 @@ def _save(
         end = end.replace(tzinfo=zone)
     try:
         if e_in.all_day:
+            # the dates as written, whatever offset comes with them
             start, end = local_times(
-                start.astimezone(zone).date(),
-                None,
-                end.astimezone(zone).date() if end else None,
-                None,
-                zone,
-                True,
+                start.date(), None, end.date() if end else None, None, zone, True
             )
         return Event.update_local_event(
             owner,
@@ -209,8 +229,11 @@ def create_event(request, e_in: EventInSchema):
 
     `title`, `start_time`, `timezone` and `visibility` are required. The place
     is a catalog place (`place_uuid`), or a venue as text (`location_name` and
-    `address`); `online_url` can come with either. An all-day event ends at the
-    end of the date of `end_time`, or of `start_time` without one.
+    `address`); `online_url`, an http or https URL, can come with either. For
+    an all-day event, `start_time` and `end_time` give its first and last day:
+    only the dates as written count, and the event ends at the end of the last
+    day. The response gives them as midnight of those days in the event zone,
+    so that they can be sent back unchanged. The cover is set in the web form.
     """
     r = _save(request, request.user.identity, e_in, None)
     if isinstance(r, Event):

@@ -7,13 +7,15 @@ from django.test import Client
 from django.urls import reverse
 from django.utils import translation
 
-from catalog.models import Edition, Movie, Place
+from catalog.models import Edition, Item, Movie, Place
 from journal.models import (
     Event,
     EventStatus,
     local_times,
     update_journal_for_merged_item,
 )
+from journal.models.event import kept_online_url
+from journal.models.utils import journal_exists_for_item
 from takahe.models import Post
 from users.models import User
 
@@ -214,6 +216,42 @@ class TestEvent:
         event.refresh_from_db()
         assert event.place is None
         assert event.location_name == "Lalo"
+
+    def test_place_of_an_event_is_in_use(self):
+        place = Place.objects.create(
+            localized_title=[{"lang": "en", "text": "Hall"}],
+            address={"street": "1 Main St", "locality": "Springfield"},
+        )
+        assert not journal_exists_for_item(place)
+        event = _event(self.identity, place=place, related_item=self.book)
+        # so it is not deleted, nor merged without care
+        assert journal_exists_for_item(place)
+        # what an event is about is a soft link, as for a check-in
+        assert not journal_exists_for_item(self.book)
+        # merged into an item of another kind (merge_to refuses that, but a
+        # target recast later is one), the venue stays as text
+        movie = Movie.objects.create(localized_title=[{"lang": "en", "text": "M"}])
+        Item.objects.filter(pk=place.pk).update(merged_to_item=movie)
+        update_journal_for_merged_item(place.uuid)
+        event.refresh_from_db()
+        assert event.place is None
+        assert event.location_name == "Hall"
+        assert event.address == place.display_address
+        assert event.address
+
+    def test_online_link_must_be_http(self):
+        for bad in ("javascript:alert(1)", "ftp://files.example/x", "https://"):
+            with pytest.raises(ValidationError):
+                _event(self.identity, online_url=bad)
+        assert _event(self.identity, online_url="http://meet.example/r").online_url
+        # an archive with a bad link imports without it
+        assert kept_online_url("javascript:alert(1)") == ""
+        assert kept_online_url("https://meet.example/r") == "https://meet.example/r"
+        # a stored link loads whatever it is
+        event = _event(self.identity)
+        Event.objects.filter(pk=event.pk).update(online_url="ftp://old.example")
+        event.refresh_from_db()
+        assert event.online_url == "ftp://old.example"
 
 
 @pytest.mark.django_db(databases="__all__")

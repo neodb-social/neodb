@@ -358,6 +358,7 @@ class EventForm(forms.Form):
                 end,
                 data["timezone"],
                 data.get("related_item"),
+                data.get("online_url") or "",
             )
         except forms.ValidationError as e:
             self.add_error(None, e)
