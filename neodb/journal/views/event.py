@@ -48,6 +48,7 @@ def _initial(request: AuthedHttpRequest, event: Event | None) -> dict[str, Any]:
             "visibility": user.preference.default_visibility,
             "language": post_language_initial(user),
             "share_to_mastodon": user.preference.mastodon_default_repost,
+            "rsvp_enabled": True,
             "related_item": item.absolute_url
             if item and not isinstance(item, Place)
             else "",
@@ -73,6 +74,7 @@ def _initial(request: AuthedHttpRequest, event: Event | None) -> dict[str, Any]:
         "visibility": event.visibility,
         "language": post_language_initial(user, event),
         "share_to_mastodon": False,
+        "rsvp_enabled": event.rsvp_enabled,
         "_place": event.shown_place,
     }
     return initial
@@ -136,6 +138,7 @@ def event_edit(
             remove_cover=data["remove_cover"],
             event=event,
             share_to_mastodon=data["share_to_mastodon"],
+            rsvp_enabled=data["rsvp_enabled"],
         )
     except ValidationError as e:
         form.add_error(None, e)
@@ -168,7 +171,13 @@ def event_retrieve(request: HttpRequest, event_uuid: str) -> HttpResponse:
         else None
     )
     return render(
-        request, "event.html", {"event": event, "when": event.when_text(zone)}
+        request,
+        "event.html",
+        {
+            "event": event,
+            "when": event.when_text(zone),
+            "attendees": event.attendees(viewer.identity if viewer else None),
+        },
     )
 
 

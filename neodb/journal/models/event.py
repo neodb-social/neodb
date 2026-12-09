@@ -38,7 +38,13 @@ from catalog.models.place import place_from_ref
 from catalog.sites.fedi import FediverseInstance
 from catalog.sites.osm import OpenStreetMap
 from catalog.models.utils import piece_cover_path
-from common.event_time import first_str, parse_time, read_event_times
+from common.event_time import (
+    first_str,
+    parse_time,
+    read_event_times,
+    rsvp_dialect,
+    takes_attendees,
+)
 from common.models.misc import MISSING_COVER, is_missing_cover
 from common.utils import (
     get_default_cover_image_url,
@@ -66,6 +72,9 @@ logger = logging.getLogger(__name__)
 
 # events of members read for a place page, upcoming and past each
 PLACE_EVENTS_LIMIT = 200
+# people shown for each answer on an event page
+RSVP_LIST_LIMIT = 60
+_NO_RSVP: dict[str, Any] = {"going": 0, "maybe": 0, "mine": None, "approval": None}
 # the end of the local start day is at most this long after the start
 _LONGEST_DAY = timedelta(hours=26)
 
@@ -270,6 +279,52 @@ def related_item_at(url: Any, may_fetch: bool) -> Item | None:
     return item
 
 
+def rsvp_refusal(post: "Post", identity_pk: int, answer: str | None) -> str | None:
+    """Why a member may not give ``answer`` to an event post, None when it
+    may. Taking an answer back (None) is always allowed. The viewer must be
+    able to see the post: the caller checks that."""
+    if post.type != "Event" or post.state in ("deleted", "deleted_fanned_out"):
+        return _("This is not an event.")
+    if answer is None:
+        return None
+    if answer not in Takahe.RSVP_ANSWERS:
+        return _("Invalid parameter")
+    if post.author_id == identity_pk:
+        return _("The organizer does not answer their own event.")
+    event = Takahe.event_object(post)
+    if rsvp_dialect(event) is None:
+        return _("This event takes no answers here.")
+    if answer != "declined" and not takes_attendees(event, dj_timezone.now()):
+        return _("This event is over or cancelled.")
+    return None
+
+
+def rsvp_info(post: "Post", identity_pk: int | None) -> dict[str, Any] | None:
+    """What the card of an event post tells about answers to ``identity_pk``,
+    or anyone signed out; None for another post. The counts of a peer's
+    event are those of members here only."""
+    if post.type != "Event":
+        return None
+    event = Takahe.event_object(post)
+    summary = post.rsvp_summary
+    if summary is None:
+        summary = Takahe.rsvp_summaries([post.pk], identity_pk)[post.pk]
+    taken = rsvp_dialect(event) is not None
+    host = identity_pk is not None and identity_pk == post.author_id
+    info = {
+        **summary,
+        "open": taken,
+        "taking": takes_attendees(event, dj_timezone.now()),
+        "host": host,
+        "local": post.local,
+        "can_answer": bool(identity_pk) and taken and not host,
+    }
+    if not taken and not post.local:
+        url = first_str(event.get("externalParticipationUrl"))
+        info["external_url"] = url if _is_http_url(url) else post.url
+    return info
+
+
 class Event(Piece):
     """A thing that happens at a time, at a place or online.
 
@@ -282,6 +337,7 @@ class Event(Piece):
     post_when_save = True
     index_when_save = True
     webhook_event = "event"
+    _rsvp_summary: dict[str, Any] | None = None
 
     owner = models.ForeignKey(APIdentity, on_delete=models.PROTECT)
     visibility = models.PositiveSmallIntegerField(
@@ -328,6 +384,9 @@ class Event(Piece):
     tags = models.JSONField(default=list)
     # SEQUENCE of iCalendar: one more at each change of the organizer
     sequence = models.PositiveIntegerField(default=0)
+    # whether people answer here, going, maybe or not going; of a peer's
+    # event, whether it takes answers from here
+    rsvp_enabled = models.BooleanField(default=True)
 
     class Meta:
         indexes = [
@@ -445,6 +504,52 @@ class Event(Piece):
     def is_over(self, now: datetime | None = None) -> bool:
         return self.ends_at <= (now or dj_timezone.now())
 
+    def rsvp_summary(self, identity_pk: int | None) -> dict[str, Any]:
+        """Going and maybe counts of the post, and the answer of
+        ``identity_pk``; EventPageNumberPagination sets them for a page."""
+        summary = getattr(self, "_rsvp_summary", None)
+        if summary is None:
+            post_id = self.latest_post_id
+            summary = (
+                Takahe.rsvp_summaries([post_id], identity_pk)[post_id]
+                if post_id
+                else dict(_NO_RSVP)
+            )
+            self._rsvp_summary = summary
+        return summary
+
+    def attendees(
+        self, viewer: APIdentity | None, limit: int = RSVP_LIST_LIMIT
+    ) -> list[dict[str, Any]]:
+        """Who is going and who said maybe, for a signed-in viewer; who is
+        not going, for the organizer only. Without those the viewer blocks
+        or mutes, or who block the viewer. Empty for a peer's event, whose
+        answers are kept by the peer."""
+        post_id = self.latest_post_id
+        if viewer is None or not self.local or not post_id:
+            return []
+        hidden = {
+            *Takahe.get_rejecting_ids(viewer.pk),
+            *Takahe.get_muting_ids(viewer.pk),
+        }
+        answers = [("going", _("Going")), ("maybe", _("Maybe"))]
+        if viewer.pk == self.owner_id:
+            answers.append(("declined", _("Not going")))
+        groups = []
+        for answer, label in answers:
+            identities, total = Takahe.rsvp_attendees(post_id, answer, hidden, limit)
+            if total:
+                groups.append(
+                    {
+                        "answer": answer,
+                        "label": label,
+                        "identities": identities,
+                        "total": total,
+                        "more": max(total - len(identities), 0),
+                    }
+                )
+        return groups
+
     @property
     def shown_place(self) -> Place | None:
         """The place, unless it was deleted or merged away from the catalog."""
@@ -549,8 +654,10 @@ class Event(Piece):
         event: "Event | None" = None,
         share_to_mastodon: bool = False,
         application_id: int | None = None,
+        rsvp_enabled: bool | None = None,
     ) -> "Event":
         """Create or change an event of a local organizer, and its post.
+        ``rsvp_enabled`` None keeps what the event has, on for a new one.
 
         Raises ValidationError for a missing title or start, an end not after
         the start, an unknown zone, a place given as the related item, or an
@@ -580,6 +687,8 @@ class Event(Piece):
         event.visibility = int(visibility)
         event.language = language or ""
         event.tags = _normalize_tags(tags or [])
+        if rsvp_enabled is not None:
+            event.rsvp_enabled = rsvp_enabled
         old_cover = event._replace_cover(cover) if cover or remove_cover else None
         event.edited_time = dj_timezone.now()
         event.crosspost_when_save = share_to_mastodon
@@ -773,10 +882,11 @@ class Event(Piece):
         """The Event of FEP-8a8e, also read back by an import.
 
         No id: this is merged into the object of the post, as for an article.
-        joinMode external with the event page tells peers that this event
-        takes no Join: Mobilizon then links to the page instead of offering
-        to join. The tags are Hashtags only, as Gancio drops an Event with
-        another kind; the item it is about is in relatedItem.
+        joinMode free lets peers answer with Join (Mobilizon, Bonfire) or
+        Accept (Friendica); with answers off, joinMode external and the
+        event page tell them to look there instead. The tags are Hashtags
+        only, as Gancio drops an Event with another kind; the item it is
+        about is in relatedItem.
         """
         end, display_end = self.ap_end_time
         tags: list[dict[str, Any]] = [
@@ -792,8 +902,7 @@ class Event(Piece):
             "timezone": self.timezone,
             "eventStatus": AP_EVENT_STATUS[EventStatus(self.status)],
             "ical:status": self.status.upper(),
-            "joinMode": "external",
-            "externalParticipationUrl": self.absolute_url,
+            "joinMode": "free" if self.rsvp_enabled else "external",
             # Gancio reads these with a Z only
             "published": _ap_utc(self.created_time),
             "updated": _ap_utc(self.edited_time),
@@ -801,6 +910,8 @@ class Event(Piece):
             "href": self.absolute_url,
             "tag": tags,
         }
+        if not self.rsvp_enabled:
+            d["externalParticipationUrl"] = self.absolute_url
         item = self.shown_related_item
         if item is not None:
             d["relatedItem"] = item.absolute_url
@@ -984,6 +1095,7 @@ class Event(Piece):
             "online_url": online,
             "language": (post.language or "")[:8],
             "tags": _normalize_tags(tags),
+            "rsvp_enabled": rsvp_dialect(obj) is not None,
         }
 
     @staticmethod

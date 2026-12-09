@@ -106,4 +106,7 @@
       {% endif %}
     </div>
   {% endif %}
+  {% if post.type == "Event" %}
+    {% include "_event_rsvp.html" %}
+  {% endif %}
 {% endwith %}

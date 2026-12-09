@@ -20,12 +20,24 @@ from common.api import (
 from common.sentry import record_activity
 from takahe.utils import Takahe
 from users.apis import UserIdentitySchema
-from users.models import APIdentity
+from users.models import APIdentity, User
 
-from ..models import Event, EventStatus, local_times, q_piece_visible_to_user, zone_of
+from ..models import (
+    Event,
+    EventStatus,
+    local_times,
+    q_piece_visible_to_user,
+    rsvp_refusal,
+    zone_of,
+)
 from ..models.common import prefetch_latest_posts
 from .article import cover_from_upload
 from .checkin import prefetch_for_item_schema
+
+
+def _viewer_pk(context: Any) -> int | None:
+    user = getattr(context.get("request"), "user", None) if context else None
+    return user.identity.pk if isinstance(user, User) else None
 
 
 class EventSchema(Schema):
@@ -59,6 +71,28 @@ class EventSchema(Schema):
     tags: list[str] = Field(alias="normalized_tags")
     cover_image_url: str | None = None
     sequence: int
+    rsvp_enabled: bool = Field(
+        description="whether people may answer; of a peer's event, whether it takes answers from here"
+    )
+    going_count: int = Field(
+        description="going, of members here only for an event of a peer"
+    )
+    maybe_count: int
+    my_rsvp: str | None = Field(
+        description="the answer of the requesting user: going, maybe or declined"
+    )
+
+    @staticmethod
+    def resolve_going_count(obj: Event, context: Any) -> int:
+        return obj.rsvp_summary(_viewer_pk(context))["going"]
+
+    @staticmethod
+    def resolve_maybe_count(obj: Event, context: Any) -> int:
+        return obj.rsvp_summary(_viewer_pk(context))["maybe"]
+
+    @staticmethod
+    def resolve_my_rsvp(obj: Event, context: Any) -> str | None:
+        return obj.rsvp_summary(_viewer_pk(context))["mine"]
 
     # an all-day event has its first and last day, as the input takes them
     @staticmethod
@@ -102,6 +136,28 @@ class EventInSchema(Schema):
     language: str = Field("", max_length=8)
     tags: list[str] = []
     post_to_fediverse: bool = False
+    rsvp_enabled: bool | None = Field(
+        None,
+        description="whether people may answer going, maybe or not going; left out, a new event allows it and a changed one keeps what it had",
+    )
+
+
+class RsvpInSchema(Schema):
+    answer: str = Field(description="going, maybe or declined")
+
+
+class RsvpSchema(Schema):
+    answer: str | None = Field(description="going, maybe or declined; null if none")
+    approval: str | None = Field(
+        description="for a peer's event whose organizer approves each one: pending, accepted or rejected"
+    )
+    going_count: int
+    maybe_count: int
+
+
+class AttendeeSchema(Schema):
+    identity: UserIdentitySchema
+    answer: str
 
 
 class EventPageNumberPagination(PageNumberPagination):
@@ -127,6 +183,13 @@ class EventPageNumberPagination(PageNumberPagination):
                 if item := items.get(e.related_item_id):
                     e.related_item = item
             prefetch_for_item_schema(list(items.values()))
+            user = getattr(request, "user", None)
+            viewer = user.identity.pk if isinstance(user, User) else None
+            post_ids = [e.latest_post_id for e in events if e.latest_post_id]
+            summaries = Takahe.rsvp_summaries(post_ids, viewer)
+            for e in events:
+                if e.latest_post_id:
+                    e._rsvp_summary = summaries[e.latest_post_id]
         return val
 
 
@@ -183,6 +246,7 @@ def _save(
             event=event,
             share_to_mastodon=e_in.post_to_fediverse,
             application_id=getattr(request, "application_id", None),
+            rsvp_enabled=e_in.rsvp_enabled,
         )
     except ValidationError as e:
         return Status(400, {"message": " ".join(e.messages)})
@@ -373,3 +437,103 @@ def list_events_at_place(request, place_uuid: str):
         .select_related("owner", "place")
         .order_by("-start_time", "-pk")
     )
+
+
+def _rsvp_result(event: Event, identity_pk: int) -> dict[str, Any]:
+    post_id = event.latest_post_id
+    summary = Takahe.rsvp_summaries([post_id], identity_pk)[post_id] if post_id else {}
+    return {
+        "answer": summary.get("mine"),
+        "approval": summary.get("approval"),
+        "going_count": summary.get("going", 0),
+        "maybe_count": summary.get("maybe", 0),
+    }
+
+
+def _answerable(request, event_uuid: str) -> tuple[Event, Any] | Status:
+    e = Event.get_by_url(event_uuid)
+    if not e:
+        return Status(404, {"message": "Event not found"})
+    if not e.is_visible_to(request.user):
+        return Status(403, {"message": "Permission denied"})
+    post = e.latest_post
+    if post is None:
+        return Status(400, {"message": "This event takes no answers"})
+    return e, post
+
+
+@api.post(
+    "/event/{event_uuid}/rsvp",
+    response={200: RsvpSchema, 400: Result, 401: Result, 403: Result, 404: Result},
+    tags=["event"],
+)
+def rsvp_event(request, event_uuid: str, a_in: RsvpInSchema):
+    """
+    Answer an event: `going`, `maybe` or `declined` (not going). A new answer
+    replaces the one before. The organizer does not answer their own event;
+    an event that is over or cancelled takes only `declined`. For an event of
+    a peer, the answer is sent to its organizer as the peer expects it, and
+    `approval` tells whether a Join still waits for the organizer.
+    """
+    r = _answerable(request, event_uuid)
+    if isinstance(r, Status):
+        return r
+    event, post = r
+    identity_pk = request.user.identity.pk
+    refusal = rsvp_refusal(post, identity_pk, a_in.answer)
+    if refusal:
+        return Status(400, {"message": refusal})
+    Takahe.set_rsvp(post.pk, identity_pk, a_in.answer)
+    record_activity("event_rsvp", "api")
+    return _rsvp_result(event, identity_pk)
+
+
+@api.delete(
+    "/event/{event_uuid}/rsvp",
+    response={200: RsvpSchema, 400: Result, 401: Result, 403: Result, 404: Result},
+    tags=["event"],
+)
+def unrsvp_event(request, event_uuid: str):
+    """
+    Take back the answer of the current user to an event.
+    """
+    r = _answerable(request, event_uuid)
+    if isinstance(r, Status):
+        return r
+    event, post = r
+    identity_pk = request.user.identity.pk
+    Takahe.set_rsvp(post.pk, identity_pk, None)
+    return _rsvp_result(event, identity_pk)
+
+
+@api.get(
+    "/event/{event_uuid}/attendees",
+    response={200: list[AttendeeSchema], 401: Result, 403: Result, 404: Result},
+    tags=["event"],
+)
+def list_event_attendees(request, event_uuid: str):
+    """
+    Who is going and who said maybe, the latest first, for an event the
+    requesting user may see; who declined, for its organizer only. Answers
+    to an event of a peer are kept by the peer, so the list of one is empty.
+    At most 60 people are listed for each answer; the counts are in the
+    event.
+    """
+    e = Event.get_by_url(event_uuid)
+    if not e:
+        return Status(404, {"message": "Event not found"})
+    if not e.is_visible_to(request.user):
+        return Status(403, {"message": "Permission denied"})
+    return [
+        {
+            "identity": {
+                "username": i.handle if not i.local else i.username,
+                "url": i.url,
+                "display_name": i.name or i.username or "",
+                "avatar": i.local_icon_url(),
+            },
+            "answer": group["answer"],
+        }
+        for group in e.attendees(request.user.identity)
+        for i in group["identities"]
+    ]

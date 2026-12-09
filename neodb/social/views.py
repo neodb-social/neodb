@@ -125,6 +125,9 @@ def _add_interaction_to_events(events, identity_id):
                 event.subject_post_id,
                 "boost",
             ) in interactions
+    Takahe.prefetch_rsvp(
+        [event.subject_post for event in events if event.subject_post_id], identity_id
+    )
 
 
 def in_progress_context(identity: APIdentity) -> dict:

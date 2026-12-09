@@ -78,9 +78,9 @@ class TestEventFederation:
         assert obj["timezone"] == "America/New_York"
         assert obj["eventStatus"] == "EventScheduled"
         assert obj["ical:status"] == "CONFIRMED"
-        # no Join: Mobilizon links to the event page instead
-        assert obj["joinMode"] == "external"
-        assert obj["externalParticipationUrl"] == event.absolute_url
+        # peers answer with Join (Mobilizon) or Accept (Friendica)
+        assert obj["joinMode"] == "free"
+        assert "externalParticipationUrl" not in obj
         assert obj["published"].endswith("Z") and obj["updated"].endswith("Z")
         assert "displayEndTime" not in obj
         assert "isAllDayEvent" not in obj

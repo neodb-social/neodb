@@ -68,6 +68,7 @@ urlpatterns = [
     path("post/<int:post_id>/pin", post_pin, name="post_pin"),
     path("post/<int:post_id>/like", post_like, name="post_like"),
     path("post/<int:post_id>/unlike", post_unlike, name="post_unlike"),
+    path("post/<int:post_id>/rsvp", post_rsvp, name="post_rsvp"),
     path("post/compose", post_compose, name="post_compose"),
     path("mark_log/<str:item_uuid>/<int:log_id>", mark_log, name="mark_log"),
     path(

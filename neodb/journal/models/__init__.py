@@ -27,7 +27,15 @@ from .common import (
     reindex_loose_posts,
 )
 from .crosspost import CrosspostRetry
-from .event import Event, EventStatus, local_times, time_zone_names, zone_of
+from .event import (
+    Event,
+    EventStatus,
+    local_times,
+    rsvp_info,
+    rsvp_refusal,
+    time_zone_names,
+    zone_of,
+)
 from .like import Like
 from .mark import Mark
 from .mixins import UserOwnedObjectMixin
@@ -63,6 +71,8 @@ __all__ = [
     "Event",
     "EventStatus",
     "local_times",
+    "rsvp_info",
+    "rsvp_refusal",
     "time_zone_names",
     "zone_of",
     "Collection",

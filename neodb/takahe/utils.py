@@ -13,7 +13,7 @@ from django.core.cache import cache
 from django.core.files import File
 from django.core.files.images import ImageFile
 from django.core.signing import b62_encode
-from django.db.models import OuterRef, Q, QuerySet, Subquery
+from django.db.models import Count, OuterRef, Q, QuerySet, Subquery
 from django.utils import timezone
 from django.db import connections, transaction
 from django.utils.dateparse import parse_datetime
@@ -942,6 +942,7 @@ class Takahe:
         for post in post_list:
             post.liked_by_current_user = (post.pk, "like") in interactions
             post.boosted_by_current_user = (post.pk, "boost") in interactions
+        Takahe.prefetch_rsvp(post_list, identity_id)
 
     @staticmethod
     def get_post_url(post_pk: int) -> str | None:
@@ -1149,6 +1150,133 @@ class Takahe:
             Takahe.update_state(interaction, "new")
         post.calculate_stats()
         return interaction
+
+    RSVP_ANSWERS = ("going", "maybe", "declined")
+    _LIVE_INTERACTION = ["new", "fanned_out"]
+
+    @staticmethod
+    def event_object(post: Post) -> dict[str, Any]:
+        """The AS Event that an Event post keeps in its type_data."""
+        data = post.type_data if isinstance(post.type_data, dict) else {}
+        obj = data.get("object")
+        return obj if isinstance(obj, dict) else {}
+
+    @staticmethod
+    def set_rsvp(
+        post_pk: int, identity_pk: int, answer: str | None
+    ) -> PostInteraction | None:
+        """Give, change or, with None, take back the answer of a member to
+        an event post; the stator sends what a peer is owed. One answer per
+        member and post, changed in place."""
+        if answer is not None and answer not in Takahe.RSVP_ANSWERS:
+            raise ValueError(f"Unknown answer {answer}")
+        with transaction.atomic(using="takahe"):
+            post = Post.objects.select_for_update().filter(pk=post_pk).first()
+            if post is None:
+                return None
+            row = (
+                PostInteraction.objects.select_for_update()
+                .filter(type="rsvp", identity_id=identity_pk, post=post)
+                .order_by("-pk")
+                .first()
+            )
+            live = row is not None and row.state in Takahe._LIVE_INTERACTION
+            if answer is None:
+                if row is not None and live:
+                    Takahe.update_state(row, "undone")
+                return row
+            if row is not None and live and row.value == answer:
+                return row
+            if row is None:
+                row = PostInteraction(type="rsvp", identity_id=identity_pk, post=post)
+            row.value = answer
+            row.published = timezone.now()
+            row.save()
+            Takahe.update_state(row, "new")
+            return row
+
+    @staticmethod
+    def _counted_rsvp() -> Q:
+        # an answer waiting for the organizer of a peer's event, or declined
+        # by it, is not counted
+        return (
+            Q(metadata__isnull=True)
+            | Q(metadata__approval__isnull=True)
+            | Q(metadata__approval="accepted")
+        )
+
+    @staticmethod
+    def rsvp_summaries(
+        post_pks: list[int], identity_pk: int | None
+    ) -> dict[int, dict[str, Any]]:
+        """For each event post: how many are going and maybe, and the answer
+        of ``identity_pk`` with the organizer's approval of it."""
+        summaries: dict[int, dict[str, Any]] = {
+            pk: {"going": 0, "maybe": 0, "mine": None, "approval": None}
+            for pk in post_pks
+        }
+        if not post_pks:
+            return summaries
+        live = PostInteraction.objects.filter(
+            post_id__in=post_pks, type="rsvp", state__in=Takahe._LIVE_INTERACTION
+        )
+        counts = (
+            live.filter(value__in=["going", "maybe"])
+            .filter(Takahe._counted_rsvp())
+            .values("post_id", "value")
+            .annotate(n=Count("identity_id", distinct=True))
+        )
+        for row in counts:
+            summaries[row["post_id"]][row["value"]] = row["n"]
+        if identity_pk:
+            for post_id, value, metadata in (
+                live.filter(identity_id=identity_pk)
+                .order_by("pk")
+                .values_list("post_id", "value", "metadata")
+            ):
+                # the newest answer wins, if a race left two
+                summaries[post_id]["mine"] = value
+                summaries[post_id]["approval"] = (
+                    metadata.get("approval") if isinstance(metadata, dict) else None
+                )
+        return summaries
+
+    @staticmethod
+    def prefetch_rsvp(posts: Iterable[Post], identity_pk: int | None) -> None:
+        """Batch-set rsvp_summary on the event posts among ``posts``."""
+        events = [p for p in posts if p.type == "Event"]
+        summaries = Takahe.rsvp_summaries([p.pk for p in events], identity_pk)
+        for post in events:
+            post.rsvp_summary = summaries[post.pk]
+
+    @staticmethod
+    def rsvp_attendees(
+        post_pk: int, answer: str, hidden_ids: Iterable[int], limit: int
+    ) -> tuple[list[Identity], int]:
+        """Who gave ``answer`` to an event post, the latest first, but those
+        in ``hidden_ids``; at most ``limit`` of them, and how many in all."""
+        rows = (
+            PostInteraction.objects.filter(
+                post_id=post_pk,
+                type="rsvp",
+                value=answer,
+                state__in=Takahe._LIVE_INTERACTION,
+                identity__deleted__isnull=True,
+            )
+            .filter(Takahe._counted_rsvp())
+            .exclude(identity_id__in=list(hidden_ids))
+        )
+        total = rows.values("identity_id").distinct().count()
+        identities: list[Identity] = []
+        seen: set[int] = set()
+        for row in rows.select_related("identity").order_by("-published")[: limit * 2]:
+            if row.identity_id in seen:
+                continue
+            seen.add(row.identity_id)
+            identities.append(row.identity)
+            if len(identities) >= limit:
+                break
+        return identities, total
 
     @staticmethod
     def uninteract_post(post_pk: int, identity_pk: int, type: str):

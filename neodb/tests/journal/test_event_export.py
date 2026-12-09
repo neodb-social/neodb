@@ -51,6 +51,7 @@ class TestEventExportImport:
             location_name="Back room",
             address="12 Main St",
             online_url="https://meet.example/party",
+            rsvp_enabled=False,
         )
 
     def _imported(self) -> list[Event]:
@@ -81,6 +82,8 @@ class TestEventExportImport:
             delta = meeting.created_time - self.meeting.created_time
             assert abs(delta) < timedelta(milliseconds=1)
             assert meeting.sequence == self.meeting.sequence
+            assert meeting.rsvp_enabled
+            assert not party.rsvp_enabled
 
     def test_ndjson_round_trip(self):
         exporter = NdjsonExporter.create(user=self.user1)

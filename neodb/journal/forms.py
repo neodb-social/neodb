@@ -305,6 +305,12 @@ class EventForm(forms.Form):
         widget=forms.Select(attrs=VISIBILITY_WIDGET_ATTRS),
     )
     language = PostLanguageField()
+    rsvp_enabled = forms.BooleanField(
+        label=_("Allow people to RSVP"),
+        help_text=_("Members here and on other servers can say they are going"),
+        initial=True,
+        required=False,
+    )
     share_to_mastodon = forms.BooleanField(
         label=_("Crosspost"),
         help_text=_("Crosspost to your connected social networks"),

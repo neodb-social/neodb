@@ -3,7 +3,7 @@ from django.utils.html import format_html
 from django.utils.safestring import SafeString
 from django.utils.translation import gettext as _
 
-from journal.models import Checkin, Piece
+from journal.models import Checkin, Piece, rsvp_info
 from journal.models.mark import Mark
 from takahe.utils import Takahe
 
@@ -65,6 +65,13 @@ def pinned_post(context, post):
             identity_id=user.identity.pk, type="pin", state__in=["new", "fanned_out"]
         ).exists()
     )
+
+
+@register.simple_tag(takes_context=True)
+def event_rsvp(context, post):
+    user = context["request"].user
+    identity_pk = user.identity.pk if user and user.is_authenticated else None
+    return rsvp_info(post, identity_pk)
 
 
 @register.simple_tag(takes_context=True)

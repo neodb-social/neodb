@@ -16,6 +16,7 @@ from django.utils import timezone
 
 from catalog.models import ExternalResource, Item, Place
 from catalog.sites.fedi import FediverseInstance
+from common.event_time import rsvp_dialect
 from common.models.lang import detect_language
 from common.validators import is_storable_url
 from journal.models import (
@@ -572,6 +573,9 @@ class NdjsonImporter(BaseImporter):
             ]
             place = self.items.get(data.get("place") or "")
             related = self.items.get(data.get("related_item") or "")
+            rsvp_enabled = data.get("rsvp_enabled")
+            if not isinstance(rsvp_enabled, bool):
+                rsvp_enabled = rsvp_dialect(content_data) is not None
             existing = Event.objects.filter(
                 owner=owner, title=title, created_time=published_dt
             ).first()
@@ -603,6 +607,7 @@ class NdjsonImporter(BaseImporter):
                     if cover_fh and cover_media
                     else None,
                     event=existing,
+                    rsvp_enabled=rsvp_enabled,
                 )
             finally:
                 if cover_fh is not None:

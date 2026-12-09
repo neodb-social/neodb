@@ -741,3 +741,38 @@ section.replies section.replies {
     margin: 0;
   }
 }
+
+.event-rsvp {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25em 0.75em;
+  margin: 0 0 0.75em;
+  font-size: var(--dc-fs-sm);
+
+  .action a {
+    white-space: nowrap;
+  }
+
+  i {
+    color: var(--pico-muted-color);
+  }
+}
+
+.event-attendees {
+  ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25em 1em;
+    padding: 0;
+  }
+
+  li {
+    list-style: none;
+  }
+
+  .avatar {
+    border-radius: 50%;
+    vertical-align: middle;
+  }
+}

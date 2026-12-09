@@ -323,6 +323,7 @@ class NdjsonExporter(Task):
                     "place": self.ref(place) if place else None,
                     "related_item": self.ref(related) if related else None,
                     "sequence": ev.sequence,
+                    "rsvp_enabled": ev.rsvp_enabled,
                     "cover": self._bundle_cover(ev.cover),
                 }
                 images = self._bundle_body_images(ev.body)

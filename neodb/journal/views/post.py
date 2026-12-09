@@ -310,6 +310,21 @@ def post_unlike(request: AuthedHttpRequest, post_id: int):
 
 @require_http_methods(["POST"])
 @login_required
+def post_rsvp(request: AuthedHttpRequest, post_id: int):
+    """Give, change or, with an empty answer, take back an answer to an
+    event post; renders the answers of the card again."""
+    post = _get_viewable_post(request, post_id)
+    answer = request.POST.get("answer") or None
+    refusal = rsvp_refusal(post, request.user.identity.pk, answer)
+    if refusal:
+        raise BadRequest(refusal)
+    Takahe.set_rsvp(post.pk, request.user.identity.pk, answer)
+    record_activity("event_rsvp", "web")
+    return render(request, "_event_rsvp.html", {"post": Takahe.get_post(post_id)})
+
+
+@require_http_methods(["POST"])
+@login_required
 def post_translate(request, post_id: int):
     post: Post = get_object_or_404(Post, pk=post_id)
     if post.state in ["deleted", "deleted_fanned_out"]:
