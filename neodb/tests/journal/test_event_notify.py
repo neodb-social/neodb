@@ -344,6 +344,19 @@ class TestEventReminder:
         assert event.latest_post_id not in due_events(now)
         assert event.latest_post_id in due_events(now + timedelta(hours=12))
 
+    def test_no_reminder_for_one_who_lost_sight_or_is_blocked(self) -> None:
+        now = timezone.now()
+        Takahe.follow(self.member.identity.pk, self.organizer.identity.pk, True)
+        followers = self._event(now + timedelta(hours=2), visibility=1)
+        _answer(self.member, followers.latest_post_id, "going")
+        public = self._event(now + timedelta(hours=3), title="Public")
+        _answer(self.other, public.latest_post_id, "going")
+        Takahe.unfollow(self.member.identity.pk, self.organizer.identity.pk)
+        Takahe.block(self.organizer.identity.pk, self.other.identity.pk)
+        assert remind_events(now) == 0
+        assert not self._reminders(self.member)
+        assert not self._reminders(self.other)
+
     def test_peer_event(self) -> None:
         now = timezone.now()
         post = _peer_event(self.remote, 7)

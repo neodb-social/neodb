@@ -408,6 +408,11 @@ an `Update` from a peer or by an edit here; a change of the text only tells
 no one. They are also reminded within a day before an event starts. These
 notifications stay in NeoDB: the Mastodon API does not list them.
 
+A change of the visibility of a local event replaces its post. Answers of
+members here who still see the event move to the new post, with nothing sent;
+the others are dropped. Answers of peers stay with the old post: its `Delete`
+reaches them, and they would have to answer the new post again.
+
 ## Location of a note
 
 A `Note` from another server that is not a NeoDB piece can have a
@@ -416,11 +421,6 @@ text `name` of at most 3 locations, and nothing else of them. When the `id`
 or `url` names a place of the catalog the same way as the location of an
 event does, the post shows a link to that place; else it shows the name.
 NeoDB never fetches a location and makes no place of it.
-
-A change of the visibility of a local event replaces its post. Answers of
-members here who still see the event move to the new post, with nothing sent;
-the others are dropped. Answers of peers stay with the old post: its `Delete`
-reaches them, and they would have to answer the new post again.
 
 ## BookWyrm reviews
 
