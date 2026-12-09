@@ -178,6 +178,7 @@ class SiteConfig(models.Model):
         tvdb_api_key: str = ""
         nominatim_url: str = "https://nominatim.openstreetmap.org"
         photon_url: str = "https://photon.komoot.io"
+        map_style_url: str = "https://tiles.openfreemap.org/styles/liberty"
         constellation_url: str = "https://constellation.microcosm.blue"
 
         # API Keys - Services
@@ -395,6 +396,11 @@ class SiteConfig(models.Model):
                 settings, "NOMINATIM_URL", "https://nominatim.openstreetmap.org"
             ),
             "photon_url": getattr(settings, "PHOTON_URL", "https://photon.komoot.io"),
+            "map_style_url": getattr(
+                settings,
+                "MAP_STYLE_URL",
+                "https://tiles.openfreemap.org/styles/liberty",
+            ),
             "constellation_url": getattr(
                 settings, "CONSTELLATION_URL", "https://constellation.microcosm.blue"
             ),

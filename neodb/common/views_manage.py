@@ -92,6 +92,7 @@ ENV_VARS_WITH_SITE_SETTING: dict[str, str] = {
     "TVDB_API_KEY": "tvdb_api_key",
     "NEODB_NOMINATIM_URL": "nominatim_url",
     "NEODB_PHOTON_URL": "photon_url",
+    "NEODB_MAP_STYLE_URL": "map_style_url",
     "NEODB_CONSTELLATION_URL": "constellation_url",
     "STEAM_API_KEY": "steam_api_key",
     "DEEPL_API_KEY": "deepl_api_key",
@@ -1122,6 +1123,14 @@ class APIKeysSettings(SiteConfigSettingsPage):
                 "places. Place search is disabled when empty."
             ),
         },
+        "map_style_url": {
+            "title": _("Map style URL"),
+            "help_text": _(
+                "MapLibre style of the maps on place, event and check-in pages. "
+                "A map and its tiles load only when a visitor presses Show map. "
+                "Maps are disabled when empty."
+            ),
+        },
         "constellation_url": {
             "title": _("Constellation URL"),
             "help_text": _(
@@ -1186,6 +1195,7 @@ class APIKeysSettings(SiteConfigSettingsPage):
             "tvdb_api_key",
             "nominatim_url",
             "photon_url",
+            "map_style_url",
             "constellation_url",
             "steam_api_key",
         ],

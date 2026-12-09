@@ -143,6 +143,9 @@ env = environ.FileAwareEnv(
     # an empty Photon URL turns place search off
     NEODB_NOMINATIM_URL=(str, "https://nominatim.openstreetmap.org"),
     NEODB_PHOTON_URL=(str, "https://photon.komoot.io"),
+    # MapLibre style of the maps on place pages, loaded only when a visitor
+    # asks for a map; empty turns every map off
+    NEODB_MAP_STYLE_URL=(str, "https://tiles.openfreemap.org/styles/liberty"),
     # backlink index of the Atmosphere, for the answers to an event there;
     # empty turns the count off
     NEODB_CONSTELLATION_URL=(str, "https://constellation.microcosm.blue"),
@@ -326,6 +329,7 @@ MAL_API_CLIENT_ID = env("MAL_API_CLIENT_ID")
 TVDB_API_KEY = env("TVDB_API_KEY")
 NOMINATIM_URL = env("NEODB_NOMINATIM_URL").rstrip("/")
 PHOTON_URL = env("NEODB_PHOTON_URL").rstrip("/")
+MAP_STYLE_URL = env("NEODB_MAP_STYLE_URL").strip()
 CONSTELLATION_URL = env("NEODB_CONSTELLATION_URL").rstrip("/")
 DEEPL_API_KEY = env("DEEPL_API_KEY")
 LT_API_URL = env("LT_API_URL").rstrip("/")

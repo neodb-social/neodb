@@ -8,7 +8,9 @@ from typing import TYPE_CHECKING, Any, Self
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, transaction
-from django.db.models import Q
+from django.db.models import F, FloatField, Q, Value
+from django.db.models.expressions import CombinedExpression
+from django.db.models.functions import ASin, Cos, Least, Power, Radians, Sin, Sqrt
 from django.utils.translation import gettext_lazy as _
 from ninja import Field, Schema
 
@@ -51,6 +53,11 @@ CONTAINED_PLACES_LIMIT = 50
 MERGED_EVENTS_REINDEX_LIMIT = 300
 
 OSM_BASE_URL = "https://www.openstreetmap.org/"
+
+# mean radius of the Earth, in metres
+EARTH_RADIUS_M = 6_371_008.8
+NEARBY_RADIUS_MAX_M = 50_000
+NEARBY_LIMIT_MAX = 100
 
 
 class PlaceKind(models.TextChoices):
@@ -137,6 +144,75 @@ def _format_coordinate(value: float) -> str:
     return f"{value:.7f}".rstrip("0").rstrip(".")
 
 
+def nearby_box(
+    latitude: float, longitude: float, radius_m: float
+) -> tuple[float, float, list[tuple[float, float]] | None]:
+    """The latitude range and the longitude ranges, in degrees, of a box
+    that holds every point within ``radius_m`` of the centre.
+
+    The longitude ranges are None when the box reaches a pole, where every
+    longitude is near; a box across the antimeridian has two ranges.
+    """
+    angle = radius_m / EARTH_RADIUS_M
+    lat = math.radians(latitude)
+    min_lat, max_lat = lat - angle, lat + angle
+    if min_lat <= -math.pi / 2 or max_lat >= math.pi / 2 or angle >= math.pi / 2:
+        return max(-90.0, math.degrees(min_lat)), min(90.0, math.degrees(max_lat)), None
+    span = math.degrees(math.asin(math.sin(angle) / math.cos(lat)))
+    west, east = longitude - span, longitude + span
+    if west < -180:
+        ranges = [(west + 360, 180.0), (-180.0, east)]
+    elif east > 180:
+        ranges = [(west, 180.0), (-180.0, east - 360)]
+    else:
+        ranges = [(west, east)]
+    return math.degrees(min_lat), math.degrees(max_lat), ranges
+
+
+def distance_expression(latitude: float, longitude: float) -> CombinedExpression:
+    """The great-circle distance in metres from a point to the coordinates of
+    a place, by the haversine formula, as SQL."""
+    lat = math.radians(latitude)
+    lon = math.radians(longitude)
+
+    def const(v: float) -> Value:
+        return Value(v, output_field=FloatField())
+
+    place_lat = Radians(F("latitude"))
+    half_lat = Sin((place_lat - const(lat)) / const(2))
+    half_lon = Sin((Radians(F("longitude")) - const(lon)) / const(2))
+    h = Power(half_lat, 2) + const(math.cos(lat)) * Cos(place_lat) * Power(half_lon, 2)
+    # rounding may push h a hair above 1, out of the domain of asin
+    return const(2 * EARTH_RADIUS_M) * ASin(Sqrt(Least(h, const(1.0))))
+
+
+def parse_nearby(
+    latitude: str | None,
+    longitude: str | None,
+    radius: str | None,
+    limit: str | None,
+    default_radius: float,
+    default_limit: int,
+) -> tuple[float, float, float, int]:
+    """The point, radius in metres and limit of a nearby query, from the
+    text of a request; a radius or limit above its cap is capped.
+
+    Raises ValueError for a missing or bad value.
+    """
+    if not latitude or not longitude:
+        raise ValueError("position missing")
+    pair = coerce_coordinates(latitude.strip(), longitude.strip())
+    if pair is None:
+        raise ValueError("bad position")
+    r = float(radius) if radius else float(default_radius)
+    if not math.isfinite(r) or r <= 0:
+        raise ValueError("bad radius")
+    n = int(limit) if limit else default_limit
+    if n < 1:
+        raise ValueError("bad limit")
+    return pair[0], pair[1], min(r, NEARBY_RADIUS_MAX_M), min(n, NEARBY_LIMIT_MAX)
+
+
 class PlaceAddressSchema(Schema):
     street: str | None = None
     locality: str | None = None
@@ -189,6 +265,8 @@ class Place(Item):
         performances: models.QuerySet["Performance"]
         productions: models.QuerySet["PerformanceProduction"]
         within_id: int | None
+        # set by nearby(), in metres
+        distance: float
     schema = PlaceSchema
     type = ItemType.Place
     category = ItemCategory.Place
@@ -244,6 +322,13 @@ class Place(Item):
         blank=True,
         help_text=_("OpenStreetMap opening_hours syntax, e.g. Mo-Fr 10:00-18:00"),
     )
+
+    class Meta:
+        indexes = [
+            models.Index(
+                fields=["latitude", "longitude"], name="catalog_place_lat_lon_idx"
+            )
+        ]
 
     COORDINATE_FIELDS = ("latitude", "longitude")
     METADATA_COPY_LIST = [
@@ -390,6 +475,50 @@ class Place(Item):
         return self.contained_places.filter(
             is_deleted=False, merged_to_item__isnull=True
         )
+
+    @classmethod
+    def nearby(
+        cls,
+        latitude: float,
+        longitude: float,
+        radius_m: float = 2000,
+        limit: int = 8,
+        exclude_pk: int | None = None,
+    ) -> list["Place"]:
+        """Live places within ``radius_m`` of a point, the nearest first, each
+        with its ``distance`` in metres, in one query.
+
+        The radius is capped at NEARBY_RADIUS_MAX_M and the limit at
+        NEARBY_LIMIT_MAX. A box on the indexed coordinates picks the rows
+        whose distance is computed.
+        """
+        if coerce_coordinates(latitude, longitude) is None:
+            return []
+        if not math.isfinite(radius_m) or radius_m < 0 or limit < 1:
+            return []
+        radius_m = min(float(radius_m), NEARBY_RADIUS_MAX_M)
+        limit = min(int(limit), NEARBY_LIMIT_MAX)
+        min_lat, max_lat, lon_ranges = nearby_box(latitude, longitude, radius_m)
+        qs = cls.objects.filter(
+            is_deleted=False,
+            merged_to_item__isnull=True,
+            latitude__gte=min_lat,
+            latitude__lte=max_lat,
+            longitude__isnull=False,
+        )
+        if lon_ranges is not None:
+            in_box = Q()
+            for west, east in lon_ranges:
+                in_box |= Q(longitude__gte=west, longitude__lte=east)
+            qs = qs.filter(in_box)
+        if exclude_pk is not None:
+            qs = qs.exclude(pk=exclude_pk)
+        qs = (
+            qs.annotate(distance=distance_expression(latitude, longitude))
+            .filter(distance__lte=radius_m)
+            .order_by("distance", "pk")
+        )
+        return list(qs[:limit])
 
     @cached_property
     def contained_place_count(self) -> int:
