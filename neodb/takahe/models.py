@@ -3067,6 +3067,9 @@ class TimelineEvent(models.Model):
         boosted = "boosted"  # Someone boosting one of our posts
         announcement = "announcement"  # Server announcement
         identity_created = "identity_created"  # New identity created
+        rsvp = "rsvp"
+        event_updated = "event_updated"
+        event_reminder = "event_reminder"
 
     # The user this event is for
     identity = models.ForeignKey(
@@ -3104,6 +3107,9 @@ class TimelineEvent(models.Model):
     published = models.DateTimeField(default=timezone.now)
     seen = models.BooleanField(default=False)
     dismissed = models.BooleanField(default=False)
+
+    # see takahe activities.models.timeline_event
+    metadata = models.JSONField(blank=True, null=True)
 
     created = models.DateTimeField(auto_now_add=True)
 

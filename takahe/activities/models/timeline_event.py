@@ -26,6 +26,11 @@ class TimelineEvent(models.Model):
         announcement = "announcement"  # Server announcement
         identity_created = "identity_created"  # New identity created
         poll = "poll"  # A poll we created or voted in has ended
+        # Event notifications that NeoDB shows; Mastodon has no type for them,
+        # so they stay out of NOTIFICATION_NAMES and its API
+        rsvp = "rsvp"  # Someone is going or may go to our event
+        event_updated = "event_updated"  # An event we go to changed
+        event_reminder = "event_reminder"  # An event we go to starts soon
 
     NOTIFICATION_NAMES = {
         Types.post: "status",
@@ -75,6 +80,10 @@ class TimelineEvent(models.Model):
     published = models.DateTimeField(default=timezone.now)
     seen = models.BooleanField(default=False)
     dismissed = models.BooleanField(default=False)
+
+    # What a type keeps besides its subjects. event_updated: "changes", the
+    # keys of what changed (core.event_time.event_changes)
+    metadata = models.JSONField(blank=True, null=True)
 
     created = models.DateTimeField(auto_now_add=True)
 

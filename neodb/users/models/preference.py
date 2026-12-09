@@ -54,6 +54,11 @@ class Preference(models.Model):
     catalog_languages = models.JSONField(default=list, blank=True)
     # when replying to one's own catalog item post, turn the reply into a note
     auto_note_on_reply = models.BooleanField(null=False, default=True)
+    # the secret of the private calendar feed of the events of this user, kept
+    # as is, like personal access tokens, so the page can show the link again
+    calendar_token = models.CharField(
+        max_length=64, null=True, blank=True, unique=True, default=None
+    )
 
     def __str__(self):
         return str(self.user)

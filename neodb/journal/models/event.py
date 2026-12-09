@@ -74,6 +74,8 @@ logger = logging.getLogger(__name__)
 PLACE_EVENTS_LIMIT = 200
 # people shown for each answer on an event page
 RSVP_LIST_LIMIT = 60
+# people an organizer may invite to one event
+INVITEE_LIMIT = 50
 _NO_RSVP: dict[str, Any] = {"going": 0, "maybe": 0, "mine": None, "approval": None}
 # the end of the local start day is at most this long after the start
 _LONGEST_DAY = timedelta(hours=26)
@@ -401,6 +403,11 @@ class Event(Piece):
     # whether people answer here, going, maybe or not going; of a peer's
     # event, whether it takes answers from here
     rsvp_enabled = models.BooleanField(default=True)
+    # people the organizer invited: mentioned on the post, so that it reaches
+    # them, while the event is not private; at most INVITEE_LIMIT
+    invitees = models.ManyToManyField(
+        APIdentity, blank=True, related_name="event_invitations"
+    )
 
     class Meta:
         indexes = [

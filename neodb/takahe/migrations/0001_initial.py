@@ -875,6 +875,9 @@ class Migration(migrations.Migration):
                             ("boosted", "Boosted"),
                             ("announcement", "Announcement"),
                             ("identity_created", "Identity Created"),
+                            ("rsvp", "Rsvp"),
+                            ("event_updated", "Event Updated"),
+                            ("event_reminder", "Event Reminder"),
                         ],
                         max_length=100,
                     ),
@@ -882,6 +885,7 @@ class Migration(migrations.Migration):
                 ("published", models.DateTimeField(default=django.utils.timezone.now)),
                 ("seen", models.BooleanField(default=False)),
                 ("dismissed", models.BooleanField(default=False)),
+                ("metadata", models.JSONField(blank=True, null=True)),
                 ("created", models.DateTimeField(auto_now_add=True)),
                 (
                     "identity",
