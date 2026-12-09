@@ -13483,3 +13483,68 @@ msgstr "ATProto 记录"
 msgid "%(counter)s answer on the Atmosphere"
 msgid_plural "%(counter)s answers on the Atmosphere"
 msgstr[0] "Atmosphere 上有 %(counter)s 个回复"
+
+#: catalog/models/place_map.py:103 catalog/models/place_map.py:112
+#, python-brace-format
+msgid "Map of {name}"
+msgstr "{name}的地图"
+
+#: catalog/templates/_place_map.html:10
+msgid "Zoom in"
+msgstr "放大"
+
+#: catalog/templates/_place_map.html:11
+msgid "Zoom out"
+msgstr "缩小"
+
+#: catalog/templates/_place_map.html:15
+msgid "Show map"
+msgstr "显示地图"
+
+#: catalog/templates/_place_map.html:19
+msgid "Always show maps"
+msgstr "总是显示地图"
+
+#: catalog/templates/_place_map.html:22
+msgid "The map could not be loaded."
+msgstr "无法加载地图。"
+
+#: catalog/templates/_place_nearby.html:18
+msgid "More places nearby"
+msgstr "更多附近地点"
+
+#: catalog/templates/place.html:46 catalog/templates/place.html:138
+#: catalog/templates/place_nearby.html:11
+#: catalog/templates/place_nearby.html:19
+msgid "Nearby"
+msgstr "附近"
+
+#: catalog/templates/place_nearby.html:25
+#: journal/templates/_place_picker.html:30
+msgid "Your browser did not share its position."
+msgstr "浏览器未提供位置。"
+
+#: catalog/templates/place_nearby.html:27
+#: journal/templates/_place_picker.html:32
+msgid "Near me"
+msgstr "我的附近"
+
+#: catalog/templates/place_nearby.html:32
+msgid "Near me asks your browser for its position and puts it, rounded to about 100 m, in the address of this page. The site does not store it."
+msgstr "“我的附近”会向浏览器获取位置，取约 100 米的近似值放在本页地址中。本站不会保存位置。"
+
+#: catalog/templates/place_nearby.html:35
+msgid "Distance"
+msgstr "距离"
+
+#: catalog/views/place.py:75
+msgid "Map of places nearby"
+msgstr "附近地点的地图"
+
+#: common/views_manage.py:1127
+msgid "Map style URL"
+msgstr "地图样式 URL"
+
+#: common/views_manage.py:1129
+msgid "MapLibre style of the maps on place, event and check-in pages. A map and its tiles load only when a visitor presses Show map. Maps are disabled when empty."
+msgstr "地点、活动和签到页面上地图所用的 MapLibre 样式。只有访客点击“显示地图”后才会加载地图及其瓦片。留空则停用地图。"

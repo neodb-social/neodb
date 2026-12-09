@@ -24,6 +24,15 @@ NeoDB has various features, and you may imagine it as a mix of Mastodon, Goodrea
     - ...[full list](sites.md)
 
 
+## Places
+
+  - places from OpenStreetMap and Wikidata, from countries down to venues, with the exhibitions, shows and events held there
+  - check in at a place, or tell where you saw an item when you mark or review it
+  - a map on place, event and check-in pages; it loads only when you press "Show map", or on every page once you tick "Always show maps", which only your browser remembers
+  - the places near a place on its page, and a nearby page with the places, the exhibitions on now and the events to come around a point
+  - "Near me" on the nearby page and in the "Where" field asks your browser for your position only when you press it, and rounds it in the browser to 3 decimals (about 100 m). The nearby page puts it in the address of the page; the site does not store it or log it beyond the normal access log of its web server. In the "Where" field it is sent in the request body and not stored, and the site sends it, rounded to 2 decimals (about 1 km), to the Photon server it uses to find OpenStreetMap places
+
+
 ## Personal collections
 
   - mark an item as wishlist/in progress/complete/dropped

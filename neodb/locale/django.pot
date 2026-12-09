@@ -13430,3 +13430,68 @@ msgid "%(counter)s answer on the Atmosphere"
 msgid_plural "%(counter)s answers on the Atmosphere"
 msgstr[0] ""
 msgstr[1] ""
+
+#: catalog/models/place_map.py:103 catalog/models/place_map.py:112
+#, python-brace-format
+msgid "Map of {name}"
+msgstr ""
+
+#: catalog/templates/_place_map.html:10
+msgid "Zoom in"
+msgstr ""
+
+#: catalog/templates/_place_map.html:11
+msgid "Zoom out"
+msgstr ""
+
+#: catalog/templates/_place_map.html:15
+msgid "Show map"
+msgstr ""
+
+#: catalog/templates/_place_map.html:19
+msgid "Always show maps"
+msgstr ""
+
+#: catalog/templates/_place_map.html:22
+msgid "The map could not be loaded."
+msgstr ""
+
+#: catalog/templates/_place_nearby.html:18
+msgid "More places nearby"
+msgstr ""
+
+#: catalog/templates/place.html:46 catalog/templates/place.html:138
+#: catalog/templates/place_nearby.html:11
+#: catalog/templates/place_nearby.html:19
+msgid "Nearby"
+msgstr ""
+
+#: catalog/templates/place_nearby.html:25
+#: journal/templates/_place_picker.html:30
+msgid "Your browser did not share its position."
+msgstr ""
+
+#: catalog/templates/place_nearby.html:27
+#: journal/templates/_place_picker.html:32
+msgid "Near me"
+msgstr ""
+
+#: catalog/templates/place_nearby.html:32
+msgid "Near me asks your browser for its position and puts it, rounded to about 100 m, in the address of this page. The site does not store it."
+msgstr ""
+
+#: catalog/templates/place_nearby.html:35
+msgid "Distance"
+msgstr ""
+
+#: catalog/views/place.py:75
+msgid "Map of places nearby"
+msgstr ""
+
+#: common/views_manage.py:1127
+msgid "Map style URL"
+msgstr ""
+
+#: common/views_manage.py:1129
+msgid "MapLibre style of the maps on place, event and check-in pages. A map and its tiles load only when a visitor presses Show map. Maps are disabled when empty."
+msgstr ""

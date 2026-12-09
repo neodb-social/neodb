@@ -93,6 +93,15 @@ and the response will be returned accordingly:
 `url` is relative to the site; `external_acct` is deprecated in favour of
 `external_accounts`.
 
+## Places near a point
+
+`GET /api/place/nearby?lat=48.8606&lon=2.3376&radius=2000&limit=20` lists
+the places within `radius` metres (default 2000, at most 50000) of a point
+given in decimal degrees, the nearest first, at most `limit` of them
+(default 20, at most 100). Each entry is a place as `/api/place/{uuid}`
+returns it, with its `distance` from the point in metres. A missing or bad
+value is a 400. No token is needed, and the point is not stored.
+
 ## Events of the user
 
 `GET /api/me/event/attending` lists the events that the user organizes, of
