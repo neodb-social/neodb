@@ -64,7 +64,7 @@ def place_nearby(request: HttpRequest) -> HttpResponse:
         except ValueError:
             raise BadRequest(_("Invalid parameter"))
         if request.method == "HEAD":
-            return HttpResponse()
+            return _no_referrer(HttpResponse())
         places = Place.nearby(lat, lon, radius, NEARBY_LIMIT_MAX)
         viewer = request.user if isinstance(request.user, User) else None
         events = PlaceEvents.at_venues(
@@ -88,8 +88,15 @@ def place_nearby(request: HttpRequest) -> HttpResponse:
             }
         )
     if request.method == "HEAD":
-        return HttpResponse()
-    return render(request, "place_nearby.html", context)
+        return _no_referrer(HttpResponse())
+    return _no_referrer(render(request, "place_nearby.html", context))
+
+
+def _no_referrer(response: HttpResponse) -> HttpResponse:
+    # a link or request from the nearby page tells no one its address, which
+    # holds the position
+    response["Referrer-Policy"] = "no-referrer"
+    return response
 
 
 @require_http_methods(["GET"])

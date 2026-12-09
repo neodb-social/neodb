@@ -146,6 +146,7 @@ class TestNearbyPage:
         assert out.url not in html
         assert "180 m" in html
         assert 'content="noindex"' in html
+        assert r["Referrer-Policy"] == "no-referrer"
         assert [f["properties"]["url"] for f in _markers(html)] == [
             near.url,
             far.url,

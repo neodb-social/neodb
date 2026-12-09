@@ -129,6 +129,27 @@ def test_position_left_out_of_a_transaction() -> None:
     assert _no_position(sent)
 
 
+def test_position_left_out_of_page_headers() -> None:
+    event = {
+        "request": {
+            "url": "https://site.example/place/abc",
+            "headers": {
+                "Referer": _NEARBY_URL,
+                "HX-Current-URL": _NEARBY_URL + "&radius=500",
+                "Accept": "text/html",
+            },
+        }
+    }
+    headers = _send(event)["request"]["headers"]
+    assert headers == {
+        "Referer": "https://site.example/place/nearby",
+        "HX-Current-URL": "https://site.example/place/nearby",
+        "Accept": "text/html",
+    }
+    other = {"request": {"headers": {"Referer": "https://site.example/s?q=x"}}}
+    assert _send(other)["request"]["headers"]["Referer"].endswith("?q=x")
+
+
 def test_position_left_out_of_posted_data() -> None:
     scrubber = EventScrubber(
         denylist=[*DEFAULT_DENYLIST, *SENTRY_EXTRA_DENYLIST], send_default_pii=True

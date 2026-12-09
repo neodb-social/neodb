@@ -27,6 +27,9 @@ _SECRET_QUERY = re.compile(
 )
 
 
+# request headers that hold the address of the page a request came from
+_PAGE_URL_HEADERS = ("referer", "hx-current-url")
+
 # the secret of a private calendar feed is a segment of its path
 _SECRET_PATH = re.compile(r"(/calendar/)[^/?#]+(\.ics)")
 
@@ -47,16 +50,22 @@ def _strip_secret_query(data: dict, url_key: str, query_key: str) -> None:
 
 
 def before_send(event: "Event", hint: "Hint") -> "Event":
-    """Drop cookies, credential-bearing query strings and the secret of a
-    calendar feed from an event or transaction."""
+    """Drop cookies, credential-bearing query strings, a position, and the
+    secret of a calendar feed from an event or transaction."""
     request: Any = event.get("request")
     if isinstance(request, dict):
         request.pop("cookies", None)
         headers = request.get("headers")
         if isinstance(headers, dict):
-            for key in headers:
+            for key, value in headers.items():
                 if key.lower() == "cookie":
                     headers[key] = "[Filtered]"
+                elif (
+                    key.lower() in _PAGE_URL_HEADERS
+                    and isinstance(value, str)
+                    and _SECRET_QUERY.search(value)
+                ):
+                    headers[key] = value.split("?", 1)[0]
         _strip_secret_query(request, "url", "query_string")
         _redact_secret_path(request, "url")
     _redact_secret_path(event, "transaction")  # pyrefly: ignore[bad-argument-type]
