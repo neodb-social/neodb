@@ -388,6 +388,11 @@ To an event from another server, a member here answers as the event asks:
 Each answer goes to the organizer only, never to followers. Members who answer
 going or maybe to a public or unlisted event get its updates and its deletion.
 
+A change of the visibility of a local event replaces its post. Answers of
+members here who still see the event move to the new post, with nothing sent;
+the others are dropped. Answers of peers stay with the old post: its `Delete`
+reaches them, and they would have to answer the new post again.
+
 ## BookWyrm reviews
 
 BookWyrm sends a review to non-BookWyrm servers as an `Article`. NeoDB keeps

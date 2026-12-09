@@ -521,6 +521,27 @@ class Event(Piece):
             self._rsvp_summary = summary
         return summary
 
+    def sync_to_timeline(self, update_mode: int = 0):
+        """A change of visibility replaces the post. The answers of members
+        here who still see the event move to the new post; the others are
+        dropped. Those of peers stay with the old post, whose Delete reaches
+        them."""
+        old = self.latest_post if update_mode == 1 else None
+        answers = Takahe.local_rsvps(old.pk) if old else []
+        post = super().sync_to_timeline(update_mode)
+        if old and post and post.pk != old.pk and answers:
+            viewers = {
+                identity.pk
+                for identity in APIdentity.objects.filter(
+                    pk__in=[a.identity_id for a in answers]
+                )
+                if self.is_visible_to_identity(identity)
+            }
+            Takahe.carry_rsvps(
+                post.pk, [a for a in answers if a.identity_id in viewers]
+            )
+        return post
+
     def attendees(
         self, viewer: APIdentity | None, limit: int = RSVP_LIST_LIMIT
     ) -> list[dict[str, Any]]:

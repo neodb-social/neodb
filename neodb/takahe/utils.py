@@ -1199,6 +1199,48 @@ class Takahe:
             return row
 
     @staticmethod
+    def local_rsvps(post_pk: int) -> list[PostInteraction]:
+        """The answers standing on an event post given by members here."""
+        return list(
+            PostInteraction.objects.filter(
+                post_id=post_pk,
+                type="rsvp",
+                state__in=Takahe._LIVE_INTERACTION,
+                identity__local=True,
+                identity__deleted__isnull=True,
+            )
+        )
+
+    @staticmethod
+    def carry_rsvps(post_pk: int, answers: Iterable[PostInteraction]) -> None:
+        """Gives the answers of members here again on the new post of the
+        same event. Nothing is owed to a peer for them, so they are stored
+        as sent."""
+        with transaction.atomic(using="takahe"):
+            post = (
+                Post.objects.select_for_update(no_key=True).filter(pk=post_pk).first()
+            )
+            if post is None:
+                return
+            given = set(
+                PostInteraction.objects.filter(post=post, type="rsvp").values_list(
+                    "identity_id", flat=True
+                )
+            )
+            for answer in answers:
+                if answer.identity_id in given:
+                    continue
+                PostInteraction.objects.create(
+                    type="rsvp",
+                    identity_id=answer.identity_id,
+                    post=post,
+                    value=answer.value,
+                    metadata=answer.metadata,
+                    published=answer.published,
+                    state="fanned_out",
+                )
+
+    @staticmethod
     def has_rsvp(post_pk: int, identity_pk: int) -> bool:
         """Whether ``identity_pk`` has an answer standing on the event post."""
         return PostInteraction.objects.filter(

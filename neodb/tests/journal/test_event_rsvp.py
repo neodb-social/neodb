@@ -222,6 +222,38 @@ class TestEventRsvp:
         assert summary["going"] == 0
         assert summary["maybe"] == 1
 
+    def _repost_followers_only(self) -> tuple[int, int]:
+        event = self._event()
+        old_id = event.latest_post_id
+        assert old_id
+        Takahe.follow(
+            self.member.identity.pk, self.organizer.identity.pk, force_accept=True
+        )
+        self._answer(self.member, old_id, "going")
+        self._answer(self.other, old_id, "maybe")
+        event = self._event(event=event, visibility=1)
+        new_id = event.latest_post_id
+        assert new_id and new_id != old_id
+        return old_id, new_id
+
+    def test_new_post_keeps_the_answer_of_one_who_still_sees_it(self):
+        old_id, new_id = self._repost_followers_only()
+        kept = self._live(new_id, self.member)
+        assert kept is not None and kept.value == "going"
+        assert kept.state == "fanned_out"
+        assert self._live(old_id, self.member) is None
+        summary = Takahe.rsvp_summaries([new_id], self.member.identity.pk)[new_id]
+        assert summary["going"] == 1
+        assert summary["mine"] == "going"
+
+    def test_new_post_drops_the_answer_of_one_who_no_longer_sees_it(self):
+        old_id, new_id = self._repost_followers_only()
+        assert self._live(new_id, self.other) is None
+        assert self._live(old_id, self.other) is None
+        summary = Takahe.rsvp_summaries([new_id], self.other.identity.pk)[new_id]
+        assert summary["maybe"] == 0
+        assert summary["mine"] is None
+
     def test_made_private_keeps_answers_for_the_organizer(self):
         event = self._event()
         post_id = event.latest_post_id
