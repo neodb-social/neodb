@@ -22,6 +22,7 @@ from journal.models import (
     attach_reading_progress,
 )
 from journal.models.common import (
+    pieces_by_post_id,
     prefetch_pieces_for_posts,
     q_owned_piece_visible_to_user,
 )
@@ -35,6 +36,8 @@ from users.models import APIdentity
 from users.notices import notice_closed
 
 PAGE_SIZE = 10
+# notifications about an event that one must still see to be shown it
+_SEEN_EVENT_TYPES = ("event_updated", "event_reminder")
 MAX_UNREAD_DISPLAY = 99
 _all_notification_types = [
     "liked",
@@ -42,7 +45,16 @@ _all_notification_types = [
     "mentioned",
     "followed",
     "follow_requested",
+    *Takahe.EVENT_NOTIFICATION_TYPES,
 ]
+# what event_updated tells, by the keys of common.event_time.event_changes
+_EVENT_CHANGE_TEXT = {
+    "cancelled": _("It is cancelled."),
+    "uncancelled": _("It is no longer cancelled."),
+    "time": _("The time changed."),
+    "place": _("The place changed."),
+    "online": _("The online link changed."),
+}
 _urgent_notification_types = [
     "mentioned",
     "follow_requested",
@@ -96,16 +108,60 @@ def _public_posts(typ: int, identity: APIdentity) -> QuerySet[Post]:
     return posts.order_by("-id")
 
 
+# unread notifications about events checked at once for whether the member
+# still sees the event
+_HIDDEN_CHECKED = 200
+
+
+def _see_hidden_event_notifications(identity_pk: int) -> int:
+    """Marks as seen the newest unread notifications about events that the
+    member can no longer see, which the list leaves out, so that the count
+    and the dot leave them out too; how many it marked."""
+    rows = dict(
+        TimelineEvent.objects.filter(
+            Q(type__in=_SEEN_EVENT_TYPES)
+            | Q(type="mentioned", subject_post__in_reply_to__isnull=True),
+            identity_id=identity_pk,
+            seen=False,
+            subject_post__type="Event",
+        )
+        .order_by("-created")
+        .values_list("pk", "subject_post_id")[:_HIDDEN_CHECKED]
+    )
+    if not rows:
+        return 0
+    visible = set(
+        Takahe.filter_posts_visible_to(
+            Post.objects.filter(pk__in=set(rows.values())), identity_pk
+        ).values_list("pk", flat=True)
+    )
+    hidden = [pk for pk, post_id in rows.items() if post_id not in visible]
+    if hidden:
+        TimelineEvent.objects.filter(pk__in=hidden).update(seen=True)
+    return len(hidden)
+
+
+def _unread(identity_pk: int, limit: int, undismissed: bool) -> list[bool]:
+    """Of the newest unread notifications, whether each is about an event,
+    which the member may no longer see."""
+    events = Takahe.get_events(identity_pk, _all_notification_types).filter(seen=False)
+    if undismissed:
+        events = events.filter(dismissed=False)
+    return [
+        post_type == "Event" and (kind in _SEEN_EVENT_TYPES or kind == "mentioned")
+        for kind, post_type in events.values_list("type", "subject_post__type")[:limit]
+    ]
+
+
 def _unread_count(user) -> str | int:
     """Unread notifications for the bell in the page header, capped for display."""
-    unread_ids = list(
-        Takahe.get_events(user.identity.pk, _all_notification_types)
-        .filter(seen=False, dismissed=False)
-        .values_list("pk", flat=True)[: MAX_UNREAD_DISPLAY + 1]
-    )
-    if len(unread_ids) > MAX_UNREAD_DISPLAY:
+    identity_pk = user.identity.pk
+    unread = _unread(identity_pk, MAX_UNREAD_DISPLAY + 1, True)
+    if any(unread) and _see_hidden_event_notifications(identity_pk):
+        unread = _unread(identity_pk, MAX_UNREAD_DISPLAY + 1, True)
+    if len(unread) > MAX_UNREAD_DISPLAY:
         return f"{MAX_UNREAD_DISPLAY}+"
-    return len(unread_ids)
+    return len(unread)
 
 
 def _add_interaction_to_events(events, identity_id):
@@ -125,6 +181,9 @@ def _add_interaction_to_events(events, identity_id):
                 event.subject_post_id,
                 "boost",
             ) in interactions
+    Takahe.prefetch_rsvp(
+        [event.subject_post for event in events if event.subject_post_id], identity_id
+    )
 
 
 def in_progress_context(identity: APIdentity) -> dict:
@@ -369,15 +428,48 @@ def dismiss_notification(request):
 
 
 class NotificationEvent:
-    def __init__(self, tle) -> None:
+    def __init__(
+        self,
+        tle: TimelineEvent,
+        identities: dict[int, APIdentity] | None = None,
+        defer_piece: bool = False,
+    ) -> None:
+        """``identities`` are those of a page, by pk, loaded at once. With
+        ``defer_piece``, the piece of the post shown (for a reply, its
+        parent) is left to set_piece, so a page loads them at once; else it
+        is read here."""
         self.event = tle
         self.type = tle.type
         self.template = tle.type
         self.created = tle.created
-        self.identity = APIdentity.from_takahe(tle.subject_identity)
+        known = (identities or {}).get(tle.subject_identity_id or 0)
+        self.identity = known or APIdentity.from_takahe(tle.subject_identity)
         self.post = tle.subject_post
         self.seen = tle.seen
         self.conversation_id = None
+        self.changes: list[str] = []
+        if (
+            self.type == "mentioned"
+            and self.post
+            and self.post.type == "Event"
+            and not self.post.in_reply_to
+        ):
+            # an event that mentions one is an invitation to it
+            self.template = "invited"
+            self._set_piece_later(defer_piece)
+            return
+        if self.type in Takahe.EVENT_NOTIFICATION_TYPES:
+            meta = tle.metadata if isinstance(tle.metadata, dict) else {}
+            changes = meta.get("changes")
+            self.changes = [
+                str(_EVENT_CHANGE_TEXT[c])
+                for c in (changes if isinstance(changes, list) else [])
+                if c in _EVENT_CHANGE_TEXT
+            ]
+            interaction = tle.subject_post_interaction
+            self.answer = interaction.value if interaction else None
+            self._set_piece_later(defer_piece)
+            return
         if self.type == "mentioned":
             # for reply, self.post is the original post
             self.reply = self.post
@@ -398,11 +490,22 @@ class NotificationEvent:
                 )
             ):
                 self.post = None
-        self.piece = Piece.get_by_post_id(self.post.id) if self.post else None
-        self.item = self.piece.item if hasattr(self.piece, "item") else None
-        if self.piece and self.template in ["liked", "boosted", "mentioned"]:
-            cls = self.piece.__class__.__name__.lower()
-            self.template += "_" + cls
+        self._set_piece_later(defer_piece)
+
+    def _set_piece_later(self, defer: bool) -> None:
+        self.piece: Piece | None = None
+        self.item = None
+        if not defer:
+            self.set_piece(Piece.get_by_post_id(self.post.pk) if self.post else None)
+
+    def set_piece(self, piece: Piece | None) -> None:
+        """The piece of the post shown, and the template that names it."""
+        self.piece = piece
+        if self.template == "invited" or self.type in Takahe.EVENT_NOTIFICATION_TYPES:
+            return
+        self.item = piece.item if hasattr(piece, "item") else None
+        if piece and self.template in ["liked", "boosted", "mentioned"]:
+            self.template += "_" + piece.__class__.__name__.lower()
 
 
 class PostEvent:
@@ -451,11 +554,50 @@ def events(request):
             last_dt = None
         if last_dt:
             es = es.filter(created__lt=last_dt)
-    nes = [NotificationEvent(e) for e in es[:PAGE_SIZE]]
+    viewer_pk = request.user.identity.pk
+    tles = list(es[:PAGE_SIZE])
+    # the next page starts after the last row read, also one left out below
+    next_cursor = tles[-1].created if len(tles) == PAGE_SIZE else None
+    identities = {
+        i.pk: i
+        for i in APIdentity.objects.filter(
+            pk__in={t.subject_identity_id for t in tles if t.subject_identity_id}
+        )
+    }
+    nes = [
+        e
+        for e in (NotificationEvent(t, identities, defer_piece=True) for t in tles)
+        # an answer is told only while it is going or maybe
+        if not (e.type == "rsvp" and e.answer not in ("going", "maybe"))
+    ]
+    # of a reply, the piece is that of its parent
+    pieces = pieces_by_post_id([e.post.pk for e in nes if e.post])
+    for e in nes:
+        e.set_piece(pieces.get(e.post.pk) if e.post else None)
+    # an event that one can no longer see is not shown
+    events_shown = {
+        e.post.pk
+        for e in nes
+        if e.post and (e.template == "invited" or e.type in _SEEN_EVENT_TYPES)
+    }
+    if events_shown:
+        visible = set(
+            Takahe.filter_posts_visible_to(
+                Post.objects.filter(pk__in=events_shown), viewer_pk
+            ).values_list("pk", flat=True)
+        )
+        nes = [
+            e
+            for e in nes
+            if not (e.post and e.post.pk in events_shown and e.post.pk not in visible)
+        ]
+    posts = [p for e in nes for p in (e.post, getattr(e, "reply", None)) if p]
+    prefetch_pieces_for_posts(posts, request.user.identity)
+    Takahe.prefetch_interaction_flags(posts, viewer_pk)
     return render(
         request,
         "events.html",
-        {"events": nes},
+        {"events": nes, "next_cursor": next_cursor},
     )
 
 
@@ -468,11 +610,11 @@ def unread_notifications_status(request):
         has_crosspost_failure = False
         passkey_closed = True
     else:
-        has_unread = (
-            Takahe.get_events(request.user.identity.pk, _all_notification_types)
-            .filter(seen=False)
-            .exists()
-        )
+        identity_pk = request.user.identity.pk
+        unread = _unread(identity_pk, 1, False)
+        if unread and unread[0] and _see_hidden_event_notifications(identity_pk):
+            unread = _unread(identity_pk, 1, False)
+        has_unread = bool(unread)
         has_unread_messages = Takahe.has_unread_conversations(request.user.identity.pk)
         has_crosspost_failure = CrosspostRetry.objects.filter(
             user=request.user

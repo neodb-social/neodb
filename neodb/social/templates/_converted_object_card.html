@@ -1,5 +1,6 @@
 {% load i18n %}
 {% load tz %}
+{% load social_posts %}
 {% with card=post.converted_preview_card details=post.converted_details %}
   {% if card %}
     <a class="converted-object-card converted-object-card-{{ card.card_type }}"
@@ -31,17 +32,49 @@
         {% localtime off %}
           <div>
             <i class="fa-regular fa-calendar" title="{% trans "Time" %}"></i>
-            <time datetime="{{ details.start|date:'c' }}">{{ details.start|date:"D" }}, {{ details.start|date:"DATE_FORMAT" }} · {{ details.start|time:"TIME_FORMAT" }}</time>
-            {% if details.end %}
-              –
-              <time datetime="{{ details.end|date:'c' }}">
-                {% if not details.end_same_day %}{{ details.end|date:"D" }}, {{ details.end|date:"DATE_FORMAT" }} ·{% endif %}
-                {{ details.end|time:"TIME_FORMAT" }}
-              </time>
+            {% if details.all_day %}
+              <time datetime="{{ details.start_date|date:'Y-m-d' }}">{{ details.start_date|date:"D" }}, {{ details.start_date|date:"DATE_FORMAT" }}</time>
+              {% if details.end_date != details.start_date %}
+                –
+                <time datetime="{{ details.end_date|date:'Y-m-d' }}">{{ details.end_date|date:"D" }}, {{ details.end_date|date:"DATE_FORMAT" }}</time>
+              {% endif %}
+            {% else %}
+              <time datetime="{{ details.start|date:'c' }}">{{ details.start|date:"D" }}, {{ details.start|date:"DATE_FORMAT" }} · {{ details.start|time:"TIME_FORMAT" }}</time>
+              {% if details.end %}
+                –
+                <time datetime="{{ details.end|date:'c' }}">
+                  {% if not details.end_same_day %}{{ details.end|date:"D" }}, {{ details.end|date:"DATE_FORMAT" }} ·{% endif %}
+                  {{ details.end|time:"TIME_FORMAT" }}
+                </time>
+              {% endif %}
+              <small class="converted-object-tz">({{ details.zone_abbr }})</small>
             {% endif %}
-            <small class="converted-object-tz">({{ details.start|date:"e" }})</small>
+            {% if details.status_label %}
+              <small class="event-status event-status-{{ details.status|lower }}">{{ details.status_label }}</small>
+            {% elif details.over %}
+              <small class="event-status">{% trans "Past" %}</small>
+            {% endif %}
           </div>
+          {% if not details.all_day %}
+            {% viewer_time details.start as mine %}
+            {% if mine %}
+              <div>
+                <small>{% trans "Your time" %}: {{ mine|date:"D" }}, {{ mine|date:"DATE_FORMAT" }} · {{ mine|time:"TIME_FORMAT" }} ({{ mine|date:"T" }})</small>
+              </div>
+            {% endif %}
+          {% endif %}
         {% endlocaltime %}
+      {% endif %}
+      {% if details.venue or details.address %}
+        <div>
+          <i class="fa-solid fa-location-dot" title="{% trans "Location" %}"></i>
+          {% if details.venue_url %}
+            <a href="{{ details.venue_url }}">{{ details.venue }}</a>
+          {% elif details.venue %}
+            <span>{{ details.venue }}</span>
+          {% endif %}
+          {% if details.address %}<small>{{ details.address }}</small>{% endif %}
+        </div>
       {% endif %}
       {% if details.online_url %}
         <div>
@@ -49,13 +82,6 @@
           <a href="{{ details.online_url }}"
              target="_blank"
              rel="nofollow noopener noreferrer">{% trans "Online" %}</a>
-        </div>
-      {% endif %}
-      {% if details.venue or details.address %}
-        <div>
-          <i class="fa-solid fa-location-dot" title="{% trans "Location" %}"></i>
-          {% if details.venue %}<span>{{ details.venue }}</span>{% endif %}
-          {% if details.address %}<small>{{ details.address }}</small>{% endif %}
         </div>
       {% endif %}
       {% if details.link_url or details.community %}
@@ -79,5 +105,8 @@
         </div>
       {% endif %}
     </div>
+  {% endif %}
+  {% if post.type == "Event" %}
+    {% include "_event_rsvp.html" %}
   {% endif %}
 {% endwith %}

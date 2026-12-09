@@ -13,12 +13,13 @@ from django.core.cache import cache
 from django.core.files import File
 from django.core.files.images import ImageFile
 from django.core.signing import b62_encode
-from django.db.models import OuterRef, Q, QuerySet, Subquery
+from django.db.models import Count, Exists, OuterRef, Q, QuerySet, Subquery
 from django.utils import timezone
 from django.db import connections, transaction
 from django.utils.dateparse import parse_datetime
 from PIL import Image, ImageOps
 
+from common.event_time import merge_event_changes
 from common.models import SiteConfig
 from common.validators import is_valid_url
 
@@ -42,6 +43,9 @@ if TYPE_CHECKING:
 
 class Takahe:
     Visibilities = Post.Visibilities
+    # follows that count as accepted for who sees a followers-only post, as
+    # takahe's FollowStates.group_accepted
+    FOLLOW_ACCEPTED = ["accepting", "accepted"]
 
     @staticmethod
     def get_domain():
@@ -161,6 +165,54 @@ class Takahe:
         return Identity.objects.filter(
             username__iexact=username, domain__domain__iexact=domain
         ).first()
+
+    @staticmethod
+    def resolve_handles(
+        handles: Iterable[str], author_pk: int
+    ) -> tuple[list[Identity], list[str]]:
+        """The identities that handles name, as the post composer reads a
+        mention: ``name`` here, ``name@host`` here or elsewhere, a remote one
+        looked up by WebFinger when unknown; and the handles that name no
+        one. Deleted identities name no one."""
+        author = Identity.objects.get(pk=author_pk)
+        found: list[Identity] = []
+        unknown: list[str] = []
+        for handle in handles:
+            username, _, domain = handle.strip().lstrip("@").partition("@")
+            domain = domain.lower()
+            local = (
+                not domain or Domain.objects.filter(domain=domain, local=True).exists()
+            )
+            # a peer's name is kept as typed; one known here in another case
+            # is taken without a lookup when it is the only one
+            known = (
+                []
+                if local
+                else list(
+                    Identity.objects.filter(
+                        username__iexact=username, domain_id=domain, local=False
+                    )[:2]
+                )
+            )
+            try:
+                identity = (
+                    known[0]
+                    if len(known) == 1 and known[0].username != username
+                    else Identity.by_username_and_domain(
+                        username=username,
+                        domain=domain or author.domain_id,
+                        fetch=not local,
+                        local=local,
+                    )
+                )
+            except Exception as e:
+                logger.info(f"unable to resolve {handle}: {e}")
+                identity = None
+            if identity is None or identity.deleted:
+                unknown.append(handle)
+            elif identity not in found:
+                found.append(identity)
+        return found, unknown
 
     @staticmethod
     def request_delete_identity(identity_pk: int):
@@ -847,9 +899,12 @@ class Takahe:
         post_type: str | None = None,
         mentions: Iterable[Identity] | None = None,
         content_is_html: bool = False,
+        extra_mentions: Iterable[Identity] | None = None,
     ) -> Post | None:
         """``content`` is plain text and gets escaped unless ``content_is_html``
-        is set; ``prepend_content`` and ``append_content`` are raw HTML."""
+        is set; ``prepend_content`` and ``append_content`` are raw HTML.
+        ``extra_mentions`` are mentioned besides those in the content, on a
+        new post and on each edit."""
         identity = Identity.objects.get(pk=author_pk)
         post = (
             Post.objects.filter(author=identity, pk=post_pk).first()
@@ -877,6 +932,7 @@ class Takahe:
                 language=language,
                 post_type=post_type,
                 content_is_html=content_is_html,
+                extra_mentions=extra_mentions,
             )
         else:
             post = Post.create_local(
@@ -898,6 +954,7 @@ class Takahe:
                 post_type=post_type or "Note",
                 mentions=mentions,
                 content_is_html=content_is_html,
+                extra_mentions=extra_mentions,
             )
             TimelineEvent.objects.get_or_create(
                 identity=identity,
@@ -935,13 +992,15 @@ class Takahe:
             PostInteraction.objects.filter(
                 identity_id=identity_id,
                 post_id__in=post_ids,
-                type__in=["like", "boost"],
+                type__in=["like", "boost", "pin"],
                 state__in=["new", "fanned_out"],
             ).values_list("post_id", "type")
         )
         for post in post_list:
             post.liked_by_current_user = (post.pk, "like") in interactions
             post.boosted_by_current_user = (post.pk, "boost") in interactions
+            post.pinned_by_current_user = (post.pk, "pin") in interactions
+        Takahe.prefetch_rsvp(post_list, identity_id)
 
     @staticmethod
     def get_post_url(post_pk: int) -> str | None:
@@ -951,6 +1010,55 @@ class Takahe:
     @staticmethod
     def update_post(post_pk, **kwargs):
         Post.objects.filter(pk=post_pk).update(**kwargs)
+
+    @staticmethod
+    def remove_from_post(post_pk: int, object_id: str, content_class: str) -> bool:
+        """Take one object of ``relatedWith``, the ``location``, and the HTML
+        spans of ``content_class`` out of a local post, and send the edit.
+        A post without the object is left as it is, as its location and spans
+        tell about another one. Returns whether the post changed."""
+        span = re.compile(rf'\s?<span class="{re.escape(content_class)}">.*?</span>')
+        with transaction.atomic(using="takahe"):
+            post = (
+                Post.objects.select_for_update()
+                .filter(pk=post_pk, local=True)
+                .exclude(state__in=["deleted", "deleted_fanned_out"])
+                .first()
+            )
+            if post is None:
+                return False
+            type_data = dict(post.type_data or {})
+            obj = dict(type_data.get("object") or {})
+            related = obj.get("relatedWith") or []
+            kept = [
+                o
+                for o in related
+                if not (isinstance(o, dict) and o.get("id") == object_id)
+            ]
+            if len(kept) == len(related):
+                return False
+            content = span.sub("", post.content or "")
+            obj["relatedWith"] = kept
+            obj.pop("location", None)
+            type_data["object"] = obj
+            post.type_data = type_data
+            post.content = content
+            post.edited = timezone.now()
+            fields = ["type_data", "content", "edited"]
+            # a pending retraction must still send its Delete
+            if post.state != "made_private":
+                post.state = "edited"
+                post.state_changed = timezone.now()
+                post.state_next_attempt = None
+                post.state_locked_until = None
+                fields += [
+                    "state",
+                    "state_changed",
+                    "state_next_attempt",
+                    "state_locked_until",
+                ]
+            post.save(update_fields=fields)
+        return True
 
     # the stator normally retracts within seconds; the waits double from one
     # minute up to an hour, about a day in all, in case it is down
@@ -1100,6 +1208,391 @@ class Takahe:
             Takahe.update_state(interaction, "new")
         post.calculate_stats()
         return interaction
+
+    RSVP_ANSWERS = ("going", "maybe", "declined")
+    _LIVE_INTERACTION = ["new", "fanned_out"]
+
+    @staticmethod
+    def event_object(post: Post) -> dict[str, Any]:
+        """The AS Event that an Event post keeps in its type_data."""
+        data = post.type_data if isinstance(post.type_data, dict) else {}
+        obj = data.get("object")
+        return obj if isinstance(obj, dict) else {}
+
+    @staticmethod
+    def set_rsvp(
+        post_pk: int, identity_pk: int, answer: str | None
+    ) -> PostInteraction | None:
+        """Give, change or, with None, take back the answer of a member to
+        an event post; the stator sends what a peer is owed. One answer per
+        member and post, changed in place."""
+        if answer is not None and answer not in Takahe.RSVP_ANSWERS:
+            raise ValueError(f"Unknown answer {answer}")
+        with transaction.atomic(using="takahe"):
+            # the post first, then the row, as the stator locks them
+            post = (
+                Post.objects.select_for_update(no_key=True).filter(pk=post_pk).first()
+            )
+            # deleted since the caller checked it, as a change of visibility
+            # replaces the post
+            if post is None or post.state in ("deleted", "deleted_fanned_out"):
+                return None
+            row = (
+                PostInteraction.objects.select_for_update()
+                .filter(type="rsvp", identity_id=identity_pk, post=post)
+                .order_by("-pk")
+                .first()
+            )
+            live = row is not None and row.state in Takahe._LIVE_INTERACTION
+            if answer is None:
+                if row is not None and live:
+                    Takahe.update_state(row, "undone")
+                return row
+            if row is not None and live and row.value == answer:
+                return row
+            if row is None:
+                row = PostInteraction(type="rsvp", identity_id=identity_pk, post=post)
+            row.value = answer
+            row.published = timezone.now()
+            row.save()
+            Takahe.update_state(row, "new")
+            return row
+
+    @staticmethod
+    def local_rsvps(post_pk: int) -> list[PostInteraction]:
+        """The answers standing on an event post given by members here."""
+        return list(
+            PostInteraction.objects.filter(
+                post_id=post_pk,
+                type="rsvp",
+                state__in=Takahe._LIVE_INTERACTION,
+                identity__local=True,
+                identity__deleted__isnull=True,
+            )
+        )
+
+    @staticmethod
+    def rsvp_notices(post_pk: int) -> dict[int, TimelineEvent]:
+        """The notifications of the organizer of an event post about the
+        answers to it, by answerer: read before the post is replaced, whose
+        deletion takes them."""
+        return {
+            event.subject_identity_id: event
+            for event in TimelineEvent.objects.filter(
+                subject_post_id=post_pk, type=TimelineEvent.Types.rsvp
+            ).order_by("pk")
+            if event.subject_identity_id
+        }
+
+    @staticmethod
+    def carry_rsvps(
+        post_pk: int,
+        answers: Iterable[PostInteraction],
+        notices: dict[int, TimelineEvent] | None = None,
+    ) -> None:
+        """Gives the answers of members here again on the new post of the
+        same event. Nothing is owed to a peer for them, so they are stored
+        as sent. The organizer's notifications about them (``notices``, from
+        rsvp_notices of the old post) move along, seen as they were."""
+        with transaction.atomic(using="takahe"):
+            post = (
+                Post.objects.select_for_update(no_key=True).filter(pk=post_pk).first()
+            )
+            if post is None:
+                return
+            given = set(
+                PostInteraction.objects.filter(post=post, type="rsvp").values_list(
+                    "identity_id", flat=True
+                )
+            )
+            for answer in answers:
+                if answer.identity_id in given:
+                    continue
+                carried = PostInteraction.objects.create(
+                    type="rsvp",
+                    identity_id=answer.identity_id,
+                    post=post,
+                    value=answer.value,
+                    metadata=answer.metadata,
+                    published=answer.published,
+                    state="fanned_out",
+                )
+                notice = (notices or {}).get(answer.identity_id)
+                if notice is None or notice.identity_id != post.author_id:
+                    continue
+                moved = TimelineEvent.objects.create(
+                    identity_id=notice.identity_id,
+                    type=TimelineEvent.Types.rsvp,
+                    subject_post=post,
+                    subject_identity_id=answer.identity_id,
+                    subject_post_interaction=carried,
+                    published=notice.published,
+                    seen=notice.seen,
+                    dismissed=notice.dismissed,
+                    metadata=notice.metadata,
+                )
+                TimelineEvent.objects.filter(pk=moved.pk).update(created=notice.created)
+
+    @staticmethod
+    def event_post_by_uri(uri: str, viewer_pk: int) -> Post | None:
+        """The Event post known here by its id, never fetched, if the viewer
+        sees it."""
+        posts = Post.objects.filter(object_uri=uri, type="Event").exclude(
+            state__in=["deleted", "deleted_fanned_out"]
+        )
+        return Takahe.filter_posts_visible_to(posts, viewer_pk).first()
+
+    @staticmethod
+    def has_rsvp(post_pk: int, identity_pk: int) -> bool:
+        """Whether ``identity_pk`` has an answer standing on the event post."""
+        return PostInteraction.objects.filter(
+            post_id=post_pk,
+            identity_id=identity_pk,
+            type="rsvp",
+            state__in=Takahe._LIVE_INTERACTION,
+        ).exists()
+
+    @staticmethod
+    def _counted_rsvp() -> Q:
+        # an answer waiting for the organizer of a peer's event, or declined
+        # by it, is not counted
+        return (
+            Q(metadata__isnull=True)
+            | Q(metadata__approval__isnull=True)
+            | Q(metadata__approval="accepted")
+        )
+
+    @staticmethod
+    def _shown_rsvps(**filters: Any) -> QuerySet[PostInteraction]:
+        """The answers standing on event posts that are counted and listed:
+        not those of a deleted or suspended identity, nor of one that the
+        organizer blocks."""
+        blocked = Block.objects.filter(
+            source_id=OuterRef("post__author_id"),
+            target_id=OuterRef("identity_id"),
+            mute=False,
+            state__in=["new", "sent", "awaiting_expiry"],
+        )
+        return (
+            PostInteraction.objects.filter(
+                type="rsvp",
+                state__in=Takahe._LIVE_INTERACTION,
+                identity__deleted__isnull=True,
+                **filters,
+            )
+            .exclude(identity__restriction=Identity.Restriction.blocked)
+            .exclude(Exists(blocked))
+            .filter(Takahe._counted_rsvp())
+        )
+
+    @staticmethod
+    def rsvp_summaries(
+        post_pks: list[int], identity_pk: int | None
+    ) -> dict[int, dict[str, Any]]:
+        """For each event post: how many are going and maybe, and the answer
+        of ``identity_pk`` with the organizer's approval of it."""
+        summaries: dict[int, dict[str, Any]] = {
+            pk: {"going": 0, "maybe": 0, "mine": None, "approval": None}
+            for pk in post_pks
+        }
+        if not post_pks:
+            return summaries
+        live = PostInteraction.objects.filter(
+            post_id__in=post_pks,
+            type="rsvp",
+            state__in=Takahe._LIVE_INTERACTION,
+            identity__deleted__isnull=True,
+        )
+        counts = (
+            Takahe._shown_rsvps(post_id__in=post_pks, value__in=["going", "maybe"])
+            .values("post_id", "value")
+            .annotate(n=Count("identity_id", distinct=True))
+        )
+        for row in counts:
+            summaries[row["post_id"]][row["value"]] = row["n"]
+        if identity_pk:
+            for post_id, value, metadata in (
+                live.filter(identity_id=identity_pk)
+                .order_by("pk")
+                .values_list("post_id", "value", "metadata")
+            ):
+                # the newest answer wins, if a race left two
+                summaries[post_id]["mine"] = value
+                summaries[post_id]["approval"] = (
+                    metadata.get("approval") if isinstance(metadata, dict) else None
+                )
+        return summaries
+
+    @staticmethod
+    def attendees_here(post: Post) -> list[int]:
+        """Members here going or maybe to an event post who are told about
+        it: not those whose Join the organizer declined, nor those who block
+        or mute the organizer or whom it blocks, nor those who can no longer
+        see the post."""
+        rows = PostInteraction.objects.filter(
+            post=post,
+            type="rsvp",
+            state__in=Takahe._LIVE_INTERACTION,
+            value__in=["going", "maybe"],
+            identity__local=True,
+            identity__deleted__isnull=True,
+        ).values_list("identity_id", "metadata")
+        # a filter on a JSON key would also drop the rows without metadata
+        ids = {
+            identity_id
+            for identity_id, metadata in rows
+            if not (
+                isinstance(metadata, dict) and metadata.get("approval") == "rejected"
+            )
+        }
+        if not ids:
+            return []
+        author_id = post.author_id
+        blocked = Block.objects.filter(
+            Q(source_id__in=ids, target_id=author_id)
+            | Q(source_id=author_id, target_id__in=ids, mute=False),
+            state__in=["new", "sent", "awaiting_expiry"],
+        ).values_list("source_id", "target_id")
+        for source_id, target_id in blocked:
+            ids.discard(source_id if source_id != author_id else target_id)
+        if post.visibility == Post.Visibilities.mentioned:
+            ids &= set(post.mentions.values_list("pk", flat=True))
+        elif post.visibility == Post.Visibilities.followers and ids:
+            ids &= set(post.mentions.values_list("pk", flat=True)) | set(
+                Follow.objects.filter(
+                    source_id__in=ids,
+                    target_id=author_id,
+                    state__in=Takahe.FOLLOW_ACCEPTED,
+                ).values_list("source_id", flat=True)
+            )
+        return sorted(ids)
+
+    @staticmethod
+    def notify_event_updated(post_pk: int, changes: list[str]) -> int:
+        """Tells the members here going or maybe to an event post what
+        changed of it, one notification for each change. Returns how many
+        were told."""
+        post = (
+            Post.objects.filter(pk=post_pk, type="Event")
+            .exclude(state__in=["deleted", "deleted_fanned_out"])
+            .first()
+        )
+        if post is None or not changes:
+            return 0
+        ids = set(Takahe.attendees_here(post))
+        # as takahe's TimelineEvent.save_event_updated: into the notification
+        # one has not seen yet, made newest, else in a new one
+        unseen = list(
+            TimelineEvent.objects.filter(
+                identity_id__in=ids,
+                type=TimelineEvent.Types.event_updated,
+                subject_post=post,
+                seen=False,
+                dismissed=False,
+            )
+        )
+        now = timezone.now()
+        merged: set[int] = set()
+        for event in unseen:
+            if event.identity_id in merged:
+                continue
+            merged.add(event.identity_id)
+            old = (event.metadata or {}).get("changes")
+            event.metadata = {"changes": merge_event_changes(old, changes)}
+            event.created = now
+        TimelineEvent.objects.bulk_update(
+            [e for e in unseen if e.created == now], ["metadata", "created"]
+        )
+        TimelineEvent.objects.bulk_create(
+            [
+                TimelineEvent(
+                    identity_id=identity_id,
+                    type=TimelineEvent.Types.event_updated,
+                    subject_post=post,
+                    subject_identity_id=post.author_id,
+                    metadata={"changes": merge_event_changes([], changes)},
+                )
+                for identity_id in sorted(ids - merged)
+            ]
+        )
+        return len(ids)
+
+    EVENT_NOTIFICATION_TYPES = ["rsvp", "event_updated", "event_reminder"]
+
+    @staticmethod
+    def clear_event_notifications(identity_pk: int) -> None:
+        """Deletes the event notifications of a member who leaves, and those
+        that tell others about its answers; takahe deletes the rest of its
+        notifications when it deletes the identity."""
+        TimelineEvent.objects.filter(
+            Q(identity_id=identity_pk)
+            | Q(subject_identity_id=identity_pk, type="rsvp"),
+            type__in=Takahe.EVENT_NOTIFICATION_TYPES,
+        ).delete()
+
+    @staticmethod
+    def remove_mentioned_events(post_pk: int, identity_pks: Iterable[int]) -> None:
+        """Takes the mention of a post off the notifications of those it no
+        longer mentions, as an invitee taken off an event; and, of a
+        followers-only post, the post off the timeline of those who do not
+        follow its author. takahe does the same again, after it drops the
+        deliveries not sent yet, which would put it back."""
+        post = Post.objects.filter(pk=post_pk).first()
+        ids = set(identity_pks) - set(
+            post.mentions.values_list("pk", flat=True) if post else []
+        )
+        if post is None or not ids:
+            return
+        TimelineEvent.objects.filter(
+            subject_post_id=post_pk,
+            type=TimelineEvent.Types.mentioned,
+            identity_id__in=ids,
+        ).delete()
+        if post.visibility != Takahe.Visibilities.followers:
+            return
+        following = set(
+            Follow.objects.filter(
+                source_id__in=ids,
+                target_id=post.author_id,
+                state__in=Takahe.FOLLOW_ACCEPTED,
+            ).values_list("source_id", flat=True)
+        )
+        TimelineEvent.objects.filter(
+            subject_post_id=post_pk,
+            type=TimelineEvent.Types.post,
+            identity_id__in=ids - following,
+        ).delete()
+
+    @staticmethod
+    def prefetch_rsvp(posts: Iterable[Post], identity_pk: int | None) -> None:
+        """Batch-set rsvp_summary on the event posts among ``posts``."""
+        events = [p for p in posts if p.type == "Event"]
+        summaries = Takahe.rsvp_summaries([p.pk for p in events], identity_pk)
+        for post in events:
+            post.rsvp_summary = summaries[post.pk]
+
+    @staticmethod
+    def rsvp_attendees(
+        post_pk: int, answer: str, hidden_ids: Iterable[int], limit: int
+    ) -> tuple[list[Identity], int, int]:
+        """Who gave ``answer`` to an event post, the latest first, but those
+        in ``hidden_ids``; at most ``limit`` of them. Also how many gave it,
+        as the counts tell, and how many more than those listed the viewer
+        could see."""
+        shown = Takahe._shown_rsvps(post_id=post_pk, value=answer)
+        total = shown.values("identity_id").distinct().count()
+        rows = shown.exclude(identity_id__in=list(hidden_ids))
+        seeable = rows.values("identity_id").distinct().count()
+        identities: list[Identity] = []
+        seen: set[int] = set()
+        for row in rows.select_related("identity").order_by("-published")[: limit * 2]:
+            if row.identity_id in seen:
+                continue
+            seen.add(row.identity_id)
+            identities.append(row.identity)
+            if len(identities) >= limit:
+                break
+        return identities, total, max(seeable - len(identities), 0)
 
     @staticmethod
     def uninteract_post(post_pk: int, identity_pk: int, type: str):
@@ -1435,6 +1928,10 @@ class Takahe:
             )
             .filter(identity=identity_id)
             .filter(type__in=types)
+            # gone with its post, which is deleted a day after its Delete
+            .exclude(subject_post__state__in=["deleted", "deleted_fanned_out"])
+            # an answer taken back or declined hides its notification
+            .exclude(type="rsvp", dismissed=True)
             .order_by("-created")
         )
         if excl_self:
@@ -1859,14 +2356,16 @@ class Takahe:
                 parent.thread_replies = [*(parent.thread_replies or []), child]
             budget -= len(children)
             level = children
+        flat: list[Post] = []
+        stack = list(replies)
+        while stack:
+            node = stack.pop()
+            flat.append(node)
+            stack.extend(node.thread_replies or [])
         if identity_pk:
-            flat: list[Post] = []
-            stack = list(replies)
-            while stack:
-                node = stack.pop()
-                flat.append(node)
-                stack.extend(node.thread_replies or [])
             Takahe.prefetch_interaction_flags(flat, identity_pk)
+        else:
+            Takahe.prefetch_rsvp(flat, None)
         return replies
 
     @staticmethod

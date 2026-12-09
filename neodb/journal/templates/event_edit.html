@@ -1,0 +1,127 @@
+{% load static %}
+{% load i18n %}
+{% get_current_language as LANGUAGE_CODE %}
+<!DOCTYPE html>
+<html lang="{{ LANGUAGE_CODE }}" class="content-page event-edit-page">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ site_name }} - {% if event %}{% trans "Edit event" %}{% else %}{% trans "New event" %}{% endif %}</title>
+    {% include "common_libs.html" %}
+  </head>
+  <body>
+    {% include "_header.html" %}
+    <main>
+      <div class="grid__main">
+        <h4>
+          {% if event %}
+            {% trans "Edit event" %} <a href="{{ event.url }}">{{ event.title }}</a>
+          {% else %}
+            {% trans "New event" %}
+          {% endif %}
+        </h4>
+        <form class="entity-form markdown-content event-form"
+              method="post"
+              enctype="multipart/form-data"
+              data-submit-once>
+          {% csrf_token %}
+          {% if form.non_field_errors %}<div role="alert">{{ form.non_field_errors }}</div>{% endif %}
+          <label for="{{ form.title.id_for_label }}">{{ form.title.label }}</label>
+          {{ form.title }}{{ form.title.errors }}
+          <fieldset>
+            <legend>{% trans "When" %}</legend>
+            <div class="grid">
+              <label>
+                {{ form.start_date.label }}
+                {{ form.start_date }}{{ form.start_date.errors }}
+              </label>
+              <label class="event-clock">
+                {{ form.start_clock.label }}
+                {{ form.start_clock }}{{ form.start_clock.errors }}
+              </label>
+            </div>
+            <div class="grid">
+              <label>
+                {{ form.end_date.label }}
+                {{ form.end_date }}{{ form.end_date.errors }}
+              </label>
+              <label class="event-clock">
+                {{ form.end_clock.label }}
+                {{ form.end_clock }}{{ form.end_clock.errors }}
+              </label>
+            </div>
+            <label for="{{ form.all_day.id_for_label }}">{{ form.all_day }}{{ form.all_day.label }}</label>
+            <label for="{{ form.timezone.id_for_label }}">{{ form.timezone.label }}</label>
+            {{ form.timezone }}{{ form.timezone.errors }}
+          </fieldset>
+          <fieldset>
+            <legend>{% trans "Where" %}</legend>
+            {% include "_place_picker.html" with hide_place_private=True %}
+            <label for="{{ form.location_name.id_for_label }}">{{ form.location_name.label }}</label>
+            {{ form.location_name }}
+            <small>{{ form.location_name.help_text }}</small>
+            {{ form.location_name.errors }}
+            <label for="{{ form.address.id_for_label }}">{{ form.address.label }}</label>
+            {{ form.address }}{{ form.address.errors }}
+            <label for="{{ form.online_url.id_for_label }}">{{ form.online_url.label }}</label>
+            {{ form.online_url }}{{ form.online_url.errors }}
+          </fieldset>
+          <label for="{{ form.related_item.id_for_label }}">{{ form.related_item.label }}</label>
+          {{ form.related_item }}
+          <small>{{ form.related_item.help_text }}</small>
+          {{ form.related_item.errors }}
+          <label for="{{ form.body.id_for_label }}">{{ form.body.label }}</label>
+          {{ form.body }}{{ form.body.errors }}
+          <label for="{{ form.cover.id_for_label }}">{{ form.cover.label }}</label>
+          {{ form.cover }}{{ form.cover.errors }}
+          {% if event.cover_image_url %}
+            <label for="{{ form.remove_cover.id_for_label }}">{{ form.remove_cover }}{{ form.remove_cover.label }}</label>
+          {% endif %}
+          <label for="{{ form.tags.id_for_label }}">{{ form.tags.label }}</label>
+          {{ form.tags }}{{ form.tags.errors }}
+          <div class="grid">
+            <label>
+              {{ form.status.label }}
+              {{ form.status }}{{ form.status.errors }}
+            </label>
+            <label>
+              {{ form.visibility.label }}
+              {{ form.visibility }}{{ form.visibility.errors }}
+            </label>
+            <label>
+              {{ form.language.label }}
+              {{ form.language }}{{ form.language.errors }}
+            </label>
+          </div>
+          <label for="{{ form.rsvp_enabled.id_for_label }}"
+                 title="{{ form.rsvp_enabled.help_text }}">{{ form.rsvp_enabled }}{{ form.rsvp_enabled.label }}</label>
+          <label for="{{ form.invitees.id_for_label }}">{{ form.invitees.label }}</label>
+          {{ form.invitees }}
+          <small>{{ form.invitees.help_text }}</small>
+          {{ form.invitees.errors }}
+          <label for="{{ form.share_to_mastodon.id_for_label }}"
+                 title="{{ form.share_to_mastodon.help_text }}">{{ form.share_to_mastodon }}{{ form.share_to_mastodon.label }}</label>
+          <input class="button"
+                 type="submit"
+                 value="{% if event %}{% trans 'Save changes' %}{% else %}{% trans 'Publish event' %}{% endif %}">
+        </form>
+        {% include "markdown_editor.html" %}
+      </div>
+    </main>
+    <script>
+      (function () {
+        let form = document.querySelector('.event-form'),
+          all_day = form.querySelector('[name=all_day]');
+
+        function follow() {
+          form.querySelectorAll('.event-clock').forEach(function (el) {
+            el.hidden = all_day.checked;
+          });
+        }
+        all_day.addEventListener('change', follow);
+        follow();
+      })();
+    </script>
+    {% include "_footer.html" %}
+  </body>
+</html>

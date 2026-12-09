@@ -98,6 +98,8 @@
               {% trans "wrote a review" %}
             {% elif post.type == "Article" %}
               {% trans "wrote an article" %}
+            {% elif post.type == "Event" %}
+              {% trans "created an event" %}
             {% endif %}
           </span>
         {% endif %}
@@ -178,11 +180,25 @@
                 {% include "_article_teaser.html" with article=piece %}
               {% elif post.type == "Article" %}
                 {% include "_remote_article_teaser.html" with post=post show_full=show_full %}
+              {% elif post.type == "Event" %}
+                {% include "_event_teaser.html" %}
               {% else %}
                 {{ post.safe_content_local|default:"" }}
               {% endif %}
             </div>
             {% include "_converted_object_card.html" %}
+            {% if not piece %}
+              {% if post.note_place %}
+                <div class="note-location">
+                  <a href="{{ post.note_place.url }}"><i class="fa-solid fa-location-dot"></i> {{ post.note_place.display_title }}</a>
+                </div>
+              {% elif post.note_location_name %}
+                <div class="note-location">
+                  <i class="fa-solid fa-location-dot"
+                     title="{% trans "Location" %}"></i> <span>{{ post.note_location_name }}</span>
+                </div>
+              {% endif %}
+            {% endif %}
             {% if post.type == "Question" %}
               {% include "post_question.html" %}
             {% endif %}

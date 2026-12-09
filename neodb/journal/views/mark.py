@@ -19,6 +19,7 @@ from common.utils import AuthedHttpRequest, get_uuid_or_404
 
 from ..forms import CommentForm, MarkForm, post_language_initial
 from ..models import Comment, Mark, Rating, ShelfManager, ShelfMember, ShelfType
+from .checkin import place_from_post, place_picker_context
 from .common import render_list, render_relogin
 from common.validators import get_safe_referer_url
 
@@ -176,6 +177,8 @@ def follow(request: AuthedHttpRequest, item_uuid):
     mark = Mark(request.user.identity, item)
     if mark.shelf_type == ShelfType.PROGRESS:
         mark.delete()
+    elif not ShelfManager.accepts_shelf(ShelfType.PROGRESS, item.category):
+        raise BadRequest(_("Invalid input"))
     else:
         mark.update(
             ShelfType.PROGRESS, application_id=getattr(request, "application_id", None)
@@ -279,6 +282,7 @@ def mark(request: AuthedHttpRequest, item_uuid):
                 "can_change_date": mark.date_is_of_status,
                 "can_mark_again": mark.shelf_type == ShelfType.COMPLETE,
                 "finish_count": mark.finish_count,
+                **place_picker_context(mark.shelfmember, item),
             },
         )
     else:
@@ -289,6 +293,9 @@ def mark(request: AuthedHttpRequest, item_uuid):
             form = MarkForm(request.POST)
             if form.is_valid():
                 data = form.cleaned_data
+                if not ShelfManager.accepts_shelf(data["status"], item.category):
+                    raise BadRequest(_("Invalid input"))
+                place, place_private = place_from_post(request.POST)
                 when, again, taken = _mark_event(mark, data)
                 if taken:
                     msg = _("This date is already in your mark history.")
@@ -307,6 +314,8 @@ def mark(request: AuthedHttpRequest, item_uuid):
                         application_id=getattr(request, "application_id", None),
                         language=data["language"],
                         again=again,
+                        place=place,
+                        place_private=place_private,
                     )
                 except PermissionDenied:
                     logger.warning(f"post to mastodon error 401 {request.user}")

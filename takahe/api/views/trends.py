@@ -1,11 +1,11 @@
 from datetime import timedelta
 
 from django.core.cache import cache
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.http import HttpRequest
 from django.utils import timezone
 
-from activities.models import Hashtag, Post
+from activities.models import Hashtag, Post, PostInteraction
 from api import schemas
 from api.decorators import scope_required
 from core.models import Config
@@ -46,7 +46,13 @@ def trends_statuses(
             .visible_to(request.identity)
             .filter(author__discoverable=True)
             .filter(published__gte=since)
-            .annotate(num_interactions=Count("interactions"))
+            # an answer to an event goes to its organizer only
+            .annotate(
+                num_interactions=Count(
+                    "interactions",
+                    filter=~Q(interactions__type=PostInteraction.Types.rsvp),
+                )
+            )
             .filter(num_interactions__gte=1)
             .order_by("-num_interactions", "-published")
             .values_list("id", flat=True)[:100]

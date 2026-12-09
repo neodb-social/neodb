@@ -30,6 +30,8 @@ from .models import (
     AlbumSchema,
     Edition,
     EditionSchema,
+    Exhibition,
+    ExhibitionSchema,
     Game,
     GameSchema,
     Item,
@@ -43,6 +45,8 @@ from .models import (
     PerformanceProduction,
     PerformanceProductionSchema,
     PerformanceSchema,
+    Place,
+    PlaceSchema,
     Podcast,
     PodcastEpisode,
     PodcastEpisodeSchema,
@@ -88,6 +92,8 @@ class SearchResult(Schema):
         | PerformanceSchema
         | PodcastEpisodeSchema
         | PeopleSchema
+        | PlaceSchema
+        | ExhibitionSchema
     ]
     pages: int
     count: int
@@ -171,6 +177,8 @@ class SearchableItemCategory(Enum):
     Game = "game"
     Podcast = "podcast"
     Performance = "performance"
+    Exhibition = "exhibition"
+    Place = "place"
 
 
 class CreditItemType(str, Enum):
@@ -188,6 +196,7 @@ class CreditItemType(str, Enum):
     PodcastEpisode = "podcastepisode"
     Performance = "performance"
     PerformanceProduction = "performanceproduction"
+    Exhibition = "exhibition"
     Work = "work"
 
 
@@ -206,6 +215,7 @@ _CREDIT_ITEM_MODELS: dict[CreditItemType, type[Item]] = {
     CreditItemType.PodcastEpisode: PodcastEpisode,
     CreditItemType.Performance: Performance,
     CreditItemType.PerformanceProduction: PerformanceProduction,
+    CreditItemType.Exhibition: Exhibition,
     CreditItemType.Work: Work,
 }
 
@@ -221,6 +231,7 @@ _CANONICAL_CREDIT_ITEM_TYPES: dict[type[Item], CreditItemType] = {
     PodcastEpisode: CreditItemType.PodcastEpisode,
     Performance: CreditItemType.Performance,
     PerformanceProduction: CreditItemType.PerformanceProduction,
+    Exhibition: CreditItemType.Exhibition,
     Work: CreditItemType.Work,
 }
 
@@ -438,6 +449,28 @@ def trending_podcast(request):
 )
 def trending_performance(request):
     return _get_trending("trending_performance")
+
+
+@api.get(
+    "/trending/place/",
+    response={200: list[ItemSchema]},
+    summary="Trending places in catalog",
+    auth=None,
+    tags=["trending"],
+)
+def trending_place(request):
+    return _get_trending("trending_place")
+
+
+@api.get(
+    "/trending/exhibition/",
+    response={200: list[ItemSchema]},
+    summary="Trending exhibitions in catalog",
+    auth=None,
+    tags=["trending"],
+)
+def trending_exhibition(request):
+    return _get_trending("trending_exhibition")
 
 
 @api.get(
@@ -829,6 +862,26 @@ def get_performance(request, item_uuid: str, response: HttpResponse):
 )
 def get_performance_production(request, item_uuid: str, response: HttpResponse):
     return _get_item(PerformanceProduction, item_uuid, response)
+
+
+@api.get(
+    "/place/{item_uuid}",
+    response={200: PlaceSchema, 302: RedirectedResult, 404: Result},
+    auth=None,
+    tags=["catalog"],
+)
+def get_place(request, item_uuid: str, response: HttpResponse):
+    return _get_item(Place, item_uuid, response)
+
+
+@api.get(
+    "/exhibition/{item_uuid}",
+    response={200: ExhibitionSchema, 302: RedirectedResult, 404: Result},
+    auth=None,
+    tags=["catalog"],
+)
+def get_exhibition(request, item_uuid: str, response: HttpResponse):
+    return _get_item(Exhibition, item_uuid, response)
 
 
 class RecommendationResult(Schema):

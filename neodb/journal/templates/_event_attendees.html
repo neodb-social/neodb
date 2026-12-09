@@ -1,0 +1,31 @@
+{% load i18n %}
+<div id="event-attendees"{% if oob %} hx-swap-oob="true"{% endif %}>
+  {% if attendees %}
+    <section class="event-attendees">
+      {% for group in attendees %}
+        <h6>
+          {{ group.label }} <small>{{ group.total }}</small>
+        </h6>
+        <ul>
+          {% for identity in group.identities %}
+            <li>
+              <a href="{{ identity.url }}"
+                 class="nickname"
+                 title="@{{ identity.handle }}">
+                <img class="avatar"
+                     src="{{ identity.local_icon_url }}"
+                     alt=""
+                     width="24"
+                     height="24">
+                {{ identity.name|default:identity.username }}
+              </a>
+            </li>
+          {% endfor %}
+        </ul>
+        {% if group.more %}
+          <small>{% blocktranslate count counter=group.more %}And {{ counter }} more.{% plural %}And {{ counter }} more.{% endblocktranslate %}</small>
+        {% endif %}
+      {% endfor %}
+    </section>
+  {% endif %}
+</div>

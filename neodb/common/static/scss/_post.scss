@@ -66,6 +66,23 @@
 		.converted-object-tz {
 			white-space: nowrap;
 		}
+
+		.event-status {
+			margin-left: 0.25em;
+			padding: 0 0.4em;
+			border: 1px solid var(--pico-muted-border-color);
+			border-radius: var(--pico-border-radius);
+			white-space: nowrap;
+		}
+
+		.event-status-eventcancelled {
+			color: var(--pico-del-color);
+			border-color: var(--pico-del-color);
+		}
+	}
+
+	.event-teaser p {
+		margin: 0.25em 0 0;
 	}
 
 	.converted-object-card + .converted-object-details {
@@ -706,4 +723,86 @@ section.replies section.replies {
 
 #image-attachments .image-attachment {
   margin-bottom: 0.5em;
+}
+
+.event-owner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5em;
+  margin-top: 0.5em;
+
+  form {
+    margin: 0;
+  }
+
+  [role="button"],
+  button {
+    width: auto;
+    margin: 0;
+  }
+}
+
+.event-rsvp {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25em 0.75em;
+  margin: 0 0 0.75em;
+  font-size: var(--dc-fs-sm);
+
+  .action a {
+    white-space: nowrap;
+  }
+
+  // the answers are buttons, drawn as the action links next to them
+  .action button[type="button"] {
+    all: unset;
+    cursor: pointer;
+    white-space: nowrap;
+    color: var(--pico-muted-color);
+    opacity: 0.5;
+
+    &:hover,
+    &:focus-visible {
+      color: var(--pico-primary);
+      opacity: 1;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--pico-primary-focus);
+      outline-offset: 2px;
+      border-radius: var(--pico-border-radius);
+    }
+
+    &[aria-pressed="true"] {
+      color: var(--pico-primary);
+      opacity: 1;
+    }
+  }
+
+  i {
+    color: var(--pico-muted-color);
+  }
+
+  .event-rsvp-error {
+    color: var(--pico-del-color);
+  }
+}
+
+.event-attendees {
+  ul {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25em 1em;
+    padding: 0;
+  }
+
+  li {
+    list-style: none;
+  }
+
+  .avatar {
+    border-radius: 50%;
+    vertical-align: middle;
+  }
 }

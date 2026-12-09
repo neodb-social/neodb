@@ -200,7 +200,8 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         return instance
 
     def save(self, *args, **kwargs):
-        created = self._state.adding
+        # a piece first saved unposted is created by the save that posts it
+        created = kwargs.pop("created", self._state.adding)
         link_post_id = kwargs.pop("link_post_id", -1)
         post_when_save = kwargs.pop(
             "post_when_save", self.local and self.post_when_save
@@ -259,8 +260,13 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
             # a fresh row: cached properties on `self` (e.g. a collection's
             # item counts) may predate the change being announced
             fresh = type(self).objects.filter(pk=self.pk).first() or self
+            fresh.prepare_owner_view()
             obj = dump_schema(schema, fresh) if schema else {"uuid": self.uuid}
         return {"type": self.webhook_event, "action": action, "object": obj}
+
+    def prepare_owner_view(self) -> None:
+        """Load what the owner may see of this piece, for a webhook, which
+        has no request to tell the viewer."""
 
     def sync_to_webhooks(self, action: str) -> None:
         if not self.local or not self.webhook_event:
@@ -1517,15 +1523,36 @@ def prefetch_latest_posts(pieces: Sequence["Piece"]) -> None:
         piece.__dict__["latest_post"] = posts_by_id.get(post_id) if post_id else None
 
 
+def pieces_by_post_id(post_ids: list[int]) -> dict[int, "Piece"]:
+    """The piece of each post as Piece.get_by_post_id gives it, the first
+    linked, for many posts in two queries."""
+    first: dict[int, int] = {}
+    for post_id, piece_id in (
+        PiecePost.objects.filter(post_id__in=post_ids)
+        .order_by("pk")
+        .values_list("post_id", "piece_id")
+    ):
+        first.setdefault(post_id, piece_id)
+    if not first:
+        return {}
+    pieces = {p.pk: p for p in Piece.objects.filter(pk__in=set(first.values()))}
+    return {
+        post_id: pieces[piece_id]
+        for post_id, piece_id in first.items()
+        if piece_id in pieces
+    }
+
+
 def pick_post_piece(pieces: list["Piece"]) -> "Piece | None":
     """The piece a post stands for when several are linked to it: a mark post
     also carries the mark's comment and rating, a BookWyrm review post its
-    rating."""
-    from journal.models import Review, ShelfMember
+    rating. An older mark post that a shelf change left with the comment and
+    a visit stands for the visit, as it does with the visit alone."""
+    from journal.models import Checkin, Review, ShelfMember
 
     if len(pieces) == 1:
         return pieces[0]
-    for cls in (ShelfMember, Review):
+    for cls in (ShelfMember, Review, Checkin):
         piece = next((p for p in pieces if p.__class__ == cls), None)
         if piece:
             return piece
@@ -1573,6 +1600,9 @@ def prefetch_pieces_for_posts(
         item_id = getattr(piece, "item_id", None) if piece else None
         if item_id:
             item_ids.add(item_id)
+    from journal.models.event import resolve_note_places
+
+    resolve_note_places(posts)
     # Batch-fetch items
     items_by_id = {i.pk: i for i in Item.objects.filter(pk__in=item_ids)}
     for post, piece in zip(posts, all_pieces):
