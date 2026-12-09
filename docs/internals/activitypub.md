@@ -25,6 +25,7 @@ How NeoDB instances interconnect with each other, the Fediverse, and the Atmosph
 ## Supported FEPs
 
 - [FEP-f1d5: NodeInfo in Fediverse Software](https://codeberg.org/fediverse/fep/src/branch/main/fep/f1d5/fep-f1d5.md)
+- [FEP-8a8e: A common approach to using the Event object type](https://codeberg.org/fediverse/fep/src/branch/main/fep/8a8e/fep-8a8e.md), for [events](#events)
 
 ## NodeInfo
 
@@ -313,6 +314,34 @@ see them.
 - **Not yet federated.** Tag lists and collaborative collections are local-only.
   The `post` link on `ShelfItem` entries is emitted but not yet consumed
   automatically on ingest.
+
+## Events
+
+The post of an event that a member organizes is an ActivityStreams `Event`, as
+FEP-8a8e describes:
+
+- `startTime` and `endTime` have the offset of the event zone, which is in
+  `timezone` as an IANA name. An event with no end has the last second of its
+  start day as `endTime`, with `displayEndTime` false. An all-day event has
+  `isAllDayEvent` true and the last second of its last day as `endTime`.
+- The status is in `eventStatus` (`EventScheduled`, `EventTentative` or
+  `EventCancelled`) and, for Mobilizon, in `ical:status` (`CONFIRMED`,
+  `TENTATIVE` or `CANCELLED`). Cancelling sends an `Update`.
+- `location` is a `Place` with a `name`. For a place of the catalog, `id` and
+  `url` are its NeoDB page, and the place has the coordinates, a Schema.org
+  `PostalAddress` and its OpenStreetMap URL in `alsoKnownAs`. An event that is
+  only online has a `VirtualLocation` in a list. The online link is also a
+  `Link` attachment named `Website`, which Mobilizon and Gancio read.
+- The event takes no `Join`: `joinMode` is `external` and
+  `externalParticipationUrl` is the event page. These two terms and `isOnline`
+  have the IRIs of the Mobilizon context.
+- `tag` has `Hashtag` entries only. The catalog item that the event is about is
+  in [`relatedItem`](../ns.md#relatedItem).
+
+NeoDB keeps an event from another server as a post. When the `id` or `url` of
+its `location` is a place page of NeoDB or an OpenStreetMap URL, it also lists
+the event on the page of that place. The place ids of Mobilizon and Gancio are
+their own pages, so their events do not show on a place page.
 
 ## BookWyrm reviews
 

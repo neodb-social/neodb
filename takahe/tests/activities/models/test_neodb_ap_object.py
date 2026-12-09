@@ -905,11 +905,21 @@ _EVENT_AP = {
     "timezone": "America/New_York",
     "eventStatus": "EventCancelled",
     "ical:status": "CANCELLED",
-    "joinMode": "none",
+    "joinMode": "external",
+    "externalParticipationUrl": "https://neodb.example.com/event/01ABC",
+    "isOnline": False,
+    "published": "2026-11-01T10:00:00Z",
+    "updated": "2026-11-02T10:00:00.250000Z",
     "href": "https://neodb.example.com/event/01ABC",
-    "tag": [
-        {"type": "Hashtag", "name": "#books"},
-        {"type": "Edition", "href": _ITEM_URL, "name": "A book"},
+    "relatedItem": _ITEM_URL,
+    "tag": [{"type": "Hashtag", "name": "#books"}],
+    "attachment": [
+        {
+            "type": "Link",
+            "href": "https://meet.example/room",
+            "mediaType": "text/html",
+            "name": "Website",
+        }
     ],
     "location": [
         {
@@ -968,6 +978,7 @@ def test_event_terms_reach_the_wire(identity: Identity, config_system):
     post.save()
     fep = "https://w3id.org/fep/8a8e/"
     sc = "http://schema.org/"
+    mz = "https://mobilizon.org/ns#"
     as_ns = "https://www.w3.org/ns/activitystreams#"
     xsd_boolean = "http://www.w3.org/2001/XMLSchema#boolean"
     outbox = {"type": "OrderedCollection", "orderedItems": [post.to_ap()]}
@@ -987,7 +998,17 @@ def test_event_terms_reach_the_wire(identity: Identity, config_system):
         assert obj["@type"] == [as_ns + "Event"]
         assert obj[fep + "timezone"] == [{"@value": "America/New_York"}]
         assert obj[fep + "eventStatus"] == [{"@id": fep + "EventCancelled"}]
-        assert obj[fep + "joinMode"] == [{"@value": "none"}]
+        # as Mobilizon defines them
+        assert obj[mz + "joinMode"] == [
+            {"@value": "external", "@type": mz + "joinModeType"}
+        ]
+        assert obj[mz + "externalParticipationUrl"] == [
+            {"@value": _EVENT_AP["href"], "@type": "http://schema.org#URL"}
+        ]
+        assert obj[mz + "isOnline"] == [
+            {"@value": False, "@type": "http://schema.org#Boolean"}
+        ]
+        assert obj["https://neodb.net/ns#relatedItem"] == [{"@id": _ITEM_URL}]
         assert obj[fep + "displayEndTime"] == [{"@value": False, "@type": xsd_boolean}]
         assert obj["http://www.w3.org/2002/12/cal/ical#status"] == [
             {"@value": "CANCELLED"}
@@ -999,8 +1020,6 @@ def test_event_terms_reach_the_wire(identity: Identity, config_system):
         assert address[sc + "streetAddress"] == [{"@value": "201 W 83rd St"}]
         assert online["@type"] == [sc + "VirtualLocation"]
         assert online[as_ns + "url"] == [{"@id": "https://meet.example/room"}]
-        types = [t["@type"] for t in obj[as_ns + "tag"]]
-        assert ["https://neodb.net/ns#Edition"] in types
         for trusted in (False, True):
             received = canonicalise(
                 copy.deepcopy(wire), outbound=False, trusted=trusted
@@ -1013,13 +1032,55 @@ def test_event_terms_reach_the_wire(identity: Identity, config_system):
                 "eventStatus",
                 "ical:status",
                 "joinMode",
+                "externalParticipationUrl",
+                "isOnline",
+                "relatedItem",
                 "displayEndTime",
                 "startTime",
                 "endTime",
             ):
                 assert event[key] == _EVENT_AP[key], (trusted, key)
             assert event["location"] == _EVENT_AP["location"], trusted
-            assert event["tag"][1] == _EVENT_AP["tag"][1]
+
+
+_GANCIO_EVENT_STATUSES = {
+    "EventCancelled",
+    "EventScheduled",
+    "EventTentative",
+    "EventMovedOnline",
+    "EventPostponed",
+    "EventRescheduled",
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("visibility", [0, 2])
+def test_event_wire_meets_gancio_schema(identity: Identity, config_system, visibility):
+    """Gancio drops a whole Event when its to, cc, tag or attachment is not a
+    list, a tag is not a Mention or Hashtag, a location has no name, a
+    status is not one of FEP-8a8e, or published and updated do not end in Z.
+    A list of one compacts to its value, so the wire keeps them lists."""
+    post = Post.create_local(
+        author=identity, content="<p>Book club</p>", visibility=visibility
+    )
+    post.type = Post.Types.event
+    post.type_data = {"object": _EVENT_AP}
+    post.save()
+    for document in (post.to_create_ap(), post.to_update_ap()):
+        event = canonicalise(copy.deepcopy(document), include_security=True)["object"]
+        for key in ("to", "cc", "tag", "attachment"):
+            if key in event:
+                assert isinstance(event[key], list), key
+        assert event["to"]
+        assert all(isinstance(v, str) for v in event["to"] + event.get("cc", []))
+        assert {t["type"] for t in event["tag"]} <= {"Mention", "Hashtag"}
+        locations = event["location"]
+        for location in locations if isinstance(locations, list) else [locations]:
+            assert location["name"]
+        assert event["eventStatus"] in _GANCIO_EVENT_STATUSES
+        assert event["published"].endswith("Z")
+        assert event["updated"].endswith("Z")
+        assert event["attachment"] == _EVENT_AP["attachment"]
 
 
 @pytest.mark.django_db

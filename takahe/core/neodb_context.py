@@ -76,10 +76,15 @@ POST_TERMS = {
 FEP_8A8E = "https://w3id.org/fep/8a8e/"
 SCHEMA = "http://schema.org/"
 XSD_BOOLEAN = "http://www.w3.org/2001/XMLSchema#boolean"
+MOBILIZON = "https://mobilizon.org/ns#"
+# the Schema.org namespace as Mobilizon spells it
+MOBILIZON_SCHEMA = "http://schema.org#"
 
-# Event terms with the IRIs of FEP-8a8e, under the key names that Mobilizon
-# and Gancio read. Mobilizon maps the same timezone and joinMode keys to its
-# own namespace, but it reads keys, not IRIs.
+# Event terms under the key names that Mobilizon and Gancio read; both read
+# keys, not IRIs. Times, zone, status and flags take the IRIs of FEP-8a8e.
+# joinMode, externalParticipationUrl and isOnline take the definitions of the
+# Mobilizon context, which defined them first and is the one consumer, so a
+# relayed Mobilizon event reads back under the same keys.
 EVENT_TERMS = {
     "timezone": FEP_8A8E + "timezone",
     "eventStatus": {"@id": FEP_8A8E + "eventStatus", "@type": "@vocab"},
@@ -88,7 +93,14 @@ EVENT_TERMS = {
     "EventCancelled": FEP_8A8E + "EventCancelled",
     "isAllDayEvent": {"@id": FEP_8A8E + "isAllDayEvent", "@type": XSD_BOOLEAN},
     "displayEndTime": {"@id": FEP_8A8E + "displayEndTime", "@type": XSD_BOOLEAN},
-    "joinMode": FEP_8A8E + "joinMode",
+    "joinMode": {"@id": MOBILIZON + "joinMode", "@type": MOBILIZON + "joinModeType"},
+    "externalParticipationUrl": {
+        "@id": MOBILIZON + "externalParticipationUrl",
+        "@type": MOBILIZON_SCHEMA + "URL",
+    },
+    "isOnline": {"@id": MOBILIZON + "isOnline", "@type": MOBILIZON_SCHEMA + "Boolean"},
+    # the item an event is about, as for a check-in
+    "relatedItem": {"@id": NEODB + "relatedItem", "@type": "@id"},
     # Mobilizon reads its status from the prefixed key ical:status; a bare
     # "status" would clash with the term of NeoDB pieces
     "ical": "http://www.w3.org/2002/12/cal/ical#",

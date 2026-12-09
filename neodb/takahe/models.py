@@ -212,6 +212,18 @@ def _event_details(obj: dict[str, Any]) -> dict[str, Any]:
     online = next((p for p in places if p.get("type") == "VirtualLocation"), None)
     if online and _as_http_url(online.get("url")):
         details["online_url"] = _as_http_url(online.get("url"))
+    else:
+        # Mobilizon and NeoDB send the link of an event at a place so
+        attachments = obj.get("attachment")
+        for a in attachments if isinstance(attachments, list) else [attachments]:
+            if (
+                isinstance(a, dict)
+                and a.get("type") == "Link"
+                and a.get("name") == "Website"
+                and (url := _as_http_url(a.get("href")) or _as_http_url(a.get("url")))
+            ):
+                details["online_url"] = url
+                break
     places = [p for p in places if p.get("type") != "VirtualLocation"]
     place = next((p for p in places if p.get("type") == "Place"), None)
     place = place or (places[0] if places else None)

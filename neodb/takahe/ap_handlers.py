@@ -429,13 +429,13 @@ def _mirror_event(post: Post, obj: dict[str, Any]) -> None:
         return
     _record_remote_post_fetched(post)
     owner = Takahe.get_or_create_remote_apidentity(post.author)
-    tags = [t for t in obj.get("tag") or [] if isinstance(t, dict) and "type" in t]
     related = None
-    for ref in _parse_items(tags)[:1]:
+    ref = obj.get("relatedItem")
+    if isinstance(ref, str) and ref.startswith(("https://", "http://")):
         try:
-            related = Item.get_by_ap_object(ref)
+            related = Item.get_by_ap_object({"href": ref})
         except Exception as e:
-            logger.warning(f"unable to resolve {ref.get('href')}: {e}")
+            logger.warning(f"unable to resolve {ref}: {e}")
     if isinstance(related, Place):
         related = None
     Event.update_by_ap_object(owner, related, obj, post, place=place)

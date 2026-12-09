@@ -148,6 +148,10 @@ def _is_http_url(value: Any) -> TypeGuard[str]:
     return isinstance(value, str) and value.startswith(("https://", "http://"))
 
 
+def _ap_utc(value: datetime) -> str:
+    return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
 def _ap_time(value: Any) -> datetime | None:
     """A time of an AS object; one with no offset is UTC."""
     value = _first_str(value)
@@ -161,11 +165,9 @@ def _ap_time(value: Any) -> datetime | None:
 
 
 def _place_at(url: str) -> Place | None:
-    """The live place at a URL: a known one with no fetch, else one fetched
-    only from this site, a NeoDB peer or OpenStreetMap, so that an unknown
-    URL makes no request and no other site makes an item."""
-    if known := place_from_ref({"id": url}):
-        return known
+    """The live place at a place page of this site or of a NeoDB peer, or at
+    an OpenStreetMap element; a URL of any other site gives none and makes no
+    request. A place not yet in the catalog is fetched."""
     host = urlparse(url).hostname
     if not (
         FediverseInstance.is_local_item_url(url)
@@ -176,6 +178,8 @@ def _place_at(url: str) -> Place | None:
         )
     ):
         return None
+    if known := place_from_ref({"id": url}):
+        return known
     try:
         item = Item.get_by_ap_object({"type": "Place", "href": url})
     except Exception as e:
@@ -529,8 +533,9 @@ class Event(Piece):
 
     @property
     def ap_location(self) -> list[dict[str, Any]]:
-        """The places of the event as FEP-8a8e locations: a Place, then a
-        VirtualLocation for the online link."""
+        """The places of the event as FEP-8a8e locations: a Place, or a
+        VirtualLocation for an event that is only online. Each has a name,
+        which Gancio requires."""
         locations: list[dict[str, Any]] = []
         place = self.shown_place
         if place is not None:
@@ -554,7 +559,7 @@ class Event(Piece):
             if self.address:
                 d["address"] = self.address
             locations.append(d)
-        if self.online_url:
+        if self.online_url and not locations:
             locations.append(
                 {
                     "type": "VirtualLocation",
@@ -584,15 +589,15 @@ class Event(Piece):
         """The Event of FEP-8a8e, also read back by an import.
 
         No id: this is merged into the object of the post, as for an article.
-        joinMode none tells peers that this event takes no Join.
+        joinMode external with the event page tells peers that this event
+        takes no Join: Mobilizon then links to the page instead of offering
+        to join. The tags are Hashtags only, as Gancio drops an Event with
+        another kind; the item it is about is in relatedItem.
         """
         end, display_end = self.ap_end_time
         tags: list[dict[str, Any]] = [
             {"type": "Hashtag", "name": f"#{t}"} for t in self.normalized_tags
         ]
-        item = self.shown_related_item
-        if item is not None:
-            tags.append(item.ap_object_ref)
         d: dict[str, Any] = {
             "type": "Event",
             "name": self.title,
@@ -603,25 +608,47 @@ class Event(Piece):
             "timezone": self.timezone,
             "eventStatus": AP_EVENT_STATUS[EventStatus(self.status)],
             "ical:status": self.status.upper(),
-            "joinMode": "none",
-            "published": self.created_time.isoformat(),
-            "updated": self.edited_time.isoformat(),
+            "joinMode": "external",
+            "externalParticipationUrl": self.absolute_url,
+            # Gancio reads these with a Z only
+            "published": _ap_utc(self.created_time),
+            "updated": _ap_utc(self.edited_time),
             "attributedTo": self.owner.actor_uri,
             "href": self.absolute_url,
             "tag": tags,
         }
+        item = self.shown_related_item
+        if item is not None:
+            d["relatedItem"] = item.absolute_url
         if self.all_day:
             d["isAllDayEvent"] = True
         if not display_end:
             d["displayEndTime"] = False
         locations = self.ap_location
         if locations:
-            # Mobilizon reads an online location from a list only
-            d["location"] = locations if self.online_url else locations[0]
+            # Mobilizon reads a VirtualLocation from a list only
+            only_online = locations[0]["type"] == "VirtualLocation"
+            d["location"] = locations if only_online else locations[0]
+        attachments: list[dict[str, Any]] = []
         image = self._ap_image_object()
         if image:
             d["image"] = image
-            d["attachment"] = [dict(image)]
+            attachments.append(dict(image))
+        if self.online_url:
+            # Mobilizon reads the online address of an event at a place from
+            # this Link, and Gancio reads any Link as one
+            attachments.append(
+                {
+                    "type": "Link",
+                    "href": self.online_url,
+                    "mediaType": "text/html",
+                    "name": "Website",
+                }
+            )
+            if not self.shown_place and not self.location_name and not self.address:
+                d["isOnline"] = True
+        if attachments:
+            d["attachment"] = attachments
         return d
 
     def get_ap_data(self) -> dict[str, Any]:
@@ -683,16 +710,16 @@ class Event(Piece):
     @classmethod
     def place_from_ap_location(cls, location: Any) -> Place | None:
         """The live place here that the location of an event from a peer
-        names by URL or id: a place page of this site or of a NeoDB peer, an
-        OpenStreetMap element (openstreetmap.org or places.pub), or a place
-        already known by one of these. Never by name or coordinates."""
+        names by its id or url: a place page of this site or of a NeoDB peer,
+        or an OpenStreetMap element (openstreetmap.org or places.pub). Never
+        by name or coordinates, so the places of Mobilizon and Gancio, whose
+        ids are their own pages, match none."""
         locations = location if isinstance(location, list) else [location]
         urls: list[str] = []
         for loc in locations[:_AP_LOCATIONS]:
             if not isinstance(loc, dict) or loc.get("type") == "VirtualLocation":
                 continue
-            aka = loc.get("alsoKnownAs")
-            for url in [loc.get("id"), loc.get("url"), *_as_list(aka)]:
+            for url in (loc.get("id"), loc.get("url")):
                 if _is_http_url(url) and url not in urls:
                     urls.append(url)
         for url in urls[:_AP_LOCATION_URLS]:
@@ -738,12 +765,22 @@ class Event(Piece):
             and isinstance(t.get("name"), str)
         ]
         online = ""
-        for loc in _as_list(obj.get("location")):
-            if isinstance(loc, dict) and loc.get("type") == "VirtualLocation":
-                url = loc.get("url")
-                if _is_http_url(url) and len(url) <= 1000:
-                    online = url
-                    break
+        # a VirtualLocation, else the Link that Mobilizon names Website
+        links = [
+            loc.get("url")
+            for loc in _as_list(obj.get("location"))
+            if isinstance(loc, dict) and loc.get("type") == "VirtualLocation"
+        ] + [
+            a.get("href") or a.get("url")
+            for a in _as_list(obj.get("attachment"))
+            if isinstance(a, dict)
+            and a.get("type") == "Link"
+            and a.get("name") == "Website"
+        ]
+        for url in links:
+            if _is_http_url(url) and len(url) <= 1000:
+                online = url
+                break
         return {
             "title": (_first_str(obj.get("name")) or "")[:500],
             "body": body,

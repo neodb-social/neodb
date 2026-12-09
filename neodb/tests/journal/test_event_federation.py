@@ -78,7 +78,10 @@ class TestEventFederation:
         assert obj["timezone"] == "America/New_York"
         assert obj["eventStatus"] == "EventScheduled"
         assert obj["ical:status"] == "CONFIRMED"
-        assert obj["joinMode"] == "none"
+        # no Join: Mobilizon links to the event page instead
+        assert obj["joinMode"] == "external"
+        assert obj["externalParticipationUrl"] == event.absolute_url
+        assert obj["published"].endswith("Z") and obj["updated"].endswith("Z")
         assert "displayEndTime" not in obj
         assert "isAllDayEvent" not in obj
         assert obj["location"] == {
@@ -96,10 +99,10 @@ class TestEventFederation:
             },
             "alsoKnownAs": ["https://www.openstreetmap.org/node/1"],
         }
-        assert obj["tag"] == [
-            {"type": "Hashtag", "name": "#books"},
-            self.book.ap_object_ref,
-        ]
+        # Gancio drops an Event with a tag other than a Mention or Hashtag
+        assert obj["tag"] == [{"type": "Hashtag", "name": "#books"}]
+        assert obj["relatedItem"] == self.book.absolute_url
+        assert "attachment" not in obj and "isOnline" not in obj
         assert obj["content"].strip() == "<p>We read <em>A book</em>.</p>"
         assert obj["contentMap"] == {"en": obj["content"]}
         # what Mastodon shows of an Event: the name, the summary, the link
@@ -119,24 +122,34 @@ class TestEventFederation:
             address="12 Main St",
             online_url="https://meet.example/room",
         )
+        website = {
+            "type": "Link",
+            "href": "https://meet.example/room",
+            "mediaType": "text/html",
+            "name": "Website",
+        }
         obj = _obj(_post(event))
-        assert obj["location"] == [
-            {"type": "Place", "name": "Back room", "address": "12 Main St"},
-            {
-                "type": "VirtualLocation",
-                "name": "meet.example",
-                "url": "https://meet.example/room",
-            },
-        ]
-        online = self._event(online_url="https://meet.example/room")
-        # Mobilizon reads an online address from a list only
-        assert _obj(_post(online))["location"] == [
+        # at a place and online: the place, and the link as Mobilizon sends it
+        assert obj["location"] == {
+            "type": "Place",
+            "name": "Back room",
+            "address": "12 Main St",
+        }
+        assert obj["attachment"] == [website]
+        assert "isOnline" not in obj
+        only_address = _obj(_post(self._event(address="12 Main St")))
+        assert only_address["location"]["name"] == "12 Main St"
+        online = _obj(_post(self._event(online_url="https://meet.example/room")))
+        # Mobilizon reads a VirtualLocation from a list only
+        assert online["location"] == [
             {
                 "type": "VirtualLocation",
                 "name": "meet.example",
                 "url": "https://meet.example/room",
             }
         ]
+        assert online["isOnline"] is True
+        assert online["attachment"] == [website]
 
     def test_no_end_and_all_day(self):
         obj = _obj(_post(self._event()))

@@ -1711,9 +1711,11 @@ class Post(StatorModel):
                     "type": "Hashtag",
                 }
             )
-        # Emoji
-        for emoji in self.emojis.all():
-            value["tag"].append(emoji.to_ap_tag())
+        # Emoji; not on an Event, which Gancio drops for a tag other than
+        # a Mention or a Hashtag
+        if self.type != Post.Types.event:
+            for emoji in self.emojis.all():
+                value["tag"].append(emoji.to_ap_tag())
         # Attachments
         for attachment in self.attachments.all():
             value["attachment"].append(attachment.to_ap())

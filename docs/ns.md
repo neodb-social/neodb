@@ -47,7 +47,7 @@ A reading note has the ActivityStreams type `Note`, with `withRegardTo` and
 |---|---|
 | `relatedWith`{#relatedWith} | On a `Note` or `Article` post: the NeoDB objects that the post carries, for example a `Status`, a `Comment` and a `Rating` for the same item. Always a set. |
 | `withRegardTo`{#withRegardTo} | The IRI of the catalog item that the object is about. |
-| `relatedItem`{#relatedItem} | On a `Checkin`: the IRI of the catalog item that the user saw at the place, for example a performance or an exhibition. |
+| `relatedItem`{#relatedItem} | On a `Checkin`: the IRI of the catalog item that the user saw at the place, for example a performance or an exhibition. On an `Event`: the IRI of the catalog item that the event is about, for example the book of a book club meeting. |
 | `status`{#status} | On a `Status`: `wishlist`, `progress`, `complete` or `dropped`. |
 | `value`{#value} | On a `Rating`: the grade, an integer from 1 to 10. On a `progress` object: the position, as a string. |
 | `best`{#best} | On a `Rating`: the highest grade, always 10. |

@@ -762,6 +762,24 @@ def _has_events(value) -> bool:
     return False
 
 
+# compaction turns a list of one into its value; Gancio drops an Event whose
+# to, cc, tag or attachment is not a list
+_EVENT_LIST_FIELDS = ("to", "cc", "tag", "attachment")
+
+
+def _list_event_fields(value) -> None:
+    if isinstance(value, dict):
+        if value.get("type") == "Event":
+            for key in _EVENT_LIST_FIELDS:
+                if key in value and not isinstance(value[key], list):
+                    value[key] = [value[key]]
+        for v in value.values():
+            _list_event_fields(v)
+    elif isinstance(value, list):
+        for v in value:
+            _list_event_fields(v)
+
+
 def canonicalise(
     json_data: dict,
     include_security: bool = False,
@@ -802,12 +820,15 @@ def canonicalise(
 
     json_data["@context"] = context
 
+    has_events = outbound and _has_events(json_data)
     j = jsonld.compact(
         jsonld.expand(json_data),
         copy.deepcopy(TRUSTED_INBOUND_CONTEXT) if trusted else context,
     )
     if not outbound:
         return j
+    if has_events:
+        _list_event_fields(j)
 
     # patch outbound json to make it compatible with various implementations
     def _patch(v):

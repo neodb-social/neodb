@@ -71,7 +71,8 @@ class TestEventInbound:
                 "id": self.place.absolute_url,
                 "name": "Somewhere else",
             },
-            tag=[{"type": "Hashtag", "name": "#books"}, self.book.ap_object_ref],
+            tag=[{"type": "Hashtag", "name": "#books"}],
+            relatedItem=self.book.absolute_url,
             isAllDayEvent=False,
         )
         post = self._fetch(obj)
@@ -119,18 +120,33 @@ class TestEventInbound:
         post_deleted(post.pk, False, obj)
         assert not Event.objects.filter(pk=event.pk).exists()
 
-    def test_osm_url_in_also_known_as(self):
-        # the shape NeoDB sends; Mobilizon and Gancio send no OSM URL, so
-        # their places do not match
+    def test_osm_url_of_a_place(self):
+        # an OpenStreetMap URL counts in id or url only
+        aka = self._obj(
+            location={
+                "type": "Place",
+                "id": "https://unknown.example/address/3f2a",
+                "name": "Cafe",
+                "alsoKnownAs": ["https://www.openstreetmap.org/node/1"],
+            }
+        )
+        self._fetch(aka)
+        assert not Event.objects.exists()
         obj = self._obj(
-            location=[
+            location={
+                "type": "Place",
+                "id": "https://unknown.example/address/3f2a",
+                "url": "https://www.openstreetmap.org/node/1",
+                "name": "Cafe",
+            },
+            # the online link of an event at a place, as Mobilizon sends it
+            attachment=[
                 {
-                    "type": "Place",
-                    "id": "https://unknown.example/address/3f2a",
-                    "name": "Cafe",
-                    "alsoKnownAs": ["https://www.openstreetmap.org/node/1"],
-                },
-                {"type": "VirtualLocation", "url": "https://meet.example/room"},
+                    "type": "Link",
+                    "href": "https://meet.example/room",
+                    "mediaType": "text/html",
+                    "name": "Website",
+                }
             ],
             **{"ical:status": "TENTATIVE"},
             isAllDayEvent=True,
@@ -144,6 +160,41 @@ class TestEventInbound:
         assert event.status == EventStatus.TENTATIVE
         assert event.all_day
         assert event.end_time == datetime(2026, 12, 26, 5, 0, tzinfo=UTC)
+
+    def test_gancio_event_does_not_attach_to_a_place(self):
+        # the shape of a Gancio event: its place id and url are its own pages
+        obj = self._obj(
+            id="https://agenda.example/federation/m/7",
+            location=[
+                {"type": "VirtualLocation", "url": "https://tickets.example/7"},
+                {
+                    "id": "https://agenda.example/federation/p/3",
+                    "type": "Place",
+                    "name": "Hall 9",
+                    "address": "9 Quay Road\n 10115, Berlin",
+                    "url": "https://agenda.example/place/3/Hall%209",
+                },
+            ],
+            attachment=[
+                {
+                    "type": "Link",
+                    "mediaType": "text/html",
+                    "name": "https://tickets.example/7",
+                    "href": "https://tickets.example/7",
+                }
+            ],
+            eventStatus="EventScheduled",
+            displayEndTime=True,
+            published="2026-11-01T10:00:00.124Z",
+        )
+        with patch("catalog.models.Item.get_by_ap_object") as fetch:
+            post = self._fetch(obj)
+        fetch.assert_not_called()
+        assert not Event.objects.exists()
+        details = post.converted_details
+        assert details is not None
+        assert details["venue"] == "Hall 9"
+        assert details["online_url"] == "https://tickets.example/7"
 
     def test_no_mirror_without_a_known_place(self):
         with patch("catalog.models.Item.get_by_ap_object") as fetch:
