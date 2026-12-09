@@ -8,7 +8,7 @@ from django.utils import timezone
 
 from journal.models import Event
 from journal.models.event import INVITEE_LIMIT
-from takahe.models import Post, PostInteraction, TimelineEvent
+from takahe.models import InboxMessage, Post, PostInteraction, TimelineEvent
 from takahe.utils import Takahe
 from tests.journal.test_shelf_federation import _make_remote_identity
 from users.models import APIdentity, User
@@ -114,6 +114,75 @@ class TestEventInvite:
         ).exists()
         r = client.post(event.edit_url, self._form(invitees=""))
         assert _mentions(Event.objects.get(pk=event.pk)) == set()
+
+    def test_removed_invitee_loses_followers_only_event(self) -> None:
+        Takahe.follow(self.other.identity.pk, self.organizer.identity.pk, True)
+        event = self._event(
+            visibility=1,
+            invitees=[self.guest.identity, self.other.identity, self.remote],
+        )
+        post_id = event.latest_post_id
+        for user in (self.guest, self.other):
+            for kind in ("post", "mentioned"):
+                TimelineEvent.objects.create(
+                    identity_id=user.identity.pk,
+                    type=kind,
+                    subject_post_id=post_id,
+                    subject_identity_id=self.organizer.identity.pk,
+                )
+        InboxMessage.objects.all().delete()
+        event = Event.update_local_event(
+            self.organizer.identity,
+            title="Book club",
+            start_time=event.start_time,
+            timezone="America/New_York",
+            event=event,
+            visibility=1,
+            invitees=[],
+        )
+        assert event.latest_post_id == post_id
+        # the follower keeps the post, the other loses it and the invitation
+        kinds = set(
+            TimelineEvent.objects.filter(subject_post_id=post_id)
+            .exclude(identity_id=self.organizer.identity.pk)
+            .values_list("identity_id", "type")
+        )
+        assert kinds == {(self.other.identity.pk, "post")}
+        # takahe is told, and takes it from the peer
+        (message,) = InboxMessage.objects.all()
+        assert message.message["object"] == {
+            "type": "EventInvitees",
+            "object": post_id,
+            "removed": sorted(
+                [self.guest.identity.pk, self.other.identity.pk, self.remote.pk]
+            ),
+            "added": [],
+        }
+
+    def test_added_invitee_is_told_to_takahe(self) -> None:
+        event = self._event(invitees=[self.guest.identity])
+        InboxMessage.objects.all().delete()
+        Event.update_local_event(
+            self.organizer.identity,
+            title="Book club",
+            start_time=event.start_time,
+            timezone="America/New_York",
+            event=event,
+            invitees=[self.guest.identity, self.remote],
+        )
+        (message,) = InboxMessage.objects.all()
+        assert message.message["object"]["added"] == [self.remote.pk]
+        assert message.message["object"]["removed"] == []
+        # an edit that changes no one tells nothing
+        InboxMessage.objects.all().delete()
+        Event.update_local_event(
+            self.organizer.identity,
+            title="Book club, again",
+            start_time=event.start_time,
+            timezone="America/New_York",
+            event=event,
+        )
+        assert not InboxMessage.objects.exists()
 
     def test_body_mention_stays_with_invitees(self) -> None:
         event = self._event(body="Hello @invoth", invitees=[self.guest.identity])

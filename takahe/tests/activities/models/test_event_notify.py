@@ -17,7 +17,7 @@ from activities.models import (
     PostInteractionStates,
     TimelineEvent,
 )
-from core.event_time import event_changes
+from core.event_time import event_changes, merge_event_changes
 from users.models import Block, Follow, FollowStates, Identity, InboxMessage
 from users.models.inbox_message import InboxMessageStates
 
@@ -116,7 +116,9 @@ def _set(identity: Identity, post: Post, value: str | None) -> PostInteraction:
 
 
 def _notes(identity: Identity, kind: str) -> list[TimelineEvent]:
-    return list(TimelineEvent.objects.filter(identity=identity, type=kind))
+    return list(
+        TimelineEvent.objects.filter(identity=identity, type=kind, dismissed=False)
+    )
 
 
 @pytest.mark.django_db
@@ -202,11 +204,11 @@ def test_organizer_told_of_answers_once(
     _set(other_identity, post, "maybe")
     _set(other_identity, post, "going")
     assert [n.pk for n in _notes(identity, "rsvp")] == [note.pk]
-    # not going, and taken back, tell nothing
+    # not going, and taken back, hide it
     _set(other_identity, post, "declined")
     assert not _notes(identity, "rsvp")
     _set(other_identity, post, "maybe")
-    assert len(_notes(identity, "rsvp")) == 1
+    assert [n.pk for n in _notes(identity, "rsvp")] == [note.pk]
     _set(other_identity, post, None)
     assert not _notes(identity, "rsvp")
     # an answer of a peer, and its Leave
@@ -230,6 +232,193 @@ def test_organizer_told_of_answers_once(
         }
     )
     assert not _notes(identity, "rsvp")
+
+
+@pytest.mark.django_db
+def test_leave_and_join_do_not_add_unread(
+    identity: Identity, other_identity: Identity, config_system: Any
+) -> None:
+    post = _local_event(identity)
+    _set(other_identity, post, "going")
+    [note] = _notes(identity, "rsvp")
+    TimelineEvent.objects.filter(pk=note.pk).update(seen=True)
+    for _ in range(3):
+        _set(other_identity, post, None)
+        assert not _notes(identity, "rsvp")
+        _set(other_identity, post, "going")
+        [again] = _notes(identity, "rsvp")
+        assert again.pk == note.pk and again.seen
+    # another answer than the one seen is news, and newest
+    _set(other_identity, post, "maybe")
+    [changed] = _notes(identity, "rsvp")
+    assert changed.pk == note.pk and not changed.seen
+    assert changed.metadata == {"value": "maybe"}
+    assert changed.created > note.created
+
+
+@pytest.mark.django_db
+def test_merge_event_changes() -> None:
+    assert merge_event_changes(None, ["time"]) == ["time"]
+    assert merge_event_changes(["place"], ["time"]) == ["time", "place"]
+    assert merge_event_changes(["cancelled", "time"], ["uncancelled"]) == [
+        "uncancelled",
+        "time",
+    ]
+    assert merge_event_changes(["bogus", "online"], ["bogus"]) == ["online"]
+
+
+def _followers_event(
+    identity: Identity, mentions: list[Identity], visibility: int = 2
+) -> Post:
+    post = _local_event(identity, visibility=visibility, mentions=mentions)
+    for target in mentions:
+        if target.local:
+            for kind in (TimelineEvent.Types.post, TimelineEvent.Types.mentioned):
+                TimelineEvent.objects.create(
+                    identity=target,
+                    type=kind,
+                    subject_post=post,
+                    subject_identity=identity,
+                )
+    return post
+
+
+@pytest.mark.django_db
+def test_removed_invitees_lose_a_followers_only_event(
+    identity: Identity,
+    other_identity: Identity,
+    remote_identity: Identity,
+    config_system: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    post = _followers_event(identity, [other_identity, remote_identity])
+    pending = FanOut.objects.create(
+        identity=other_identity, type=FanOut.Types.post, subject_post=post
+    )
+    post.mentions.clear()
+    InboxMessage.create_internal(
+        {
+            "type": "EventInvitees",
+            "object": post.pk,
+            "removed": [other_identity.pk, remote_identity.pk],
+            "added": [],
+        }
+    )
+    message = InboxMessage.objects.latest("pk")
+    assert str(InboxMessageStates.handle_received(message)) == "processed"
+    # the delivery not sent yet is dropped, the timeline rows go
+    pending.refresh_from_db()
+    assert pending.state == "skipped"
+    assert not TimelineEvent.objects.filter(subject_post=post, identity=other_identity)
+    # the peer gets a Delete of a bare Tombstone
+    [fan_out] = FanOut.objects.filter(subject_post=post, type="post_deleted")
+    assert fan_out.identity == remote_identity
+    document = fan_out.subject_document
+    assert document["type"] == "Delete"
+    assert document["object"] == {"id": post.object_uri, "type": "Tombstone"}
+    assert "#uninvite-" in document["id"]
+    sent: list[dict] = []
+    monkeypatch.setattr(
+        Identity,
+        "signed_request",
+        lambda self, method, uri, body=None: sent.append(body),
+    )
+    FanOutStates.handle_new(fan_out)
+    assert sent == [document]
+
+
+@pytest.mark.django_db
+def test_removed_invitee_who_follows_keeps_the_event(
+    identity: Identity,
+    other_identity: Identity,
+    remote_identity: Identity,
+    config_system: Any,
+) -> None:
+    Follow.objects.create(
+        source=other_identity, target=identity, state=FollowStates.accepted
+    )
+    Follow.objects.create(
+        source=remote_identity, target=identity, state=FollowStates.accepted
+    )
+    post = _followers_event(identity, [other_identity, remote_identity])
+    post.mentions.clear()
+    Post.handle_event_invitees(
+        {"object": post.pk, "removed": [other_identity.pk, remote_identity.pk]}
+    )
+    assert TimelineEvent.objects.filter(
+        subject_post=post, identity=other_identity, type="post"
+    ).exists()
+    assert not FanOut.objects.filter(subject_post=post, type="post_deleted").exists()
+
+
+@pytest.mark.django_db
+def test_removed_invitee_on_a_reached_inbox_or_public_event_gets_nothing(
+    identity: Identity,
+    remote_identity: Identity,
+    config_system: Any,
+) -> None:
+    neighbour = Identity.objects.create(
+        actor_uri="https://remote.test/test-actor-2/",
+        inbox_uri="https://remote.test/@test2/inbox/",
+        shared_inbox_uri="https://remote.test/inbox/",
+        username="test2",
+        domain=remote_identity.domain,
+        local=False,
+    )
+    Identity.objects.filter(pk=remote_identity.pk).update(
+        shared_inbox_uri="https://remote.test/inbox/"
+    )
+    Follow.objects.create(
+        source=neighbour, target=identity, state=FollowStates.accepted
+    )
+    post = _followers_event(identity, [remote_identity])
+    post.mentions.clear()
+    Post.handle_event_invitees({"object": post.pk, "removed": [remote_identity.pk]})
+    assert not FanOut.objects.filter(subject_post=post, type="post_deleted").exists()
+    public = _followers_event(identity, [remote_identity], visibility=0)
+    public.mentions.clear()
+    Post.handle_event_invitees({"object": public.pk, "removed": [remote_identity.pk]})
+    assert not FanOut.objects.filter(subject_post=public, type="post_deleted")
+
+
+@pytest.mark.django_db
+def test_added_invitee_of_a_peer_gets_a_create(
+    identity: Identity,
+    other_identity: Identity,
+    remote_identity: Identity,
+    config_system: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    neighbour = Identity.objects.create(
+        actor_uri="https://remote.test/test-actor-2/",
+        inbox_uri="https://remote.test/@test2/inbox/",
+        username="test2",
+        domain=remote_identity.domain,
+        local=False,
+    )
+    for i in (remote_identity, neighbour):
+        Identity.objects.filter(pk=i.pk).update(
+            shared_inbox_uri="https://remote.test/inbox/"
+        )
+    post = _local_event(identity, mentions=[remote_identity, neighbour, other_identity])
+    Post.handle_event_invitees(
+        {
+            "object": post.pk,
+            "added": [remote_identity.pk, neighbour.pk, other_identity.pk],
+        }
+    )
+    # one for each inbox, and none for a member here
+    [create] = FanOut.objects.filter(subject_post=post, type="post")
+    assert create.identity in (remote_identity, neighbour)
+    sent: list[dict] = []
+    monkeypatch.setattr(
+        Identity,
+        "signed_request",
+        lambda self, method, uri, body=None: sent.append(body),
+    )
+    FanOutStates.handle_new(create)
+    assert sent[0]["type"] == "Create"
+    assert sent[0]["object"]["id"] == post.object_uri
 
 
 @pytest.mark.django_db
@@ -306,17 +495,27 @@ def test_update_of_a_peer_event_tells_what_changed(
         location={"type": "Place", "name": "Big hall"},
         eventStatus="EventCancelled",
     )
-    notes = sorted(_notes(identity, "event_updated"), key=lambda n: n.pk)
-    assert [n.metadata["changes"] for n in notes] == [
-        ["time"],
-        ["place"],
-        ["cancelled"],
-    ]
-    assert all(n.subject_identity == remote_identity for n in notes)
+    # one notification not seen yet tells all of them
+    [note] = _notes(identity, "event_updated")
+    assert note.metadata["changes"] == ["cancelled", "time", "place"]
+    assert note.subject_identity == remote_identity
     assert not _notes(other_identity, "event_updated")
     # a late copy of an older version changes nothing
     _update(remote_identity, 2, startTime="2030-06-02T20:00:00+02:00")
-    assert len(_notes(identity, "event_updated")) == 3
+    assert len(_notes(identity, "event_updated")) == 1
+    # once seen, a later change makes a new one
+    TimelineEvent.objects.filter(pk=note.pk).update(seen=True)
+    _update(
+        remote_identity,
+        6,
+        startTime="2030-06-01T20:00:00+02:00",
+        location={"type": "Place", "name": "Big hall"},
+    )
+    notes = sorted(_notes(identity, "event_updated"), key=lambda n: n.pk)
+    assert [n.metadata["changes"] for n in notes] == [
+        ["cancelled", "time", "place"],
+        ["uncancelled"],
+    ]
 
 
 @pytest.mark.django_db

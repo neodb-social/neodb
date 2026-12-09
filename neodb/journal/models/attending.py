@@ -26,6 +26,24 @@ EVENTS_READ = 1000
 _DELETED = ("deleted", "deleted_fanned_out")
 
 
+def live_posts_of(piece_ids: list[int]) -> dict[int, int]:
+    """The post of each event piece: its latest, when that is not deleted. A
+    post replaced by a change of visibility is deleted, and purged later."""
+    post_of: dict[int, int] = {}
+    for piece_id, post_id in (
+        PiecePost.objects.filter(piece_id__in=piece_ids)
+        .order_by("pk")
+        .values_list("piece_id", "post_id")
+    ):
+        post_of[piece_id] = post_id
+    live = set(
+        Post.objects.filter(pk__in=list(post_of.values()))
+        .exclude(state__in=_DELETED)
+        .values_list("pk", flat=True)
+    )
+    return {piece: post for piece, post in post_of.items() if post in live}
+
+
 @dataclass(frozen=True)
 class EventEntry:
     post_id: int
@@ -49,21 +67,10 @@ def event_entries(
             :EVENTS_READ
         ]
     )
-    post_of: dict[int, int] = {}
-    for piece_id, post_id in (
-        PiecePost.objects.filter(piece_id__in=[e.pk for e in organized])
-        .order_by("pk")
-        .values_list("piece_id", "post_id")
-    ):
-        post_of[piece_id] = post_id
-    live = set(
-        Post.objects.filter(pk__in=list(post_of.values()))
-        .exclude(state__in=_DELETED)
-        .values_list("pk", flat=True)
-    )
+    post_of = live_posts_of([e.pk for e in organized])
     for event in organized:
         post_id = post_of.get(event.pk)
-        if post_id is not None and post_id in live:
+        if post_id is not None:
             entries[post_id] = EventEntry(
                 post_id, event.start_time, event.ends_at, None
             )

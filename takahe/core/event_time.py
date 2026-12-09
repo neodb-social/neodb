@@ -272,6 +272,17 @@ def _times(obj: dict[str, Any]) -> tuple[Any, ...] | None:
 EVENT_CHANGES = ("cancelled", "uncancelled", "time", "place", "online")
 
 
+def merge_event_changes(old: Any, new: list[str]) -> list[str]:
+    """The changes that one notification not seen yet tells, with those of a
+    later version of the event added; of "cancelled" and "uncancelled", only
+    the later one."""
+    kept = [c for c in old if c in EVENT_CHANGES] if isinstance(old, list) else []
+    if {"cancelled", "uncancelled"} & set(new):
+        kept = [c for c in kept if c not in ("cancelled", "uncancelled")]
+    merged = set(kept) | {c for c in new if c in EVENT_CHANGES}
+    return [c for c in EVENT_CHANGES if c in merged]
+
+
 def event_changes(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
     """What changed between two versions of an AS Event that those going to
     it need to know: "cancelled" or "uncancelled", "time" (start, shown end

@@ -1804,7 +1804,20 @@ class Post(models.Model):
                 reply_to = self.in_reply_to_post()
                 if reply_to:
                     mentioned.add(reply_to.author)
+                before = set(self.mentions.values_list("pk", flat=True))
                 self.mentions.set(mentioned)
+                after = {m.pk for m in mentioned}
+                if (post_type or self.type) == self.Types.event and before != after:
+                    # takahe takes the event from those no longer invited and
+                    # sends it to peers newly invited
+                    InboxMessage.create_internal(
+                        {
+                            "type": "EventInvitees",
+                            "object": self.pk,
+                            "removed": sorted(before - after),
+                            "added": sorted(after - before),
+                        }
+                    )
             self.emojis.set(Emoji.emojis_from_content(content, None))
             if attachments is not None:
                 self.attachments.set(attachments or [])  # type: ignore

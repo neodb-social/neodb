@@ -17,4 +17,8 @@ class Migration(migrations.Migration):
                 blank=True, related_name="event_invitations", to="users.apidentity"
             ),
         ),
+        migrations.AddIndex(
+            model_name="event",
+            index=models.Index(fields=["start_time"], name="event_start_time_idx"),
+        ),
     ]

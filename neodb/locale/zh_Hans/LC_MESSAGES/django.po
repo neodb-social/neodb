@@ -13419,8 +13419,8 @@ msgid "Reset the link? The old one stops working."
 msgstr "确定重置链接吗？旧链接将失效。"
 
 #: journal/forms.py:330
-msgid "The event is sent to them and they are notified, unless the event is private"
-msgstr "活动会发送给他们并通知他们，私密活动除外"
+msgid "The event is sent to them and they are notified, unless the event is private. Anyone who gets the event can see who is invited."
+msgstr "活动会发送给他们并通知他们，私密活动除外。收到活动的人都能看到受邀者。"
 
 #: social/views.py:56
 msgid "The online link changed."

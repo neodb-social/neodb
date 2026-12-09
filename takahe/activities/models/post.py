@@ -1841,6 +1841,20 @@ class Post(StatorModel):
             )
         return document
 
+    def to_uninvite_ap(self) -> dict:
+        """
+        The Delete that takes a local event from a person no longer invited
+        to it: of a bare Tombstone, with an id of its own each time.
+        """
+        return canonicalise(
+            {
+                "type": "Delete",
+                "id": f"{self.object_uri}#uninvite-{Snowflake.generate_post()}",
+                "actor": self.author.actor_uri,
+                "object": {"id": self.object_uri, "type": "Tombstone"},
+            }
+        )
+
     def to_fan_out_ap(self, type_: str) -> dict | None:
         """
         Returns the canonicalised AP document for delivering this post to a
@@ -3019,6 +3033,95 @@ class Post(StatorModel):
                 )
             except Exception as e:
                 logger.warning("Error sending quote Reject: %s", e)
+
+    @classmethod
+    def handle_event_invitees(cls, data: dict) -> None:
+        """
+        Handles the internal message NeoDB sends when an edit changes whom a
+        local event mentions, its invitations. ``removed`` and ``added`` are
+        identity ids; one removed whom the event still mentions is skipped.
+
+        A removed person loses a followers-only event: deliveries not sent
+        yet are dropped, and here it leaves their timeline unless they follow
+        the organizer. A peer gets a Delete of a bare Tombstone, unless the
+        event still reaches their inbox, as a shared inbox, where a Delete
+        would take it from every person there. A public, unlisted or local
+        event reaches them anyway, so nothing is done for it.
+
+        A peer that the edit adds gets a Create, one for each inbox: the
+        Update of the edit alone does not show them an event they never had.
+        """
+        from .timeline_event import TimelineEvent
+
+        post = (
+            cls.objects.filter(pk=data.get("object"), local=True, type=cls.Types.event)
+            .exclude(state__in=[PostStates.deleted, PostStates.deleted_fanned_out])
+            .select_related("author")
+            .first()
+        )
+        if post is None:
+            return
+        mentioned = set(post.mentions.values_list("pk", flat=True))
+        removed = {pk for pk in data.get("removed") or [] if pk not in mentioned}
+        added = {pk for pk in data.get("added") or [] if pk in mentioned}
+        if post.visibility == cls.Visibilities.local_only:
+            return
+        if removed and post.visibility == cls.Visibilities.followers:
+            FanOut.transition_perform_queryset(
+                FanOut.objects.filter(
+                    subject_post=post,
+                    identity_id__in=removed,
+                    type__in=[FanOut.Types.post, FanOut.Types.post_edited],
+                    state=FanOutStates.new,
+                    state_locked_until__isnull=True,
+                ),
+                FanOutStates.skipped,
+            )
+            following = set(
+                post.author.inbound_follows.accepted()
+                .filter(source_id__in=removed)
+                .values_list("source_id", flat=True)
+            )
+            TimelineEvent.objects.filter(
+                subject_post=post,
+                identity_id__in=removed - following,
+                identity__local=True,
+                type__in=[TimelineEvent.Types.post, TimelineEvent.Types.mentioned],
+            ).delete()
+            targets = set(post.get_targets())
+            reached = {
+                t.shared_inbox_uri or t.inbox_uri for t in targets if not t.local
+            }
+            gone = [
+                identity
+                for identity in Identity.objects.filter(
+                    pk__in=removed - following, local=False
+                )
+                if identity not in targets
+                and (identity.shared_inbox_uri or identity.inbox_uri) not in reached
+            ]
+            sent: set[str] = set()
+            for identity in gone:
+                inbox = identity.shared_inbox_uri or identity.inbox_uri
+                if not inbox or inbox in sent:
+                    continue
+                sent.add(inbox)
+                FanOut.objects.create(
+                    identity=identity,
+                    type=FanOut.Types.post_deleted,
+                    subject_post=post,
+                    subject_document=post.to_uninvite_ap(),
+                )
+        if added:
+            sent = set()
+            for identity in Identity.objects.filter(pk__in=added, local=False):
+                inbox = identity.shared_inbox_uri or identity.inbox_uri
+                if not inbox or inbox in sent:
+                    continue
+                sent.add(inbox)
+                FanOut.objects.create(
+                    identity=identity, type=FanOut.Types.post, subject_post=post
+                )
 
     @classmethod
     def handle_fetch_internal(cls, data):

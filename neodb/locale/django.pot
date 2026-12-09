@@ -13364,7 +13364,7 @@ msgid "Reset the link? The old one stops working."
 msgstr ""
 
 #: journal/forms.py:330
-msgid "The event is sent to them and they are notified, unless the event is private"
+msgid "The event is sent to them and they are notified, unless the event is private. Anyone who gets the event can see who is invited."
 msgstr ""
 
 #: social/views.py:56

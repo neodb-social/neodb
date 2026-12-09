@@ -15,7 +15,7 @@ from common.event_time import (
 )
 from common.models import BaseJob, JobManager
 from journal.models import Event, EventStatus
-from journal.models.common import PiecePost
+from journal.models.attending import live_posts_of
 from takahe.models import Post, PostInteraction, TimelineEvent
 from takahe.utils import Takahe
 
@@ -59,9 +59,7 @@ def due_events(now: datetime) -> dict[int, datetime]:
         .exclude(status=EventStatus.CANCELLED)
         .values_list("pk", "start_time")
     )
-    for piece_id, post_id in PiecePost.objects.filter(
-        piece_id__in=list(starts)
-    ).values_list("piece_id", "post_id"):
+    for piece_id, post_id in live_posts_of(list(starts)).items():
         due[post_id] = starts[piece_id]
     going = PostInteraction.objects.filter(
         post_id=OuterRef("pk"),
@@ -137,8 +135,10 @@ def remind_events(now: datetime | None = None) -> int:
     now = now or timezone.now()
     sent = 0
     for post_id, start in due_events(now).items():
+        post = Post.objects.filter(pk=post_id).exclude(state__in=_DELETED).first()
+        if post is None:
+            continue
         try:
-            post = Post.objects.get(pk=post_id)
             members = Takahe.attendees_here(post)
         except Exception:
             logger.exception(f"unable to read the attendees of event post {post_id}")

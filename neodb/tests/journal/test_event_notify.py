@@ -129,10 +129,12 @@ class TestEventNotify:
             assert note.subject_post_id == event.latest_post_id
         for user in (self.declined, self.muting, self.organizer):
             assert not _events(user, "event_updated")
+        before = _events(self.going, "event_updated")[0].created
         event.cancel()
-        notes = _events(self.going, "event_updated")
-        assert len(notes) == 2
-        assert ["cancelled"] in [(n.metadata or {})["changes"] for n in notes]
+        # into the notification not seen yet, made newest
+        (note,) = _events(self.going, "event_updated")
+        assert note.metadata == {"changes": ["cancelled", "time", "place"]}
+        assert note.created > before
         html = _client(self.going).get(reverse("social:events")).content.decode()
         assert "changed an event you responded to" in html
         assert "It is cancelled." in html
@@ -152,12 +154,14 @@ class TestEventNotify:
             "start_time": event.start_time,
         }
         event = self._event(event=event, **same)
+        TimelineEvent.objects.filter(type="event_updated").update(seen=True)
         event = self._event(event=event, status="cancelled", **same)
         event = self._event(event=event, **same)
         changes = [
             (n.metadata or {})["changes"] for n in _events(self.going, "event_updated")
         ]
-        assert sorted(changes) == [["cancelled"], ["online"], ["uncancelled"]]
+        # of cancelled and uncancelled, an unseen one keeps only the later
+        assert sorted(changes) == [["online"], ["uncancelled"]]
 
     def test_followers_only_event_tells_only_those_who_see_it(self) -> None:
         event = self._event(visibility=1)
@@ -357,6 +361,23 @@ class TestEventReminder:
         assert not self._reminders(self.member)
         assert not self._reminders(self.other)
 
+    def test_replaced_post_is_not_read(self, caplog: pytest.LogCaptureFixture) -> None:
+        now = timezone.now()
+        start = now + timedelta(hours=2)
+        event = self._event(start)
+        old = event.latest_post_id
+        assert old
+        event = self._event(start, event=event, visibility=1)
+        new = event.latest_post_id
+        assert new and new != old
+        _answer(self.member, new, "going")
+        Takahe.follow(self.member.identity.pk, self.organizer.identity.pk, True)
+        # the old post is purged a day after it is deleted
+        Post.objects.filter(pk=old).delete()
+        assert set(due_events(now)) == {new}
+        assert remind_events(now) == 1
+        assert "unable to" not in caplog.text
+
     def test_peer_event(self) -> None:
         now = timezone.now()
         post = _peer_event(self.remote, 7)
@@ -397,6 +418,47 @@ class TestEventReminder:
         assert EventReminder.get_enabled_interval() == timedelta(minutes=15)
         monkeypatch.setattr(SiteConfig.system, "disable_cron_jobs", ["EventReminder"])
         assert EventReminder.get_enabled_interval() is None
+
+    def test_hidden_answer_notification_is_not_listed(self) -> None:
+        event = self._event(timezone.now() + timedelta(days=3))
+        row = _answer(self.member, event.latest_post_id, "going")
+        note = TimelineEvent.objects.create(
+            identity_id=self.organizer.identity.pk,
+            type="rsvp",
+            subject_post_id=event.latest_post_id,
+            subject_identity_id=self.member.identity.pk,
+            subject_post_interaction=row,
+        )
+        events = Takahe.get_events(self.organizer.identity.pk, ["rsvp"])
+        assert list(events) == [note]
+        TimelineEvent.objects.filter(pk=note.pk).update(dismissed=True)
+        assert not Takahe.get_events(self.organizer.identity.pk, ["rsvp"]).exists()
+
+    def test_visibility_change_keeps_organizer_notifications(self) -> None:
+        event = self._event(timezone.now() + timedelta(days=3))
+        old = event.latest_post_id
+        row = _answer(self.member, old, "going")
+        note = TimelineEvent.objects.create(
+            identity_id=self.organizer.identity.pk,
+            type="rsvp",
+            subject_post_id=old,
+            subject_identity_id=self.member.identity.pk,
+            subject_post_interaction=row,
+            seen=True,
+            metadata={"value": "going"},
+        )
+        created = TimelineEvent.objects.get(pk=note.pk).created
+        Takahe.follow(self.member.identity.pk, self.organizer.identity.pk, True)
+        event = self._event(event.start_time, event=event, visibility=1)
+        new = event.latest_post_id
+        assert new and new != old
+        (moved,) = TimelineEvent.objects.filter(subject_post_id=new, type="rsvp")
+        assert moved.identity_id == self.organizer.identity.pk
+        assert moved.subject_identity_id == self.member.identity.pk
+        assert moved.seen and moved.metadata == {"value": "going"}
+        assert moved.created == created
+        assert moved.subject_post_interaction
+        assert moved.subject_post_interaction.post_id == new
 
     def test_account_removal_drops_notifications(self) -> None:
         now = timezone.now()

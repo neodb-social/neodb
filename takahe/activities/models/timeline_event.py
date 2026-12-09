@@ -1,11 +1,18 @@
+from typing import TYPE_CHECKING
+
 from django.db import OperationalError, models, transaction
 from django.utils import timezone
 
 from api.models.push import PushType
 from api.streaming_events import publish, streaming_enabled
+from core.event_time import merge_event_changes
 from core.ld import format_ld_date
 from stator.exceptions import TryAgainLater
 from users.models import Block, Bookmark, Identity
+
+if TYPE_CHECKING:
+    from activities.models.post import Post
+    from activities.models.post_interaction import PostInteraction
 
 
 class TimelineEvent(models.Model):
@@ -307,13 +314,18 @@ class TimelineEvent(models.Model):
                     )
 
     @classmethod
-    def sync_rsvp(cls, interaction, active: bool) -> None:
+    def sync_rsvp(cls, interaction: "PostInteraction", active: bool) -> None:
         """
         Keeps one notification for the organizer of a local event about each
-        one going or maybe to it: made, or changed in place for a change
-        between the two, so that changes back and forth do not add more; and
-        deleted for not going and for an answer taken back. No push
-        notification is sent, as Mastodon clients do not know the type.
+        one going or maybe to it. An answer taken back or declined hides it
+        (dismissed); the answer given again shows it again, still seen when
+        it is the answer the organizer saw, so a Leave and Join over and over
+        adds nothing unread. Another answer than the one shown makes it unread
+        again, and newest. It is deleted for a block or a mute, and with the
+        post or the answerer. It lasts as long as the answer it points to: a
+        taken back answer is purged a day later, and the notification with it.
+        No push notification is sent, as Mastodon clients do not know the
+        type.
         """
         post = interaction.post
         answerer = interaction.identity
@@ -325,19 +337,19 @@ class TimelineEvent(models.Model):
             subject_post_id=post.pk,
             subject_identity_id=answerer.pk,
         )
-        wanted = (
-            active
-            and interaction.value in ("going", "maybe")
-            and post.type == "Event"
-            and post.state not in ("deleted", "deleted_fanned_out")
-            and not answerer.deleted
+        if (
+            post.type != "Event"
+            or post.state in ("deleted", "deleted_fanned_out")
+            or answerer.deleted
             # not from one the organizer blocks or mutes
-            and not Block.objects.active()
+            or Block.objects.active()
             .filter(source_id=post.author_id, target_id=answerer.pk)
             .exists()
-        )
-        if not wanted:
+        ):
             events.delete()
+            return
+        if not active or interaction.value not in ("going", "maybe"):
+            events.update(dismissed=True)
             return
         event = events.first()
         if event is None:
@@ -348,13 +360,22 @@ class TimelineEvent(models.Model):
                 subject_identity_id=answerer.pk,
                 subject_post_interaction=interaction,
                 published=interaction.published,
+                metadata={"value": interaction.value},
             )
-        elif event.subject_post_interaction_id != interaction.pk:
-            event.subject_post_interaction = interaction
-            event.save(update_fields=["subject_post_interaction"])
+            return
+        shown = (event.metadata or {}).get("value")
+        fields = ["subject_post_interaction", "dismissed"]
+        if shown != interaction.value or (event.dismissed and not event.seen):
+            event.seen = False
+            event.metadata = {**(event.metadata or {}), "value": interaction.value}
+            event.created = timezone.now()
+            fields += ["seen", "metadata", "created"]
+        event.subject_post_interaction = interaction
+        event.dismissed = False
+        event.save(update_fields=fields)
 
     @classmethod
-    def add_event_updated(cls, post, changes: list[str]) -> int:
+    def add_event_updated(cls, post: "Post", changes: list[str]) -> int:
         """
         Tells the members here going or maybe to an event of a peer what
         changed of it, one notification for each change; not those whose
@@ -397,10 +418,43 @@ class TimelineEvent(models.Model):
             ids &= mentioned
         elif post.visibility == post.Visibilities.followers and ids:
             ids &= mentioned | set(
-                post.author.inbound_follows.active()
+                post.author.inbound_follows.accepted()
                 .filter(source_id__in=ids)
                 .values_list("source_id", flat=True)
             )
+        cls.save_event_updated(post, author_id, ids, changes)
+        return len(ids)
+
+    @classmethod
+    def save_event_updated(
+        cls, post: "Post", author_id: int, ids: set[int], changes: list[str]
+    ) -> None:
+        """
+        Tells ``ids`` what changed of an event: into the notification about
+        it that one has not seen yet, made newest, else in a new one. NeoDB
+        does the same for its own events (Takahe.notify_event_updated).
+        """
+        unseen = list(
+            cls.objects.filter(
+                identity_id__in=ids,
+                type=cls.Types.event_updated,
+                subject_post=post,
+                seen=False,
+                dismissed=False,
+            )
+        )
+        now = timezone.now()
+        merged: set[int] = set()
+        for event in unseen:
+            if event.identity_id in merged:
+                continue
+            merged.add(event.identity_id)
+            old = (event.metadata or {}).get("changes")
+            event.metadata = {"changes": merge_event_changes(old, changes)}
+            event.created = now
+        cls.objects.bulk_update(
+            [e for e in unseen if e.created == now], ["metadata", "created"]
+        )
         cls.objects.bulk_create(
             [
                 cls(
@@ -408,12 +462,11 @@ class TimelineEvent(models.Model):
                     type=cls.Types.event_updated,
                     subject_post=post,
                     subject_identity_id=author_id,
-                    metadata={"changes": list(changes)},
+                    metadata={"changes": merge_event_changes([], changes)},
                 )
-                for identity_id in sorted(ids)
+                for identity_id in sorted(ids - merged)
             ]
         )
-        return len(ids)
 
     @classmethod
     def delete_follow(cls, target, source):

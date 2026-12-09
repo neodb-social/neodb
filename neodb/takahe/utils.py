@@ -19,6 +19,7 @@ from django.db import connections, transaction
 from django.utils.dateparse import parse_datetime
 from PIL import Image, ImageOps
 
+from common.event_time import merge_event_changes
 from common.models import SiteConfig
 from common.validators import is_valid_url
 
@@ -42,6 +43,9 @@ if TYPE_CHECKING:
 
 class Takahe:
     Visibilities = Post.Visibilities
+    # follows that count as accepted for who sees a followers-only post, as
+    # takahe's FollowStates.group_accepted
+    FOLLOW_ACCEPTED = ["accepting", "accepted"]
 
     @staticmethod
     def get_domain():
@@ -1253,10 +1257,28 @@ class Takahe:
         )
 
     @staticmethod
-    def carry_rsvps(post_pk: int, answers: Iterable[PostInteraction]) -> None:
+    def rsvp_notices(post_pk: int) -> dict[int, TimelineEvent]:
+        """The notifications of the organizer of an event post about the
+        answers to it, by answerer: read before the post is replaced, whose
+        deletion takes them."""
+        return {
+            event.subject_identity_id: event
+            for event in TimelineEvent.objects.filter(
+                subject_post_id=post_pk, type=TimelineEvent.Types.rsvp
+            ).order_by("pk")
+            if event.subject_identity_id
+        }
+
+    @staticmethod
+    def carry_rsvps(
+        post_pk: int,
+        answers: Iterable[PostInteraction],
+        notices: dict[int, TimelineEvent] | None = None,
+    ) -> None:
         """Gives the answers of members here again on the new post of the
         same event. Nothing is owed to a peer for them, so they are stored
-        as sent."""
+        as sent. The organizer's notifications about them (``notices``, from
+        rsvp_notices of the old post) move along, seen as they were."""
         with transaction.atomic(using="takahe"):
             post = (
                 Post.objects.select_for_update(no_key=True).filter(pk=post_pk).first()
@@ -1271,7 +1293,7 @@ class Takahe:
             for answer in answers:
                 if answer.identity_id in given:
                     continue
-                PostInteraction.objects.create(
+                carried = PostInteraction.objects.create(
                     type="rsvp",
                     identity_id=answer.identity_id,
                     post=post,
@@ -1280,6 +1302,21 @@ class Takahe:
                     published=answer.published,
                     state="fanned_out",
                 )
+                notice = (notices or {}).get(answer.identity_id)
+                if notice is None or notice.identity_id != post.author_id:
+                    continue
+                moved = TimelineEvent.objects.create(
+                    identity_id=notice.identity_id,
+                    type=TimelineEvent.Types.rsvp,
+                    subject_post=post,
+                    subject_identity_id=answer.identity_id,
+                    subject_post_interaction=carried,
+                    published=notice.published,
+                    seen=notice.seen,
+                    dismissed=notice.dismissed,
+                    metadata=notice.metadata,
+                )
+                TimelineEvent.objects.filter(pk=moved.pk).update(created=notice.created)
 
     @staticmethod
     def event_post_by_uri(uri: str, viewer_pk: int) -> Post | None:
@@ -1408,7 +1445,9 @@ class Takahe:
         elif post.visibility == Post.Visibilities.followers and ids:
             ids &= set(post.mentions.values_list("pk", flat=True)) | set(
                 Follow.objects.filter(
-                    source_id__in=ids, target_id=author_id, state="accepted"
+                    source_id__in=ids,
+                    target_id=author_id,
+                    state__in=Takahe.FOLLOW_ACCEPTED,
                 ).values_list("source_id", flat=True)
             )
         return sorted(ids)
@@ -1425,7 +1464,30 @@ class Takahe:
         )
         if post is None or not changes:
             return 0
-        ids = Takahe.attendees_here(post)
+        ids = set(Takahe.attendees_here(post))
+        # as takahe's TimelineEvent.save_event_updated: into the notification
+        # one has not seen yet, made newest, else in a new one
+        unseen = list(
+            TimelineEvent.objects.filter(
+                identity_id__in=ids,
+                type=TimelineEvent.Types.event_updated,
+                subject_post=post,
+                seen=False,
+                dismissed=False,
+            )
+        )
+        now = timezone.now()
+        merged: set[int] = set()
+        for event in unseen:
+            if event.identity_id in merged:
+                continue
+            merged.add(event.identity_id)
+            old = (event.metadata or {}).get("changes")
+            event.metadata = {"changes": merge_event_changes(old, changes)}
+            event.created = now
+        TimelineEvent.objects.bulk_update(
+            [e for e in unseen if e.created == now], ["metadata", "created"]
+        )
         TimelineEvent.objects.bulk_create(
             [
                 TimelineEvent(
@@ -1433,9 +1495,9 @@ class Takahe:
                     type=TimelineEvent.Types.event_updated,
                     subject_post=post,
                     subject_identity_id=post.author_id,
-                    metadata={"changes": list(changes)},
+                    metadata={"changes": merge_event_changes([], changes)},
                 )
-                for identity_id in ids
+                for identity_id in sorted(ids - merged)
             ]
         )
         return len(ids)
@@ -1456,11 +1518,34 @@ class Takahe:
     @staticmethod
     def remove_mentioned_events(post_pk: int, identity_pks: Iterable[int]) -> None:
         """Takes the mention of a post off the notifications of those it no
-        longer mentions, as an invitee taken off an event."""
+        longer mentions, as an invitee taken off an event; and, of a
+        followers-only post, the post off the timeline of those who do not
+        follow its author. takahe does the same again, after it drops the
+        deliveries not sent yet, which would put it back."""
+        post = Post.objects.filter(pk=post_pk).first()
+        ids = set(identity_pks) - set(
+            post.mentions.values_list("pk", flat=True) if post else []
+        )
+        if post is None or not ids:
+            return
         TimelineEvent.objects.filter(
             subject_post_id=post_pk,
             type=TimelineEvent.Types.mentioned,
-            identity_id__in=list(identity_pks),
+            identity_id__in=ids,
+        ).delete()
+        if post.visibility != Takahe.Visibilities.followers:
+            return
+        following = set(
+            Follow.objects.filter(
+                source_id__in=ids,
+                target_id=post.author_id,
+                state__in=Takahe.FOLLOW_ACCEPTED,
+            ).values_list("source_id", flat=True)
+        )
+        TimelineEvent.objects.filter(
+            subject_post_id=post_pk,
+            type=TimelineEvent.Types.post,
+            identity_id__in=ids - following,
         ).delete()
 
     @staticmethod
@@ -1830,6 +1915,8 @@ class Takahe:
             .filter(type__in=types)
             # gone with its post, which is deleted a day after its Delete
             .exclude(subject_post__state__in=["deleted", "deleted_fanned_out"])
+            # an answer taken back or declined hides its notification
+            .exclude(type="rsvp", dismissed=True)
             .order_by("-created")
         )
         if excl_self:

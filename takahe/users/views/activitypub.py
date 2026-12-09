@@ -748,7 +748,7 @@ class UpcomingEvents(FederatedView):
                     visibility=Post.Visibilities.public,
                     in_reply_to__isnull=True,
                 )
-                .order_by("-created")
+                .order_by("-id")
                 .values_list("pk", "type_data")[: self.READ]
             ):
                 obj = type_data.get("object") if isinstance(type_data, dict) else None

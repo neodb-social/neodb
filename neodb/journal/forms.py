@@ -327,7 +327,7 @@ class EventForm(forms.Form):
             attrs={"rows": 2, "placeholder": "@name @name@example.org"}
         ),
         help_text=_(
-            "The event is sent to them and they are notified, unless the event is private"
+            "The event is sent to them and they are notified, unless the event is private. Anyone who gets the event can see who is invited."
         ),
     )
     share_to_mastodon = forms.BooleanField(

@@ -433,6 +433,8 @@ class InboxMessageStates(StateGraph):
                             TimelineEvent.handle_clear_timeline(
                                 instance.message["object"]
                             )
+                        case "eventinvitees":
+                            Post.handle_event_invitees(instance.message["object"])
                         case "addfollow":
                             IdentityService.handle_internal_add_follow(
                                 instance.message["object"]

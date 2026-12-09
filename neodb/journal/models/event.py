@@ -463,6 +463,8 @@ class Event(Piece):
             models.Index(fields=["place", "start_time"], name="event_place_start_idx"),
             models.Index(fields=["remote_id"], name="event_remote_id_idx"),
             models.Index(fields=["edited_time"], name="event_edited_time_idx"),
+            # the events that start soon, for reminders
+            models.Index(fields=["start_time"], name="event_start_time_idx"),
         ]
         constraints = [
             models.CheckConstraint(
@@ -594,6 +596,7 @@ class Event(Piece):
         them."""
         old = self.latest_post if update_mode == 1 else None
         answers = Takahe.local_rsvps(old.pk) if old else []
+        notices = Takahe.rsvp_notices(old.pk) if old and answers else {}
         post = super().sync_to_timeline(update_mode)
         if old and post and post.pk != old.pk and answers:
             viewers = {
@@ -604,7 +607,7 @@ class Event(Piece):
                 if self.is_visible_to_identity(identity)
             }
             Takahe.carry_rsvps(
-                post.pk, [a for a in answers if a.identity_id in viewers]
+                post.pk, [a for a in answers if a.identity_id in viewers], notices
             )
         return post
 
@@ -1023,8 +1026,10 @@ class Event(Piece):
         No id: this is merged into the object of the post, as for an article.
         joinMode free lets peers answer with Join (Mobilizon, Bonfire) or
         Accept (Friendica); with answers off, joinMode external and the
-        event page tell them to look there instead. The tags are Hashtags
-        only, as Gancio drops an Event with another kind; the item it is
+        event page tell them to look there instead. The tags here are
+        Hashtags only, as Gancio drops an Event with another kind; but takahe
+        adds a Mention for each person the post mentions, invitees among
+        them, so an event with invitees does not reach Gancio. The item it is
         about is in relatedItem.
         """
         end, display_end = self.ap_end_time
