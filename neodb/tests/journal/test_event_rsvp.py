@@ -92,6 +92,9 @@ class TestEventRsvp:
         r = self._answer(self.other, event.latest_post_id, "going")
         assert r.status_code == 400
         # an answer given before can still be taken back
+        html = _client(self.member).get(event.url).content.decode()
+        assert 'class="activated"' in html
+        assert '{"answer": "maybe"}' not in html
         assert self._answer(self.member, event.latest_post_id, "").status_code == 200
         assert self._live(event.latest_post_id, self.member) is None
         r = _client(self.organizer).post(event.edit_url, {**form, "rsvp_enabled": "on"})

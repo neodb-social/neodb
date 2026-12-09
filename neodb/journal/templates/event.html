@@ -83,33 +83,6 @@
             {% for tag in event.normalized_tags %}<span class="tag-list"><span>{{ tag }}</span></span>{% endfor %}
           </p>
         {% endif %}
-        <footer>
-          <span class="action inline">
-            {% if event.latest_post %}
-              {% include "action_reply_piece.html" with post=event.latest_post piece=event %}
-              {% include "action_like_post.html" with post=event.latest_post %}
-              {% include "action_boost_post.html" with post=event.latest_post %}
-              {% include "action_open_post.html" with post=event.latest_post %}
-            {% endif %}
-          </span>
-          {% if request.user.is_authenticated and event.local and event.owner_id == request.user.identity.pk %}
-            <div class="event-owner-actions">
-              <a href="{{ event.edit_url }}" role="button" class="outline secondary">{% trans "Edit" %}</a>
-              {% if not event.is_cancelled %}
-                {% trans "Cancel this event? It stays visible, marked as cancelled." as cancel_prompt %}
-                <form method="post"
-                      action="{{ event.cancel_url }}"
-                      _="on submit if not confirm('{{ cancel_prompt|escapejs }}') halt the event">
-                  {% csrf_token %}
-                  <button type="submit" class="outline secondary">{% trans "Cancel event" %}</button>
-                </form>
-              {% endif %}
-              <a href="{{ event.delete_url }}?return_url={{ event.owner.url|urlencode }}"
-                 role="button"
-                 class="outline secondary">{% trans "Delete" %}</a>
-            </div>
-          {% endif %}
-        </footer>
         {% if attendees %}
           <section class="event-attendees">
             {% for group in attendees %}
@@ -138,6 +111,33 @@
             {% endfor %}
           </section>
         {% endif %}
+        <footer>
+          <span class="action inline">
+            {% if event.latest_post %}
+              {% include "action_reply_piece.html" with post=event.latest_post piece=event %}
+              {% include "action_like_post.html" with post=event.latest_post %}
+              {% include "action_boost_post.html" with post=event.latest_post %}
+              {% include "action_open_post.html" with post=event.latest_post %}
+            {% endif %}
+          </span>
+          {% if request.user.is_authenticated and event.local and event.owner_id == request.user.identity.pk %}
+            <div class="event-owner-actions">
+              <a href="{{ event.edit_url }}" role="button" class="outline secondary">{% trans "Edit" %}</a>
+              {% if not event.is_cancelled %}
+                {% trans "Cancel this event? It stays visible, marked as cancelled." as cancel_prompt %}
+                <form method="post"
+                      action="{{ event.cancel_url }}"
+                      _="on submit if not confirm('{{ cancel_prompt|escapejs }}') halt the event">
+                  {% csrf_token %}
+                  <button type="submit" class="outline secondary">{% trans "Cancel event" %}</button>
+                </form>
+              {% endif %}
+              <a href="{{ event.delete_url }}?return_url={{ event.owner.url|urlencode }}"
+                 role="button"
+                 class="outline secondary">{% trans "Delete" %}</a>
+            </div>
+          {% endif %}
+        </footer>
         {% if event.latest_post %}<div id="replies_{{ event.latest_post.pk }}"></div>{% endif %}
       </article>
     </main>

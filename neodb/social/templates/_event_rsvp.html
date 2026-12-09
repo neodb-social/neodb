@@ -17,26 +17,28 @@
         {% endif %}
       </small>
     {% endif %}
-    {% if rsvp.host %}
+    {% if rsvp.host and rsvp.open %}
       <small>{% trans "You are the host" %}</small>
     {% elif rsvp.can_answer %}
       <span class="action inline">
-        {% if rsvp.taking or rsvp.mine == "going" %}
+        {% if rsvp.open and rsvp.taking or rsvp.mine == "going" %}
           <a hx-post="{% url 'journal:post_rsvp' post.pk %}"
              {% if rsvp.mine == "going" %}class="activated" hx-vals='{"answer": ""}' title="{% trans 'Take back your answer' %}"{% else %}hx-vals='{"answer": "going"}'{% endif %}>
             <i class="fa-{% if rsvp.mine == 'going' %}solid{% else %}regular{% endif %} fa-circle-check"></i> {% trans "Going" %}
           </a>
         {% endif %}
-        {% if rsvp.taking or rsvp.mine == "maybe" %}
+        {% if rsvp.open and rsvp.taking or rsvp.mine == "maybe" %}
           <a hx-post="{% url 'journal:post_rsvp' post.pk %}"
              {% if rsvp.mine == "maybe" %}class="activated" hx-vals='{"answer": ""}' title="{% trans 'Take back your answer' %}"{% else %}hx-vals='{"answer": "maybe"}'{% endif %}>
             <i class="fa-{% if rsvp.mine == 'maybe' %}solid{% else %}regular{% endif %} fa-circle-question"></i> {% trans "Maybe" %}
           </a>
         {% endif %}
-        <a hx-post="{% url 'journal:post_rsvp' post.pk %}"
-           {% if rsvp.mine == "declined" %}class="activated" hx-vals='{"answer": ""}' title="{% trans 'Take back your answer' %}"{% else %}hx-vals='{"answer": "declined"}'{% endif %}>
-          <i class="fa-{% if rsvp.mine == 'declined' %}solid{% else %}regular{% endif %} fa-circle-xmark"></i> {% trans "Not going" %}
-        </a>
+        {% if rsvp.open or rsvp.mine == "declined" %}
+          <a hx-post="{% url 'journal:post_rsvp' post.pk %}"
+             {% if rsvp.mine == "declined" %}class="activated" hx-vals='{"answer": ""}' title="{% trans 'Take back your answer' %}"{% else %}hx-vals='{"answer": "declined"}'{% endif %}>
+            <i class="fa-{% if rsvp.mine == 'declined' %}solid{% else %}regular{% endif %} fa-circle-xmark"></i> {% trans "Not going" %}
+          </a>
+        {% endif %}
       </span>
       {% if rsvp.mine == "going" and rsvp.approval == "pending" %}
         <small>{% trans "Waiting for the organizer" %}</small>

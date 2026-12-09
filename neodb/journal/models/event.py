@@ -317,7 +317,10 @@ def rsvp_info(post: "Post", identity_pk: int | None) -> dict[str, Any] | None:
         "taking": takes_attendees(event, dj_timezone.now()),
         "host": host,
         "local": post.local,
-        "can_answer": bool(identity_pk) and taken and not host,
+        # one who answered before answers were turned off may take it back
+        "can_answer": bool(identity_pk)
+        and not host
+        and (taken or summary["mine"] is not None),
     }
     if not taken and not post.local:
         url = first_str(event.get("externalParticipationUrl"))
