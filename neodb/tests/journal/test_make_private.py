@@ -345,8 +345,8 @@ def test_a_checkin_post_makes_the_checkin_private(user):
     post.refresh_from_db()
     assert post.visibility == Takahe.Visibilities.mentioned
     assert Checkin.objects.get(pk=checkin.pk).visibility == 2
-    # the been-there mark has no post, and keeps its own visibility
-    assert Mark(user.identity, place).visibility == 0
+    # the been-there mark that this check-in made would still tell the visit
+    assert Mark(user.identity, place).visibility == 2
 
 
 def test_make_private_view(user, clients):
