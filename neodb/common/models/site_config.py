@@ -176,6 +176,8 @@ class SiteConfig(models.Model):
         bgg_api_token: str = ""
         mal_client_id: str = ""
         tvdb_api_key: str = ""
+        nominatim_url: str = "https://nominatim.openstreetmap.org"
+        photon_url: str = "https://photon.komoot.io"
 
         # API Keys - Services
         steam_api_key: str = ""
@@ -388,6 +390,10 @@ class SiteConfig(models.Model):
             "bgg_api_token": getattr(settings, "BGG_API_TOKEN", ""),
             "mal_client_id": getattr(settings, "MAL_API_CLIENT_ID", ""),
             "tvdb_api_key": getattr(settings, "TVDB_API_KEY", ""),
+            "nominatim_url": getattr(
+                settings, "NOMINATIM_URL", "https://nominatim.openstreetmap.org"
+            ),
+            "photon_url": getattr(settings, "PHOTON_URL", "https://photon.komoot.io"),
             # API Keys - Services
             "steam_api_key": getattr(settings, "STEAM_API_KEY", ""),
             "deepl_api_key": getattr(settings, "DEEPL_API_KEY", ""),

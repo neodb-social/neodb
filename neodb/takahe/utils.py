@@ -952,6 +952,55 @@ class Takahe:
     def update_post(post_pk, **kwargs):
         Post.objects.filter(pk=post_pk).update(**kwargs)
 
+    @staticmethod
+    def remove_from_post(post_pk: int, object_id: str, content_class: str) -> bool:
+        """Take one object of ``relatedWith``, the ``location``, and the HTML
+        spans of ``content_class`` out of a local post, and send the edit.
+        A post without the object is left as it is, as its location and spans
+        tell about another one. Returns whether the post changed."""
+        span = re.compile(rf'\s?<span class="{re.escape(content_class)}">.*?</span>')
+        with transaction.atomic(using="takahe"):
+            post = (
+                Post.objects.select_for_update()
+                .filter(pk=post_pk, local=True)
+                .exclude(state__in=["deleted", "deleted_fanned_out"])
+                .first()
+            )
+            if post is None:
+                return False
+            type_data = dict(post.type_data or {})
+            obj = dict(type_data.get("object") or {})
+            related = obj.get("relatedWith") or []
+            kept = [
+                o
+                for o in related
+                if not (isinstance(o, dict) and o.get("id") == object_id)
+            ]
+            if len(kept) == len(related):
+                return False
+            content = span.sub("", post.content or "")
+            obj["relatedWith"] = kept
+            obj.pop("location", None)
+            type_data["object"] = obj
+            post.type_data = type_data
+            post.content = content
+            post.edited = timezone.now()
+            fields = ["type_data", "content", "edited"]
+            # a pending retraction must still send its Delete
+            if post.state != "made_private":
+                post.state = "edited"
+                post.state_changed = timezone.now()
+                post.state_next_attempt = None
+                post.state_locked_until = None
+                fields += [
+                    "state",
+                    "state_changed",
+                    "state_next_attempt",
+                    "state_locked_until",
+                ]
+            post.save(update_fields=fields)
+        return True
+
     # the stator normally retracts within seconds; the waits double from one
     # minute up to an hour, about a day in all, in case it is down
     RETRACTION_WAIT_ATTEMPTS = 30

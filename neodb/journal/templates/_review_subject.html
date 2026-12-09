@@ -1,4 +1,4 @@
-{% load i18n thumb duration %}
+{% load i18n thumb duration user_actions %}
 <section class="review-subject" aria-label="{% trans 'Review' %}">
   <a class="review-subject-cover"
      href="{{ item.url }}"
@@ -12,5 +12,11 @@
     {% if item.year %}<small>({{ item.year }})</small>{% endif %}
     {% if item.subtitle %}<p class="review-subject-subtitle">{{ item.subtitle }}</p>{% endif %}
     {% if review.rating_grade %}<div class="review-subject-rating">{{ review.rating_grade|rating_star }}</div>{% endif %}
+    {% if show_place %}
+      {% shown_place review as visit %}
+      {% if visit %}
+        <p class="review-subject-place">{% place_phrase visit %}</p>
+      {% endif %}
+    {% endif %}
   </div>
 </section>

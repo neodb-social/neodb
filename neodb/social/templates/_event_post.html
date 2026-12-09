@@ -98,6 +98,8 @@
               {% trans "wrote a review" %}
             {% elif post.type == "Article" %}
               {% trans "wrote an article" %}
+            {% elif post.type == "Event" %}
+              {% trans "created an event" %}
             {% endif %}
           </span>
         {% endif %}
@@ -178,6 +180,8 @@
                 {% include "_article_teaser.html" with article=piece %}
               {% elif post.type == "Article" %}
                 {% include "_remote_article_teaser.html" with post=post show_full=show_full %}
+              {% elif post.type == "Event" %}
+                {% include "_event_teaser.html" %}
               {% else %}
                 {{ post.safe_content_local|default:"" }}
               {% endif %}

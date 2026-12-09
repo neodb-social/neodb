@@ -8,7 +8,7 @@ from pytest_httpx import HTTPXMock
 
 from core.ld import canonicalise
 
-from activities.models import Post
+from activities.models import Emoji, Post
 from activities.models.post_types import QuestionData
 from users.models import Identity, InboxMessage
 from users.models.inbox_message import InboxMessageStates
@@ -165,6 +165,139 @@ def test_related_with_jsonld_on_post_and_delivery(identity: Identity, config_sys
             if document is outbox:
                 received = received["orderedItems"][0]
             assert received.get("object", received)["relatedWith"] == [_RATING_AP]
+
+
+@pytest.mark.django_db
+def test_place_tag_is_activitystreams_place(identity: Identity, config_system):
+    """A place item is tagged with the AS core Place type, not a NeoDB term."""
+    place_url = "https://neodb.example.com/place/01ABC"
+    post = Post.create_local(author=identity, content="<p>Been there</p>")
+    post.type_data = {
+        "object": {
+            "tag": [{"type": "Place", "href": place_url, "name": "Le Grand Rex"}],
+            "relatedWith": [{**_STATUS_AP, "withRegardTo": place_url}],
+        }
+    }
+    as_ns = "https://www.w3.org/ns/activitystreams#"
+    wire = canonicalise(post.to_create_ap(), include_security=True)
+    tag = jsonld.expand(wire)[0][as_ns + "object"][0][as_ns + "tag"][0]
+    assert tag["@type"] == [as_ns + "Place"]
+    # one tag compacts to an object rather than a list
+    assert wire["object"]["tag"]["type"] == "Place"
+    for trusted in (False, True):
+        received = canonicalise(copy.deepcopy(wire), outbound=False, trusted=trusted)
+        tag = received["object"]["tag"]
+        assert tag["type"] == "Place"
+        assert tag["href"] == place_url
+
+
+@pytest.mark.django_db
+def test_exhibition_tag_survives_canonicalise(identity: Identity, config_system):
+    item_url = "https://neodb.example.com/exhibition/01ABC"
+    post = Post.create_local(author=identity, content="<p>Saw it</p>")
+    post.type_data = {
+        "object": {
+            "tag": [{"type": "Exhibition", "href": item_url, "name": "Matisse"}],
+            "relatedWith": [{**_STATUS_AP, "withRegardTo": item_url}],
+        }
+    }
+    ns = "https://neodb.net/ns#"
+    as_ns = "https://www.w3.org/ns/activitystreams#"
+    wire = canonicalise(post.to_create_ap(), include_security=True)
+    tag = jsonld.expand(wire)[0][as_ns + "object"][0][as_ns + "tag"][0]
+    assert tag["@type"] == [ns + "Exhibition"]
+    assert wire["object"]["tag"]["type"] == "Exhibition"
+    for trusted in (False, True):
+        received = canonicalise(copy.deepcopy(wire), outbound=False, trusted=trusted)
+        tag = received["object"]["tag"]
+        assert tag["type"] == "Exhibition"
+        assert tag["href"] == item_url
+
+
+_PLACE_URL = "https://neodb.example.com/place/01ABC"
+
+_CHECKIN_AP = {
+    "id": "https://neodb.example.com/checkin/01ABC",
+    "type": "Checkin",
+    "content": "Front row",
+    "published": "2024-01-01T00:00:00+00:00",
+    "updated": "2024-01-01T00:00:00+00:00",
+    "attributedTo": "https://remote.test/test-actor/",
+    "withRegardTo": _PLACE_URL,
+    "relatedItem": "https://neodb.example.com/performance/01ABC",
+    "href": "https://neodb.example.com/checkin/01ABC",
+}
+
+_CHECKIN_LOCATION = {
+    "type": "Place",
+    "name": "Le Grand Rex",
+    "url": _PLACE_URL,
+    "latitude": 48.8705,
+    "longitude": 2.3478,
+}
+
+
+@pytest.mark.django_db
+def test_checkin_location_and_piece_reach_the_wire(identity: Identity, config_system):
+    post = Post.create_local(author=identity, content="<p>checked in</p>")
+    post.type_data = {
+        "object": {
+            "tag": [{"type": "Place", "href": _PLACE_URL, "name": "Le Grand Rex"}],
+            "relatedWith": [_CHECKIN_AP],
+            "location": _CHECKIN_LOCATION,
+        }
+    }
+    ap = post.to_ap()
+    assert ap["location"] == _CHECKIN_LOCATION
+    assert ap["relatedWith"] == [_CHECKIN_AP]
+    ns = "https://neodb.net/ns#"
+    as_ns = "https://www.w3.org/ns/activitystreams#"
+    wire = canonicalise(post.to_create_ap(), include_security=True)
+    obj = jsonld.expand(wire)[0][as_ns + "object"][0]
+    location = obj[as_ns + "location"][0]
+    assert location["@type"] == [as_ns + "Place"]
+    assert location[as_ns + "url"] == [{"@id": _PLACE_URL}]
+    assert location[as_ns + "latitude"][0]["@value"] == 48.8705
+    checkin = obj[ns + "relatedWith"][0]
+    assert checkin["@type"] == [ns + "Checkin"]
+    assert checkin[ns + "withRegardTo"] == [{"@id": _PLACE_URL}]
+    assert checkin[ns + "relatedItem"] == [{"@id": _CHECKIN_AP["relatedItem"]}]
+    for trusted in (False, True):
+        received = canonicalise(copy.deepcopy(wire), outbound=False, trusted=trusted)
+        assert received["object"]["location"] == _CHECKIN_LOCATION
+        assert received["object"]["relatedWith"] == [_CHECKIN_AP]
+
+
+@pytest.mark.django_db
+def test_review_article_carries_checkin_and_location(identity: Identity, config_system):
+    """A review with a place posts as an Article whose relatedWith holds the
+    Review and the Checkin, with the place as its location."""
+    post = Post.create_local(author=identity, content="<p>reviewed a show</p>")
+    post.type = Post.Types.article
+    post.type_data = {
+        "object": {
+            "name": "My Review Title",
+            "tag": [_ITEM_TAG],
+            "relatedWith": [_REVIEW_AP, _CHECKIN_AP],
+            "location": _CHECKIN_LOCATION,
+        }
+    }
+    post.save()
+    ns = "https://neodb.net/ns#"
+    as_ns = "https://www.w3.org/ns/activitystreams#"
+    wire = canonicalise(post.to_create_ap(), include_security=True)
+    obj = jsonld.expand(wire)[0][as_ns + "object"][0]
+    assert obj["@type"] == [as_ns + "Article"]
+    assert [p["@type"] for p in obj[ns + "relatedWith"]] == [
+        [ns + "Review"],
+        [ns + "Checkin"],
+    ]
+    assert obj[as_ns + "location"][0][as_ns + "url"] == [{"@id": _PLACE_URL}]
+    for trusted in (False, True):
+        received = canonicalise(copy.deepcopy(wire), outbound=False, trusted=trusted)
+        assert received["object"]["type"] == "Article"
+        assert received["object"]["location"] == _CHECKIN_LOCATION
+        assert received["object"]["relatedWith"] == [_REVIEW_AP, _CHECKIN_AP]
 
 
 @pytest.mark.django_db
@@ -359,6 +492,19 @@ def test_by_ap_with_note_related_with_preserves_progress(remote_identity: Identi
     assert note["title"] == "Reading notes"
     assert note["progress"]["type"] == "chapter"
     assert note["progress"]["value"] == "5"
+
+
+@pytest.mark.django_db
+def test_by_ap_keeps_checkin_and_location(remote_identity: Identity):
+    data = _make_incoming_ap(
+        remote_identity, [_CHECKIN_AP], uri_suffix="test-post-checkin"
+    )
+    data["location"] = _CHECKIN_LOCATION
+
+    post = Post.by_ap(data=data, create=True)
+
+    assert post.type_data["object"]["relatedWith"] == [_CHECKIN_AP]
+    assert post.type_data["object"]["location"] == _CHECKIN_LOCATION
 
 
 @pytest.mark.django_db
@@ -744,3 +890,292 @@ def test_origin_copy_with_blank_node_pieces_queues_no_second_fetch(
 
     assert "edited" in Post.objects.get(object_uri=obj["id"]).content
     assert _origin_refreshes() == [obj["id"]]
+
+
+_EVENT_AP = {
+    "type": "Event",
+    "name": "Book club",
+    "summary": "Cancelled: Sat, Dec. 12, 2026 7 p.m. (EST) \u00b7 Cafe Lalo",
+    "content": "<p>We read it.</p>",
+    "source": {"content": "We read it.", "mediaType": "text/markdown"},
+    "startTime": "2026-12-12T19:00:00-05:00",
+    "endTime": "2026-12-12T23:59:59-05:00",
+    "displayEndTime": False,
+    "isAllDayEvent": False,
+    "timezone": "America/New_York",
+    "eventStatus": "EventCancelled",
+    "ical:status": "CANCELLED",
+    "joinMode": "external",
+    "externalParticipationUrl": "https://neodb.example.com/event/01ABC",
+    "isOnline": False,
+    "published": "2026-11-01T10:00:00Z",
+    "updated": "2026-11-02T10:00:00.250000Z",
+    "href": "https://neodb.example.com/event/01ABC",
+    "relatedItem": _ITEM_URL,
+    "tag": [{"type": "Hashtag", "name": "#books"}],
+    "attachment": [
+        {
+            "type": "Link",
+            "href": "https://meet.example/room",
+            "mediaType": "text/html",
+            "name": "Website",
+        }
+    ],
+    "location": [
+        {
+            "id": _PLACE_URL,
+            "type": "Place",
+            "name": "Cafe Lalo",
+            "url": _PLACE_URL,
+            "latitude": 40.78,
+            "longitude": -73.97,
+            "address": {
+                "type": "PostalAddress",
+                "streetAddress": "201 W 83rd St",
+                "addressLocality": "New York",
+                "addressCountry": "US",
+            },
+            "alsoKnownAs": "https://www.openstreetmap.org/node/1",
+        },
+        {
+            "type": "VirtualLocation",
+            "name": "meet.example",
+            "url": "https://meet.example/room",
+        },
+    ],
+}
+
+
+def _undefined_terms(expanded: object) -> set[str]:
+    """Keys and types that only the catch-all vocabulary maps."""
+    found: set[str] = set()
+
+    def walk(node: object) -> None:
+        if isinstance(node, list):
+            for item in node:
+                walk(item)
+        elif isinstance(node, dict):
+            types = node.get("@type", [])
+            for t in [types] if isinstance(types, str) else types:
+                if t.startswith("_:"):
+                    found.add(t)
+            for key, value in node.items():
+                if key.startswith("_:"):
+                    found.add(key)
+                walk(value)
+
+    walk(expanded)
+    return found
+
+
+@pytest.mark.django_db
+def test_event_terms_reach_the_wire(identity: Identity, config_system):
+    """The Event of a NeoDB member carries FEP-8a8e and Schema.org terms with
+    their IRIs, so that no key falls to the catch-all vocabulary."""
+    post = Post.create_local(author=identity, content="<p>Book club</p>")
+    post.type = Post.Types.event
+    post.type_data = {"object": _EVENT_AP}
+    post.save()
+    fep = "https://w3id.org/fep/8a8e/"
+    sc = "http://schema.org/"
+    mz = "https://mobilizon.org/ns#"
+    as_ns = "https://www.w3.org/ns/activitystreams#"
+    xsd_boolean = "http://www.w3.org/2001/XMLSchema#boolean"
+    outbox = {"type": "OrderedCollection", "orderedItems": [post.to_ap()]}
+    for document in (post.to_create_ap(), post.to_update_ap(), outbox):
+        wire = canonicalise(copy.deepcopy(document), include_security=True)
+        expanded = jsonld.expand(copy.deepcopy(wire))
+        assert _undefined_terms(expanded) == set()
+        # ActivityStreams consumers can use the JSON-LD 1.0 processor
+        assert (
+            jsonld.expand(copy.deepcopy(wire), {"processingMode": "json-ld-1.0"})
+            == expanded
+        )
+        if document is outbox:
+            obj = expanded[0][as_ns + "items"][0]["@list"][0]
+        else:
+            obj = expanded[0][as_ns + "object"][0]
+        assert obj["@type"] == [as_ns + "Event"]
+        assert obj[fep + "timezone"] == [{"@value": "America/New_York"}]
+        assert obj[fep + "eventStatus"] == [{"@id": fep + "EventCancelled"}]
+        # as Mobilizon defines them
+        assert obj[mz + "joinMode"] == [
+            {"@value": "external", "@type": mz + "joinModeType"}
+        ]
+        assert obj[mz + "externalParticipationUrl"] == [
+            {"@value": _EVENT_AP["href"], "@type": "http://schema.org#URL"}
+        ]
+        assert obj[mz + "isOnline"] == [
+            {"@value": False, "@type": "http://schema.org#Boolean"}
+        ]
+        assert obj["https://neodb.net/ns#relatedItem"] == [{"@id": _ITEM_URL}]
+        assert obj[fep + "displayEndTime"] == [{"@value": False, "@type": xsd_boolean}]
+        assert obj["http://www.w3.org/2002/12/cal/ical#status"] == [
+            {"@value": "CANCELLED"}
+        ]
+        place, online = obj[as_ns + "location"]
+        assert place["@id"] == _PLACE_URL
+        address = place[sc + "address"][0]
+        assert address["@type"] == [sc + "PostalAddress"]
+        assert address[sc + "streetAddress"] == [{"@value": "201 W 83rd St"}]
+        assert online["@type"] == [sc + "VirtualLocation"]
+        assert online[as_ns + "url"] == [{"@id": "https://meet.example/room"}]
+        for trusted in (False, True):
+            received = canonicalise(
+                copy.deepcopy(wire), outbound=False, trusted=trusted
+            )
+            if document is outbox:
+                received = received["orderedItems"][0]
+            event = received.get("object", received)
+            for key in (
+                "timezone",
+                "eventStatus",
+                "ical:status",
+                "joinMode",
+                "externalParticipationUrl",
+                "isOnline",
+                "relatedItem",
+                "displayEndTime",
+                "startTime",
+                "endTime",
+            ):
+                assert event[key] == _EVENT_AP[key], (trusted, key)
+            assert event["location"] == _EVENT_AP["location"], trusted
+
+
+_GANCIO_EVENT_STATUSES = {
+    "EventCancelled",
+    "EventScheduled",
+    "EventTentative",
+    "EventMovedOnline",
+    "EventPostponed",
+    "EventRescheduled",
+}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("visibility", [0, 2])
+def test_event_wire_meets_gancio_schema(identity: Identity, config_system, visibility):
+    """Gancio drops a whole Event when its to, cc, tag or attachment is not a
+    list, a tag is not a Mention or Hashtag, a location has no name, a
+    status is not one of FEP-8a8e, or published and updated do not end in Z.
+    A list of one compacts to its value, so the wire keeps them lists."""
+    post = Post.create_local(
+        author=identity, content="<p>Book club</p>", visibility=visibility
+    )
+    post.type = Post.Types.event
+    post.type_data = {"object": _EVENT_AP}
+    post.save()
+    for document in (post.to_create_ap(), post.to_update_ap()):
+        event = canonicalise(copy.deepcopy(document), include_security=True)["object"]
+        for key in ("to", "cc", "tag", "attachment"):
+            if key in event:
+                assert isinstance(event[key], list), key
+        assert event["to"]
+        assert all(isinstance(v, str) for v in event["to"] + event.get("cc", []))
+        assert {t["type"] for t in event["tag"]} <= {"Mention", "Hashtag"}
+        locations = event["location"]
+        for location in locations if isinstance(locations, list) else [locations]:
+            assert location["name"]
+        assert event["eventStatus"] in _GANCIO_EVENT_STATUSES
+        assert event["published"].endswith("Z")
+        assert event["updated"].endswith("Z")
+        assert event["attachment"] == _EVENT_AP["attachment"]
+        # Mastodon shows the summary, which tells when and where; the content
+        # stays the description, as event software reads it
+        assert event["summary"] == _EVENT_AP["summary"]
+        assert event["content"] == _EVENT_AP["content"]
+
+
+@pytest.mark.django_db
+def test_event_carries_no_emoji_tag(identity: Identity, config_system):
+    """Gancio drops an Event with a tag other than a Mention or a Hashtag, so
+    an Event post leaves out the Emoji tags that a Note carries."""
+    emoji = Emoji.by_ap_tag(
+        identity.domain,
+        {
+            "icon": {
+                "type": "Image",
+                "url": "https://example.com/emoji/custom/party.png",
+                "mediaType": "image/png",
+            },
+            "id": "https://example.com/emoji/custom/party.png",
+            "name": ":party:",
+            "type": "Emoji",
+            "updated": "1970-01-01T00:00:00Z",
+        },
+        create=True,
+    )
+    post = Post.create_local(author=identity, content="<p>Book club :party:</p>")
+    post.emojis.add(emoji)
+    assert "Emoji" in {t["type"] for t in post.to_ap()["tag"]}
+    post.type = Post.Types.event
+    post.type_data = {"object": {"type": "Event", "name": "Book club"}}
+    post.hashtags = ["books"]
+    post.save()
+    tags = post.to_ap()["tag"]
+    assert {t["type"] for t in tags} == {"Hashtag"}
+    for document in (post.to_create_ap(), post.to_update_ap()):
+        event = canonicalise(copy.deepcopy(document), include_security=True)["object"]
+        assert {t["type"] for t in event["tag"]} == {"Hashtag"}
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("trusted", [None, False, True])
+def test_peer_event_is_stored_as_neodb_reads_it(
+    identity: Identity, remote_identity: Identity, config_system, monkeypatch, trusted
+):
+    """The Event of a NeoDB peer, read as delivered (plain keys) or
+    canonicalised as a relayed copy is, keeps in type_data the keys that the
+    NeoDB mirror reads: times, zone, flags, status and the place URLs."""
+    monkeypatch.setattr(
+        "django.conf.settings.NEODB_MQ",
+        type("Queue", (), {"enqueue": lambda self, *a, **kw: None})(),
+    )
+    local = Post.create_local(author=identity, content="<p>Book club</p>")
+    local.type = Post.Types.event
+    local.type_data = {"object": _EVENT_AP}
+    local.save()
+    wire = canonicalise(copy.deepcopy(local.to_create_ap()), include_security=True)
+    if trusted is not None:
+        wire = canonicalise(copy.deepcopy(wire), outbound=False, trusted=trusted)
+    obj = dict(
+        wire["object"],
+        id="https://remote.test/events/9",
+        attributedTo=remote_identity.actor_uri,
+    )
+    post = Post.by_ap(obj, create=True)
+    assert post.type == Post.Types.event
+    assert post.type_data is not None
+    stored = post.type_data["object"]
+    for key in (
+        "startTime",
+        "endTime",
+        "timezone",
+        "isAllDayEvent",
+        "displayEndTime",
+        "eventStatus",
+        "ical:status",
+        "location",
+    ):
+        assert stored[key] == _EVENT_AP[key], key
+    assert stored["location"][0]["id"] == _PLACE_URL
+    assert stored["location"][0]["alsoKnownAs"] == (
+        "https://www.openstreetmap.org/node/1"
+    )
+
+
+@pytest.mark.django_db
+def test_event_address_stays_undefined_outside_a_location(config_system):
+    """The trusted context gives address its Schema.org IRI within a location
+    only."""
+    document = {
+        "@context": ["https://www.w3.org/ns/activitystreams"],
+        "id": "https://remote.test/notes/1",
+        "type": "Note",
+        "address": "Somewhere",
+        "timezone": "Europe/Rome",
+    }
+    received = canonicalise(document, outbound=False, trusted=True)
+    assert "address" not in received
+    assert "timezone" not in received

@@ -12609,3 +12609,680 @@ msgstr "将过去的帖文设为私密"
 #: users/templates/users/data.html:98
 msgid "Posts are deleted from other servers and removed from the timelines of your followers; you can still see them. Marks, reviews, collections and notes become private too, unless they have a newer post. Copies posted to your linked accounts are not deleted. You cannot undo this: if you make something public again, it is published as a new post."
 msgstr "帖文将从其他服务器删除，并从你的关注者的时间线中移除，你自己仍可看到。标记、评论、收藏单和笔记也会设为私密，除非它们有更新的帖文。发布到关联账号的副本不会被删除。此操作不可撤销：如果再次设为公开，将作为新帖文发布。"
+
+#: journal/models/collection.py:716 journal/templatetags/collection.py:91
+#, python-format
+msgid "%(count)d place"
+msgid_plural "%(count)d places"
+msgstr[0] "%(count)d 个地点"
+
+#: catalog/templates/place.html:73
+#, python-format
+msgid "%(shown)s of %(counter)s place shown."
+msgid_plural "%(shown)s of %(counter)s places shown."
+msgstr[0] "显示了 %(counter)s 个地点中的 %(shown)s 个。"
+
+#: catalog/models/place.py:260
+msgid "A place cannot be inside itself or its own sub-places."
+msgstr "地点不能位于自身或其下属地点之内。"
+
+#: catalog/templates/_sidebar_search.html:59
+msgid "Add places"
+msgstr "添加地点"
+
+#: common/views_manage.py:1112
+msgid "Base URL of the Nominatim service that OpenStreetMap places are fetched from. The public instance allows one request per second."
+msgstr "用于获取 OpenStreetMap 地点的 Nominatim 服务基础 URL。公共实例每秒仅允许一次请求。"
+
+#: common/views_manage.py:1120
+msgid "Base URL of the Photon service used to search OpenStreetMap places. Place search is disabled when empty."
+msgstr "用于搜索 OpenStreetMap 地点的 Photon 服务基础 URL。留空则停用地点搜索。"
+
+#: catalog/forms.py:209
+msgid "Enter the URL of a place on this site."
+msgstr "请输入本站一个地点的网址。"
+
+#: catalog/models/place.py:66
+msgid "ISO 3166-1 alpha-2 code, e.g. FR"
+msgstr "ISO 3166-1 二位字母代码，例如 FR"
+
+#: catalog/models/place.py:264
+msgid "Latitude and longitude must be given together, or both left empty."
+msgstr "纬度和经度须同时填写，或同时留空。"
+
+#: common/views_manage.py:1110
+msgid "Nominatim URL"
+msgstr "Nominatim URL"
+
+#: catalog/templates/place.html:45
+msgid "Open in maps"
+msgstr "在地图中打开"
+
+#: catalog/models/place.py:208
+msgid "OpenStreetMap opening_hours syntax, e.g. Mo-Fr 10:00-18:00"
+msgstr "OpenStreetMap opening_hours 语法，例如 Mo-Fr 10:00-18:00"
+
+#: catalog/models/common.py:66 catalog/models/common.py:155
+msgid "OpenStreetMap"
+msgstr "OpenStreetMap"
+
+#: common/views_manage.py:1118
+msgid "Photon URL"
+msgstr "Photon URL"
+
+#: common/templates/common/about.html:200
+msgid "Place data from <a href=\"https://www.openstreetmap.org/copyright\" target=\"_blank\">OpenStreetMap</a>, © OpenStreetMap contributors, available under the Open Database License."
+msgstr "地点数据来自 <a href=\"https://www.openstreetmap.org/copyright\" target=\"_blank\">OpenStreetMap</a>，© OpenStreetMap 贡献者，依据开放数据库许可协议（ODbL）提供。"
+
+#: catalog/models/common.py:190 catalog/models/common.py:207
+#: catalog/models/common.py:220 common/templates/_header.html:61
+#: journal/templates/_sidebar_user_mark_list.html:55
+#: journal/templates/_sidebar_user_tag_filter.html:46
+msgid "Place"
+msgstr "地点"
+
+#: journal/models/shelf.py:337
+msgid "Places been to"
+msgstr "去过的地点"
+
+#: catalog/templates/place.html:62
+msgid "Places here"
+msgstr "包含的地点"
+
+#: journal/models/shelf.py:346
+msgid "Places reviewed"
+msgstr "评论过的地点"
+
+#: journal/models/shelf.py:327
+msgid "Places to go"
+msgstr "想去的地点"
+
+#: catalog/templates/search_header.html:81
+#: catalog/templates/search_header.html:83
+msgid "Places"
+msgstr "地点"
+
+#: catalog/forms.py:220
+msgid "URL of the place this one is in, e.g. its city"
+msgstr "所属上级地点的网址，例如所在城市"
+
+#: catalog/forms.py:238
+msgid "Unknown country code."
+msgstr "未知的国家代码。"
+
+#: catalog/models/place.py:194 catalog/templates/place.html:29
+msgid "address"
+msgstr "地址"
+
+#: catalog/models/place.py:48
+msgid "bar"
+msgstr "酒吧"
+
+#: journal/models/shelf.py:338 journal/models/shelf.py:340
+msgid "been there"
+msgstr "去过"
+
+#: catalog/models/place.py:43
+msgid "bookstore"
+msgstr "书店"
+
+#: catalog/models/place.py:46
+msgid "cafe"
+msgstr "咖啡馆"
+
+#: catalog/models/place.py:38
+msgid "cinema"
+msgstr "电影院"
+
+#: catalog/models/place.py:32
+msgid "city"
+msgstr "城市"
+
+#: catalog/models/place.py:45
+msgid "convention center"
+msgstr "会展中心"
+
+#: catalog/models/place.py:30 catalog/models/place.py:65
+msgid "country"
+msgstr "国家"
+
+#: catalog/models/place.py:33
+msgid "district"
+msgstr "街区"
+
+#: catalog/models/place.py:41
+msgid "gallery"
+msgstr "画廊"
+
+#: journal/models/shelf.py:339
+#, python-brace-format
+msgid "has been to {item}"
+msgstr "去过 {item}"
+
+#: catalog/models/place.py:181
+msgid "kind"
+msgstr "级别"
+
+#: catalog/models/place.py:50
+msgid "landmark"
+msgstr "地标"
+
+#: catalog/models/place.py:161
+msgid "latitude"
+msgstr "纬度"
+
+#: catalog/models/place.py:42
+msgid "library"
+msgstr "图书馆"
+
+#: catalog/models/place.py:60
+msgid "locality"
+msgstr "城镇"
+
+#: catalog/models/place.py:167
+msgid "longitude"
+msgstr "经度"
+
+#: catalog/models/place.py:40
+msgid "museum"
+msgstr "博物馆"
+
+#: catalog/models/place.py:44
+msgid "music venue"
+msgstr "音乐演出场所"
+
+#: catalog/models/place.py:204 catalog/templates/place.html:34
+msgid "opening hours"
+msgstr "营业时间"
+
+#: catalog/models/place.py:49
+msgid "park"
+msgstr "公园"
+
+#: catalog/models/place.py:187
+msgid "place type"
+msgstr "地点类型"
+
+#: catalog/models/place.py:62
+msgid "postal code"
+msgstr "邮政编码"
+
+#: catalog/models/place.py:47
+msgid "restaurant"
+msgstr "餐厅"
+
+#: catalog/models/place.py:59
+msgid "street"
+msgstr "街道地址"
+
+#: journal/models/shelf.py:330
+msgid "to go"
+msgstr "想去"
+
+#: catalog/models/place.py:34
+msgid "venue"
+msgstr "场所"
+
+#: journal/models/shelf.py:328
+msgid "want to go"
+msgstr "想去"
+
+#: journal/models/shelf.py:329
+#, python-brace-format
+msgid "wants to go to {item}"
+msgstr "想去 {item}"
+
+#: catalog/forms.py:219 catalog/models/place.py:174
+#: catalog/templates/place.html:19
+msgid "within"
+msgstr "位于"
+
+#: journal/models/collection.py:716 journal/templatetags/collection.py:91
+#, python-format
+msgid "%(count)d exhibition"
+msgid_plural "%(count)d exhibitions"
+msgstr[0] "%(count)d 个展览"
+
+#: catalog/templates/place.html:76
+#, python-format
+msgid "%(shown)s of %(counter)s item shown."
+msgid_plural "%(shown)s of %(counter)s items shown."
+msgstr[0] "显示了 %(counter)s 个条目中的 %(shown)s 个。"
+
+#: catalog/templates/_sidebar_search.html:59
+msgid "Add exhibitions or conventions"
+msgstr "添加展览或展会"
+
+#: catalog/templates/place.html:72
+msgid "Also here"
+msgstr "这里还有"
+
+#: catalog/models/people.py:53
+msgid "Curator"
+msgstr "策展人"
+
+#: journal/models/shelf.py:373
+msgid "Exhibitions reviewed"
+msgstr "评论过的展览"
+
+#: journal/models/shelf.py:364
+msgid "Exhibitions seen"
+msgstr "看过的展览"
+
+#: journal/models/shelf.py:354
+msgid "Exhibitions to see"
+msgstr "想看的展览"
+
+#: catalog/templates/search_header.html:80
+#: catalog/templates/search_header.html:82
+msgid "Exhibitions"
+msgstr "展览"
+
+#: catalog/templates/place.html:55
+msgid "On now"
+msgstr "正在进行"
+
+#: catalog/templates/place.html:67
+#, python-format
+msgid "Only the most recent %(counter)s is shown."
+msgid_plural "Only the most recent %(counter)s are shown."
+msgstr[0] "仅显示最近的 %(counter)s 个。"
+
+#: catalog/templates/place.html:63
+msgid "Past"
+msgstr "往期"
+
+#: catalog/models/exhibition.py:190
+msgid "The closing date cannot be before the opening date."
+msgstr "闭幕日期不能早于开幕日期。"
+
+#: catalog/forms.py:268
+msgid "URL of the place on this site where it is held"
+msgstr "举办地点在本站的网址"
+
+#: catalog/templates/place.html:59
+msgid "Upcoming"
+msgstr "即将开始"
+
+#: catalog/models/exhibition.py:111
+msgid "Where it is held, if that is not a place on this site yet"
+msgstr "举办地点，用于本站尚未收录该地点时"
+
+#: catalog/models/exhibition.py:29
+msgid "convention"
+msgstr "展会"
+
+#: catalog/models/exhibition.py:128 catalog/models/item.py:248
+msgid "curator"
+msgstr "策展人"
+
+#: catalog/models/exhibition.py:28
+msgid "exhibition"
+msgstr "展览"
+
+#: catalog/models/exhibition.py:31
+msgid "fair"
+msgstr "博览会"
+
+#: catalog/models/exhibition.py:30
+msgid "festival"
+msgstr "节庆"
+
+#: catalog/models/exhibition.py:107 catalog/templates/exhibition.html:21
+msgid "location"
+msgstr "位置"
+
+#: catalog/models/exhibition.py:114
+msgid "organizer"
+msgstr "主办方"
+
+#: journal/models/shelf.py:366
+#, python-brace-format
+msgid "saw {item}"
+msgstr "看过 {item}"
+
+#: catalog/models/exhibition.py:95 catalog/templates/exhibition.html:11
+msgctxt "exhibition"
+msgid "opening date"
+msgstr "开幕日期"
+
+#: catalog/models/exhibition.py:98 catalog/templates/exhibition.html:15
+msgctxt "exhibition"
+msgid "closing date"
+msgstr "闭幕日期"
+
+#: catalog/templates/_exhibition_dates.html:3
+msgid "dates"
+msgstr "日期"
+
+#: catalog/models/place_events.py:61
+msgid "performance"
+msgstr "演出"
+
+#: journal/views/checkin.py:102
+#, python-brace-format
+msgid "A check-in can have up to {count} photos."
+msgstr "每次签到最多可以有 {count} 张照片。"
+
+#: journal/templates/checkin_edit.html:61
+msgid "Are you sure to delete this check-in?"
+msgstr "确认删除这次签到吗？"
+
+#: catalog/templates/place.html:63 journal/templates/checkin_edit.html:11
+msgid "Check in"
+msgstr "签到"
+
+#: journal/templates/checkin.html:20 journal/templates/checkin.html:28
+msgid "Check-in"
+msgstr "签到"
+
+#: catalog/templates/place.html:56
+msgid "Check-ins"
+msgstr "签到"
+
+#: journal/views/checkin.py:29
+msgid "How was it? (optional)"
+msgstr "感觉如何？（选填）"
+
+#: catalog/templates/_item_checkins.html:9
+msgid "No check-ins yet."
+msgstr "还没有签到。"
+
+#: journal/models/checkin.py:267 journal/views/checkin.py:69
+msgid "Only a place can have check-ins."
+msgstr "只能在地点签到。"
+
+#: journal/templates/checkin_edit.html:40
+msgid "Photos"
+msgstr "照片"
+
+#: journal/templates/checkin_edit.html:43
+#, python-format
+msgid "Up to %(counter)s photo."
+msgid_plural "Up to %(counter)s photos."
+msgstr[0] "最多 %(counter)s 张照片。"
+
+#: journal/views/checkin.py:33
+msgid "Visit time"
+msgstr "到访时间"
+
+#: journal/models/checkin.py:175
+#, python-brace-format
+msgid "checked in at {item}"
+msgstr "在 {item} 签到"
+
+#: journal/views/checkin.py:112
+#, python-brace-format
+msgid "{name} is not a usable image."
+msgstr "{name} 不是可用的图片。"
+
+#: journal/models/checkin.py:510 journal/views/checkin.py:91
+msgid "Change this place in its mark or review."
+msgstr "请在对应的标记或评论中修改此地点。"
+
+#: journal/templates/_place_search.html:33
+msgid "No place found."
+msgstr "未找到地点。"
+
+#: journal/templates/_place_picker.html:32
+msgid "Only me can see the place"
+msgstr "地点仅自己可见"
+
+#: journal/templates/_place_search.html:42
+msgid "Search OpenStreetMap"
+msgstr "搜索 OpenStreetMap"
+
+#: journal/views/checkin.py:265
+msgid "Unable to import the place."
+msgstr "无法导入该地点。"
+
+#: journal/templates/_place_picker.html:5
+#: journal/templates/_place_picker.html:18
+#: journal/templates/_place_picker.html:19
+msgid "Where"
+msgstr "地点"
+
+#: journal/models/checkin.py:153 journal/templatetags/user_actions.py:93
+#, python-brace-format
+msgid "at {place}"
+msgstr "于 {place}"
+
+#: social/templates/event/boosted_checkin.html:2
+#, python-format
+msgid ""
+"\n"
+"boosted your check-in at <a href=\"%(item_url)s\">%(item_title)s</a>\n"
+msgstr ""
+"\n"
+"转播了你在 <a href=\"%(item_url)s\">%(item_title)s</a> 的签到\n"
+
+#: social/templates/event/liked_checkin.html:2
+#, python-format
+msgid ""
+"\n"
+"liked your check-in at <a href=\"%(item_url)s\">%(item_title)s</a>\n"
+msgstr ""
+"\n"
+"赞了你在 <a href=\"%(item_url)s\">%(item_title)s</a> 的签到\n"
+
+#: social/templates/event/mentioned_checkin.html:2
+#, python-format
+msgid ""
+"\n"
+"replied to your check-in at <a href=\"%(item_url)s\">%(item_title)s</a>\n"
+msgstr ""
+"\n"
+"回应了你在 <a href=\"%(item_url)s\">%(item_title)s</a> 的签到\n"
+
+#: journal/forms.py:282
+msgid "About an item"
+msgstr "关于作品"
+
+#: journal/templates/event.html:61
+msgid "Add to calendar"
+msgstr "添加到日历"
+
+#: journal/forms.py:277
+msgid "Address"
+msgstr "地址"
+
+#: journal/forms.py:266
+msgid "All day"
+msgstr "全天"
+
+#: journal/models/event.py:103
+msgid "An end date needs an end time."
+msgstr "填写结束日期时也需填写结束时间。"
+
+#: journal/models/event.py:99 journal/models/event.py:421
+msgid "An event needs a start time."
+msgstr "活动需要开始时间。"
+
+#: journal/models/event.py:419
+msgid "An event needs a title."
+msgstr "活动需要标题。"
+
+#: catalog/templates/place.html:85 journal/templates/event.html:64
+msgid "Calendar feed"
+msgstr "日历订阅"
+
+#: journal/templates/event.html:101
+msgid "Cancel event"
+msgstr "取消活动"
+
+#: journal/templates/event.html:96
+msgid "Cancel this event? It stays visible, marked as cancelled."
+msgstr "确定取消此活动吗？活动仍然可见，并标为已取消。"
+
+#: journal/models/event.py:62 takahe/models.py:158
+msgid "Cancelled"
+msgstr "已取消"
+
+#: journal/models/event.py:60
+msgid "Confirmed"
+msgstr "已确定"
+
+#: journal/forms.py:294
+msgid "Cover image (optional)"
+msgstr "封面图片（选填）"
+
+#: journal/forms.py:288
+msgid "Description (Markdown)"
+msgstr "说明（Markdown格式）"
+
+#: journal/templates/event_edit.html:9 journal/templates/event_edit.html:18
+msgid "Edit event"
+msgstr "编辑活动"
+
+#: journal/forms.py:257
+msgid "End date"
+msgstr "结束日期"
+
+#: journal/forms.py:262
+msgid "End time"
+msgstr "结束时间"
+
+#: catalog/templates/_item_user_pieces.html:197
+msgid "Events"
+msgstr "活动"
+
+#: journal/forms.py:275
+msgid "For a venue that is not in the catalog"
+msgstr "用于不在目录中的场所"
+
+#: journal/forms.py:322 journal/models/event.py:428
+msgid "Give a place as the place of the event."
+msgstr "请将地点填为活动地点。"
+
+#: social/templates/_compose_menu.html:42
+msgid "Invite people to a time and a place"
+msgstr "邀请大家在某时某地相聚"
+
+#: journal/forms.py:285
+msgid "Link to an item in the catalog, such as the book to discuss"
+msgstr "目录中作品的链接，例如要讨论的书"
+
+#: takahe/models.py:159
+msgid "Moved online"
+msgstr "改为线上"
+
+#: catalog/templates/place.html:82
+msgid "New event here"
+msgstr "在此新建活动"
+
+#: catalog/templates/_item_user_pieces.html:201
+#: journal/templates/event_edit.html:9 journal/templates/event_edit.html:20
+#: social/templates/_compose_menu.html:41
+msgid "New event"
+msgstr "新建活动"
+
+#: journal/forms.py:320
+msgid "No item found at this link."
+msgstr "此链接没有对应的作品。"
+
+#: journal/forms.py:279
+msgid "Online link"
+msgstr "线上链接"
+
+#: takahe/models.py:160
+msgid "Postponed"
+msgstr "已延期"
+
+#: catalog/templates/place.html:85
+msgid "Public events here, for a calendar app"
+msgstr "此处的公开活动，可用于日历应用"
+
+#: journal/templates/event.html:64
+msgid "Public events of the organizer, for a calendar app"
+msgstr "组织者的公开活动，可用于日历应用"
+
+#: journal/templates/event_edit.html:97
+msgid "Publish event"
+msgstr "发布活动"
+
+#: takahe/models.py:161
+msgid "Rescheduled"
+msgstr "已改期"
+
+#: journal/forms.py:249
+msgid "Start date"
+msgstr "开始日期"
+
+#: journal/forms.py:252
+msgid "Start time"
+msgstr "开始时间"
+
+#: journal/models/event.py:61 takahe/models.py:157
+msgid "Tentative"
+msgstr "待定"
+
+#: journal/models/event.py:423
+msgid "The end must be after the start."
+msgstr "结束时间须晚于开始时间。"
+
+#: journal/forms.py:267
+msgid "Time zone"
+msgstr "时区"
+
+#: journal/models/event.py:463
+msgid "Unknown status."
+msgstr "未知状态。"
+
+#: journal/models/event.py:425
+msgid "Unknown time zone."
+msgstr "未知时区。"
+
+#: journal/forms.py:272
+msgid "Venue"
+msgstr "场所"
+
+#: journal/templates/event_edit.html:32
+msgid "When"
+msgstr "时间"
+
+#: social/templates/_converted_object_card.html:62
+msgid "Your time"
+msgstr "你的时间"
+
+#: social/templates/event/boosted_event.html:2
+#, python-format
+msgid ""
+"\n"
+"boosted your event <a href=\"%(piece_url)s\">%(piece_title)s</a>\n"
+msgstr ""
+"\n"
+"转播了你的活动 <a href=\"%(piece_url)s\">%(piece_title)s</a>\n"
+
+#: social/templates/event/liked_event.html:2
+#, python-format
+msgid ""
+"\n"
+"liked your event <a href=\"%(piece_url)s\">%(piece_title)s</a>\n"
+msgstr ""
+"\n"
+"赞了你的活动 <a href=\"%(piece_url)s\">%(piece_title)s</a>\n"
+
+#: social/templates/event/mentioned_event.html:2
+#, python-format
+msgid ""
+"\n"
+"replied to your event <a href=\"%(piece_url)s\">%(piece_title)s</a>\n"
+msgstr ""
+"\n"
+"回应了你的活动 <a href=\"%(piece_url)s\">%(piece_title)s</a>\n"
+
+#: social/templates/_event_post.html:102
+msgid "created an event"
+msgstr "创建了活动"
+
+#: catalog/models/place_events.py:92
+msgid "event"
+msgstr "活动"
+
+#: journal/forms.py:296
+msgid "Remove cover image"
+msgstr "移除封面图片"
+
+#: journal/models/event.py:510
+msgid "The online link must be an http or https URL."
+msgstr "线上链接须为 http 或 https 网址。"

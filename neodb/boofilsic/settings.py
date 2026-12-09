@@ -139,6 +139,10 @@ env = environ.FileAwareEnv(
     MAL_API_CLIENT_ID=(str, ""),
     # TheTVDB - project API key from https://thetvdb.com/api-information
     TVDB_API_KEY=(str, ""),
+    # OpenStreetMap: Nominatim for place lookup, Photon for place search;
+    # an empty Photon URL turns place search off
+    NEODB_NOMINATIM_URL=(str, "https://nominatim.openstreetmap.org"),
+    NEODB_PHOTON_URL=(str, "https://photon.komoot.io"),
     # DeepL
     DEEPL_API_KEY=(str, ""),
     # LibreTranslate
@@ -317,6 +321,8 @@ IGDB_CLIENT_SECRET = env("IGDB_API_CLIENT_SECRET")
 BGG_API_TOKEN = env("BGG_API_TOKEN")
 MAL_API_CLIENT_ID = env("MAL_API_CLIENT_ID")
 TVDB_API_KEY = env("TVDB_API_KEY")
+NOMINATIM_URL = env("NEODB_NOMINATIM_URL").rstrip("/")
+PHOTON_URL = env("NEODB_PHOTON_URL").rstrip("/")
 DEEPL_API_KEY = env("DEEPL_API_KEY")
 LT_API_URL = env("LT_API_URL").rstrip("/")
 LT_API_KEY = env("LT_API_KEY")

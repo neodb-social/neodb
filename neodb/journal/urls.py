@@ -32,6 +32,20 @@ urlpatterns = [
     path("item/<str:item_uuid>/note", note_edit, name="note"),
     path("item/<str:item_uuid>/note/<str:note_uuid>", note_edit, name="note"),
     path("note/delete/<str:piece_uuid>", piece_delete, name="note_delete"),
+    path("item/<str:item_uuid>/checkin", checkin_edit, name="checkin"),
+    path(
+        "item/<str:item_uuid>/checkin/<str:checkin_uuid>",
+        checkin_edit,
+        name="checkin",
+    ),
+    path("checkin/delete/<str:piece_uuid>", piece_delete, name="checkin_delete"),
+    path("checkin/place/search", place_search, name="place_search"),
+    path("checkin/place/pick", place_pick, name="place_pick"),
+    re_path(
+        r"^checkin/(?P<checkin_uuid>[A-Za-z0-9]{21,22})$",
+        checkin_retrieve,
+        name="checkin_retrieve",
+    ),
     re_path(
         r"^p/(?P<piece_uuid>[A-Za-z0-9]{21,22})$", piece_retrieve, name="piece_retrieve"
     ),
@@ -63,6 +77,25 @@ urlpatterns = [
         "save_as_dynamic_collection",
         save_as_dynamic_collection,
         name="save_as_dynamic_collection",
+    ),
+    path("event/compose", event_edit, name="event_compose"),
+    path("event/edit/<str:event_uuid>", event_edit, name="event_edit"),
+    path("event/cancel/<str:event_uuid>", event_cancel, name="event_cancel"),
+    path("event/delete/<str:piece_uuid>", piece_delete, name="event_delete"),
+    re_path(
+        r"^event/(?P<event_uuid>[A-Za-z0-9]{21,22})$",
+        event_retrieve,
+        name="event_retrieve",
+    ),
+    re_path(
+        r"^event/(?P<event_uuid>[A-Za-z0-9]{21,22})\.ics$",
+        event_ics,
+        name="event_ics",
+    ),
+    re_path(
+        r"^event/place/(?P<place_uuid>[A-Za-z0-9]{21,22})\.ics$",
+        place_events_ics,
+        name="place_events_ics",
     ),
     path("article/compose", article_edit, name="article_compose"),
     path("article/edit/<str:article_uuid>", article_edit, name="article_edit"),
@@ -285,6 +318,11 @@ urlpatterns = [
     ),
     path("users/<str:username>/feed/reviews/", ReviewFeed(), name="review_feed"),
     path("users/<str:username>/feed/articles/", ArticleFeed(), name="article_feed"),
+    path(
+        "users/<str:user_name>/feed/events.ics",
+        user_events_ics,
+        name="user_events_ics",
+    ),
     path("wrapped/", wrapped_year, name="wrapped_current_year"),
     path("wrapped/<int:year>/", wrapped_year, name="wrapped"),
     path("wrapped/<int:year>/generate", wrapped_generate, name="wrapped_generate"),

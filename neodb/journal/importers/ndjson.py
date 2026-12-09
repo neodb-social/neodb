@@ -14,20 +14,24 @@ from django.core.files.storage import default_storage
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from catalog.models import ExternalResource, Item
+from catalog.models import ExternalResource, Item, Place
 from catalog.sites.fedi import FediverseInstance
 from common.models.lang import detect_language
 from common.validators import is_storable_url
 from journal.models import (
     Article,
+    MAX_CHECKIN_PHOTOS,
     Attachment,
+    Checkin,
     Collection,
     Comment,
+    Event,
     Mark,
     Note,
     Rating,
     Review,
     ShelfLogEntry,
+    ShelfManager,
     ShelfMember,
     ShelfMemberProgress,
     ShelfType,
@@ -35,6 +39,8 @@ from journal.models import (
     TagMember,
 )
 from journal.models.attachment import link_attachments_to_piece
+from journal.models.checkin import MADE_BY_CHECKIN_KEY
+from journal.models.event import kept_online_url
 from journal.models.renderers import RE_MD_IMAGE
 from takahe.utils import Takahe
 from users.models import APIdentity
@@ -353,6 +359,9 @@ class NdjsonImporter(BaseImporter):
             if shelf_type not in ShelfType.values:
                 logger.warning(f"Unknown shelf status {shelf_type!r} for {item_url}")
                 return "failed"
+            if not ShelfManager.accepts_shelf(shelf_type, item.category):
+                logger.warning(f"Skipped {shelf_type} mark of {item_url}")
+                return "skipped"
             mark = Mark(owner, item)
             if self._is_current(mark.shelfmember, updated_dt, published_dt):
                 return "skipped"
@@ -361,6 +370,8 @@ class NdjsonImporter(BaseImporter):
                 visibility=visibility,
                 metadata=metadata,
                 created_time=published_dt,
+                # the check-in post tells about a mark that a check-in made
+                publish=MADE_BY_CHECKIN_KEY not in metadata,
             )
             self.restore_progress(owner, item, data)
             self._restore_edited_time(mark.shelfmember, updated_dt)
@@ -536,6 +547,83 @@ class NdjsonImporter(BaseImporter):
             logger.exception("Error importing article")
             return "failed"
 
+    def import_event(self, data: Dict[str, Any]) -> BaseImporter.ImportResult:
+        """Import an event from NDJSON data; its post is sent again."""
+        try:
+            owner = self.user.identity
+            content_data = data.get("content", {}) or {}
+            published_dt = self.parse_datetime(content_data.get("published"))
+            updated_dt = self._archive_updated(content_data)
+            # an event may well be in the future
+            start = BaseImporter.parse_datetime(self, data.get("start_time"))
+            end = BaseImporter.parse_datetime(self, data.get("end_time"))
+            if start is None:
+                raise ValueError("event without a start")
+            title = (content_data.get("name") or "")[:500]
+            source = content_data.get("source") or {}
+            if source.get("mediaType") == "text/markdown":
+                body = source.get("content") or ""
+            else:
+                body = content_data.get("content", "") or ""
+            tags = [
+                (t.get("name") or "").lstrip("#")
+                for t in content_data.get("tag", []) or []
+                if isinstance(t, dict) and t.get("type") == "Hashtag"
+            ]
+            place = self.items.get(data.get("place") or "")
+            related = self.items.get(data.get("related_item") or "")
+            existing = Event.objects.filter(
+                owner=owner, title=title, created_time=published_dt
+            ).first()
+            if existing and self._is_current(existing, updated_dt, published_dt):
+                return "skipped"
+            body = self._restore_body_images(body, data)
+            cover_src = self._store_path(data.get("cover"))
+            cover_media = sniff_media(cover_src) if cover_src else None
+            cover_fh = open(cover_src, "rb") if cover_src and cover_media else None
+            try:
+                event = Event.update_local_event(
+                    owner,
+                    title=title,
+                    body=body,
+                    start_time=start,
+                    end_time=end,
+                    timezone=data.get("timezone") or "UTC",
+                    all_day=bool(data.get("all_day")),
+                    status=data.get("status") or "confirmed",
+                    place=place if isinstance(place, Place) else None,
+                    location_name=data.get("location_name") or "",
+                    address=data.get("address") or "",
+                    online_url=kept_online_url(data.get("online_url")),
+                    related_item=None if isinstance(related, Place) else related,
+                    visibility=self._visibility(data),
+                    language=data.get("language") or "",
+                    tags=[t for t in tags if t],
+                    cover=File(cover_fh, name=f"cover.{cover_media[0]}")
+                    if cover_fh and cover_media
+                    else None,
+                    event=existing,
+                )
+            finally:
+                if cover_fh is not None:
+                    cover_fh.close()
+            event.metadata = {**event.metadata, **(data.get("metadata") or {})}
+            sequence = data.get("sequence")
+            if isinstance(sequence, int) and sequence > event.sequence:
+                event.sequence = sequence
+            fields = ["metadata", "sequence"]
+            if published_dt:
+                event.created_time = published_dt
+                fields.append("created_time")
+            event.save(
+                update_fields=fields, post_when_save=False, index_when_save=False
+            )
+            self._restore_edited_time(event, updated_dt)
+            return "imported"
+        except Exception:
+            logger.exception("Error importing event")
+            return "failed"
+
     def import_review(self, data: Dict[str, Any]) -> BaseImporter.ImportResult:
         """Import a review from NDJSON data."""
         try:
@@ -639,13 +727,7 @@ class NdjsonImporter(BaseImporter):
                     **({"created_time": published_dt} if published_dt else {}),
                 )
                 note.save(post_when_save=False, index_when_save=False)
-            restored: list[Attachment] = []
-            for atta in data.get("attachments") or []:
-                if not isinstance(atta, dict):
-                    continue
-                a = self._restore_note_attachment(owner, atta)
-                if a:
-                    restored.append(a)
+            restored = self._restore_attachments(owner, data)
             # set, not add: this path now updates an existing note in place, and
             # each import registers freshly copied files, so adding would grow
             # the note's media on every re-import of an edited record. The
@@ -661,6 +743,103 @@ class NdjsonImporter(BaseImporter):
             return "imported"
         except Exception:
             logger.exception("Error importing note")
+            return "failed"
+
+    def _restore_attachments(
+        self, owner: APIdentity, data: Dict[str, Any], limit: int | None = None
+    ) -> list[Attachment]:
+        """``limit``: the most to restore; files past it are not stored."""
+        restored: list[Attachment] = []
+        for atta in data.get("attachments") or []:
+            if limit is not None and len(restored) >= limit:
+                break
+            if not isinstance(atta, dict):
+                continue
+            a = self._restore_note_attachment(owner, atta)
+            if a:
+                restored.append(a)
+        return restored
+
+    def _checkin_source(
+        self, owner: APIdentity, ref: Any
+    ) -> ShelfMember | Review | None:
+        """The mark or review that a check-in record names. Marks and reviews
+        are imported before check-ins; an older export names none."""
+        if not isinstance(ref, dict):
+            return None
+        item = self.items.get(ref.get("withRegardTo") or "")
+        model = {"ShelfMember": ShelfMember, "Review": Review}.get(str(ref.get("type")))
+        if item is None or model is None:
+            return None
+        return model.objects.filter(owner=owner, item=item).first()
+
+    def import_checkin(self, data: Dict[str, Any]) -> BaseImporter.ImportResult:
+        """Import a check-in from NDJSON data.
+
+        The mark of the place has a record of its own, so the check-in does
+        not change it. A check-in of a mark or review with the same
+        visibility gets no post of its own.
+        """
+        try:
+            owner = self.user.identity
+            content_data = data.get("content", {})
+            published_dt = self.parse_datetime(content_data.get("published"))
+            updated_dt = self._archive_updated(content_data)
+            item_url = content_data.get("withRegardTo", "")
+            place = self.items.get(item_url)
+            if not isinstance(place, Place):
+                raise KeyError(f"Could not find place: {item_url}")
+            related_item = self.items.get(content_data.get("relatedItem") or "")
+            source = self._checkin_source(owner, data.get("source"))
+            fields = {
+                "content": content_data.get("content", ""),
+                "related_item": related_item,
+                "visibility": self._visibility(data),
+                "metadata": data.get("metadata") or {},
+                "source": source,
+                "past_visit": bool(
+                    source and (data.get("source") or {}).get("pastVisit")
+                ),
+            }
+            # a user may check in many times at one place, so the visit time
+            # is what identifies this one
+            checkin = Checkin.objects.filter(
+                owner=owner, item=place, created_time=published_dt
+            ).first()
+            created = checkin is None
+            if checkin is None:
+                checkin = Checkin(
+                    owner=owner,
+                    item=place,
+                    **fields,
+                    # parse_datetime has dropped a future time
+                    created_time=Checkin.visit_time(published_dt),
+                )
+            elif self._is_current(checkin, updated_dt, published_dt):
+                return "skipped"
+            else:
+                for k, v in fields.items():
+                    setattr(checkin, k, v)
+                checkin.__dict__.pop("source_piece", None)
+            checkin.settle_import()
+            # posted by the last save, when the photos are in
+            checkin.save(post_when_save=False, index_when_save=False)
+            if not created and checkin.embedded:
+                # a visit posted on its own before; the post of its source
+                # tells it now
+                checkin.delete_own_posts()
+            restored = self._restore_attachments(owner, data, MAX_CHECKIN_PHOTOS)
+            if restored or checkin.attachment_records.exists():
+                checkin.attachment_records.set(restored)
+            checkin.save(created=created)
+            checkin.tell_in_source_post()
+            # the archive names it by the uuid that ends its old id
+            old_id = str(content_data.get("id") or "").rstrip("/")
+            checkin.claim_made_mark({old_id.rsplit("/", 1)[-1]} if old_id else set())
+            self._restore_edited_time(checkin, updated_dt)
+            return "imported"
+        except Exception:
+            logger.exception("Error importing check-in")
             return "failed"
 
     def import_comment(self, data: Dict[str, Any]) -> BaseImporter.ImportResult:
@@ -850,6 +1029,7 @@ class NdjsonImporter(BaseImporter):
             "ShelfMember": self.import_shelf_member,
             "Review": self.import_review,
             "Note": self.import_note,
+            "Checkin": self.import_checkin,
             "Collection": self.import_collection,
             "ShelfLog": self.import_shelf_log,
             # the exporter writes lowercase "post"; "Post" is accepted too so
@@ -857,6 +1037,7 @@ class NdjsonImporter(BaseImporter):
             "post": self.import_post,
             "Post": self.import_post,
             "Article": self.import_article,
+            "Event": self.import_event,
         }
 
     def process_journal(self, file_path: str) -> None:

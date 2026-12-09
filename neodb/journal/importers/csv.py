@@ -7,8 +7,19 @@ from typing import Dict
 
 from django.utils import timezone
 
-from catalog.models import ItemCategory
-from journal.models import Mark, Note, Review
+from catalog.models import ItemCategory, Place
+from journal.models import (
+    Checkin,
+    Event,
+    Mark,
+    Note,
+    Review,
+    ShelfManager,
+    ShelfMember,
+)
+from journal.models.checkin import MADE_BY_CHECKIN_KEY, PLACE_PRIVATE_KEY
+from journal.models.common import VisibilityType
+from journal.models.event import kept_online_url
 
 from .base import (
     BaseImporter,
@@ -28,13 +39,16 @@ _CSV_CATEGORIES = [
     ItemCategory.Game,
     ItemCategory.Podcast,
     ItemCategory.Performance,
+    ItemCategory.Exhibition,
+    ItemCategory.Place,
 ]
-_CSV_FILE_TYPES = ["mark", "review", "note"]
+_CSV_FILE_TYPES = ["mark", "review", "note", "checkin"]
+_CSV_EVENT_FILE = "event.csv"
 _CSV_MEMBER_NAMES = frozenset(
     f"{category}_{file_type}.csv"
     for category in _CSV_CATEGORIES
     for file_type in _CSV_FILE_TYPES
-)
+) | {_CSV_EVENT_FILE}
 
 
 class CsvImporter(BaseImporter):
@@ -86,6 +100,9 @@ class CsvImporter(BaseImporter):
             mark = Mark(owner, item)
 
             shelf_type = self.parse_shelf_type(row.get("status", ""))
+            if not ShelfManager.accepts_shelf(shelf_type, item.category):
+                logger.warning(f"Skipped {shelf_type} mark of {item}")
+                return "skipped"
             rating_grade = None
             if "rating" in row and row["rating"]:
                 try:
@@ -109,14 +126,26 @@ class CsvImporter(BaseImporter):
                 # skip if existing mark is newer
                 return "skipped"
 
+            # the visit time of the check-in that made the mark, whose post
+            # tells about it; the import of that check-in names it
+            made_by = self.parse_datetime((row.get("made_by_checkin") or "").strip())
+            metadata = None
+            if made_by:
+                metadata = {
+                    **(mark.shelfmember.metadata if mark.shelfmember else {}),
+                    MADE_BY_CHECKIN_KEY: Checkin.visit_time(made_by).isoformat(),
+                }
+
             # Update the mark
             mark.update(
                 shelf_type,
                 comment_text=comment_text,
                 rating_grade=rating_grade,
                 tags=tags,
+                metadata=metadata,
                 created_time=created_time,
                 visibility=self.metadata.get("visibility", 0),
+                publish=made_by is None,
             )
             return "imported"
         except Exception as e:
@@ -253,6 +282,134 @@ class CsvImporter(BaseImporter):
             )
             return "failed"
 
+    def import_checkin(self, row: Dict[str, str]) -> str:
+        """Import a check-in from a CSV row.
+
+        The mark of the place has a row of its own, so the check-in does not
+        change it.
+        """
+        # a short row gives None for the columns it lacks
+        row = {k: v or "" for k, v in row.items()}
+        try:
+            links = row.get("links", "").strip().split()
+            place = self.get_item_by_info_and_links(
+                row.get("title", ""), row.get("info", ""), links
+            )
+            if not isinstance(place, Place):
+                self.metadata["failed_items"].append(
+                    f"Could not find place for check-in: {row.get('links', '')}"
+                )
+                return "failed"
+            owner = self.user.identity
+            created_time = Checkin.visit_time(
+                self.parse_datetime(row.get("timestamp", ""))
+            )
+            if Checkin.objects.filter(
+                owner=owner, item=place, created_time=created_time
+            ).exists():
+                return "skipped"
+            related_links = row.get("related_links", "").strip().split()
+            related_item = (
+                self.get_item_by_info_and_links("", "", related_links)
+                if related_links
+                else None
+            )
+            kind = row.get("source", "").strip().split()
+            source = None
+            if related_item and kind:
+                model = {"mark": ShelfMember, "review": Review}.get(kind[0])
+                if model:
+                    source = model.objects.filter(
+                        owner=owner, item=related_item
+                    ).first()
+            # "only me" holds even for a visit whose source is not found
+            place_private = "private" in kind[1:]
+            checkin = Checkin(
+                owner=owner,
+                item=place,
+                content=row.get("content", ""),
+                related_item=related_item,
+                created_time=created_time,
+                visibility=VisibilityType.Private
+                if place_private
+                else self.metadata.get("visibility", 0),
+                metadata={PLACE_PRIVATE_KEY: True} if place_private and source else {},
+                source=source,
+                past_visit=bool(source and "past" in kind[1:]),
+            )
+            checkin.settle_import()
+            checkin.save()
+            checkin.tell_in_source_post()
+            checkin.claim_made_mark({created_time.isoformat()})
+            return "imported"
+        except Exception as e:
+            logger.error(f"Error importing check-in: {e}")
+            self.metadata["failed_items"].append(
+                f"Error importing check-in for {row.get('title', '')}: {str(e)}"
+            )
+            return "failed"
+
+    def import_event(self, row: Dict[str, str]) -> str:
+        """Import an event from a CSV row; its post is sent again."""
+        row = {k: v or "" for k, v in row.items()}
+        try:
+            title = row.get("title", "").strip()
+            start = self.parse_datetime(row.get("start_time", ""))
+            end = self.parse_datetime(row.get("end_time", ""))
+            owner = self.user.identity
+            if start is None:
+                raise ValueError("no start time")
+            if Event.objects.filter(
+                owner=owner, title=title, start_time=start
+            ).exists():
+                return "skipped"
+            place_links = row.get("place_links", "").strip().split()
+            place = (
+                self.get_item_by_info_and_links(
+                    row.get("place_title", ""), row.get("place_info", ""), place_links
+                )
+                if place_links
+                else None
+            )
+            related_links = row.get("related_links", "").strip().split()
+            related = (
+                self.get_item_by_info_and_links("", "", related_links)
+                if related_links
+                else None
+            )
+            event = Event.update_local_event(
+                owner,
+                title=title,
+                body=row.get("content", ""),
+                start_time=start,
+                end_time=end,
+                timezone=row.get("timezone", "") or "UTC",
+                all_day=row.get("all_day", "").strip() in ("1", "true", "True"),
+                status=row.get("status", "") or "confirmed",
+                place=place if isinstance(place, Place) else None,
+                location_name=row.get("location_name", ""),
+                address=row.get("address", ""),
+                online_url=kept_online_url(row.get("online_url", "")),
+                related_item=None if isinstance(related, Place) else related,
+                visibility=self.metadata.get("visibility", 0),
+                tags=self.parse_tags(row.get("tags", "")),
+            )
+            created = self.parse_datetime(row.get("timestamp", ""))
+            if created:
+                event.created_time = created
+                event.save(
+                    update_fields=["created_time"],
+                    post_when_save=False,
+                    index_when_save=False,
+                )
+            return "imported"
+        except Exception as e:
+            logger.error(f"Error importing event: {e}")
+            self.metadata["failed_items"].append(
+                f"Error importing event {row.get('title', '')}: {str(e)}"
+            )
+            return "failed"
+
     def process_csv_file(self, file_path: str, import_function) -> None:
         """Process a CSV file using the specified import function."""
         logger.debug(f"Processing {file_path}")
@@ -287,6 +444,11 @@ class CsvImporter(BaseImporter):
                                 row_count = sum(1 for _ in csv.DictReader(csvfile))
                                 total_rows += row_count
                                 csv_files.append((file_path, file_type))
+                file_path = os.path.join(tmpdirname, _CSV_EVENT_FILE)
+                if os.path.exists(file_path):
+                    with open(file_path, "r") as csvfile:
+                        total_rows += sum(1 for _ in csv.DictReader(csvfile))
+                    csv_files.append((file_path, "event"))
 
                 # Set the total count in metadata
                 self.metadata["total"] = total_rows

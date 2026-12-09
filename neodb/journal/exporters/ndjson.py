@@ -17,9 +17,12 @@ from common.storage import generate_media_key, media_file_writer
 from journal.models import (
     Article,
     Attachment,
+    Checkin,
     Collection,
     Comment,
+    Event,
     Note,
+    PiecePost,
     Rating,
     Review,
     ShelfLogEntry,
@@ -28,6 +31,7 @@ from journal.models import (
     Tag,
     TagMember,
 )
+from journal.models.checkin import MADE_BY_CHECKIN_KEY
 from journal.models.renderers import RE_MD_IMAGE, normalize_image_src
 from takahe.models import Post
 from users.models import Task
@@ -39,7 +43,7 @@ logger = logging.getLogger(__name__)
 # that also yields ``Debris`` (tombstones left by catalog item merges), which
 # has no ``ap_object`` and used to abort the whole export with
 # NotImplementedError for any user who had one.
-_CONTENT_CLASSES = (Rating, Comment, Review, Note)
+_CONTENT_CLASSES = (Rating, Comment, Review, Note, Checkin)
 
 
 class NdjsonExporter(Task):
@@ -214,8 +218,21 @@ class NdjsonExporter(Task):
             attachments.append(entry)
         return attachments
 
-    def _bundle_note_attachments(self, note: Note) -> list[dict[str, str]]:
-        """Attachment records for a Note, from the upload registry.
+    def _checkin_source(self, checkin: Checkin) -> dict[str, Any] | None:
+        """The mark or review that tells where its item was seen: the type
+        of the record and its item, which identify it for one owner."""
+        source = checkin.source_piece
+        item = getattr(source, "item", None)
+        if not isinstance(source, (ShelfMember, Review)) or item is None:
+            return None
+        return {
+            "type": source.__class__.__name__,
+            "withRegardTo": self.ref(item),
+            "pastVisit": checkin.past_visit,
+        }
+
+    def _bundle_note_attachments(self, note: Note | Checkin) -> list[dict[str, str]]:
+        """Attachment records for a Note or Checkin, from the upload registry.
 
         The registry is the one source for note media: it holds our own copy
         of what was posted (the only thing left once takahe has pruned the
@@ -252,7 +269,13 @@ class NdjsonExporter(Task):
                         images = self._bundle_body_images(p.body)
                         if images:
                             o["images"] = images
-                    elif isinstance(p, Note):
+                    elif isinstance(p, (Note, Checkin)):
+                        if isinstance(p, Checkin) and p.related_item:
+                            self.ref(p.related_item)
+                        if isinstance(p, Checkin):
+                            source = self._checkin_source(p)
+                            if source:
+                                o["source"] = source
                         attachments = self._bundle_note_attachments(p)
                         if attachments:
                             o["attachments"] = attachments
@@ -273,6 +296,36 @@ class NdjsonExporter(Task):
                     "cover": self._bundle_cover(art.cover),
                 }
                 images = self._bundle_body_images(art.body)
+                if images:
+                    o["images"] = images
+                f.write(json.dumps(o, default=str) + "\n")
+
+            # events keep their own fields, as the times of the AS Event are
+            # rounded for peers
+            for ev in Event.objects.filter(owner=user.identity, local=True):
+                total += 1
+                place = ev.shown_place
+                related = ev.shown_related_item
+                o = {
+                    "type": "Event",
+                    "content": ev.ap_object,
+                    "visibility": ev.visibility,
+                    "metadata": ev.metadata,
+                    "language": ev.language,
+                    "start_time": ev.start_time.isoformat(),
+                    "end_time": ev.end_time.isoformat() if ev.end_time else None,
+                    "timezone": ev.timezone,
+                    "all_day": ev.all_day,
+                    "status": ev.status,
+                    "location_name": ev.location_name,
+                    "address": ev.address,
+                    "online_url": ev.online_url,
+                    "place": self.ref(place) if place else None,
+                    "related_item": self.ref(related) if related else None,
+                    "sequence": ev.sequence,
+                    "cover": self._bundle_cover(ev.cover),
+                }
+                images = self._bundle_body_images(ev.body)
                 if images:
                     o["images"] = images
                 f.write(json.dumps(o, default=str) + "\n")
@@ -328,16 +381,27 @@ class NdjsonExporter(Task):
                     shelf_member__owner=user.identity
                 )
             }
+            posted = set(
+                PiecePost.objects.filter(
+                    piece__in=ShelfMember.objects.filter(owner=user.identity)
+                ).values_list("piece_id", flat=True)
+            )
             for m in ShelfMember.objects.filter(owner=user.identity):
                 total += 1
                 # a mark whose item has no comment/rating/log would otherwise
                 # never reach catalog.ndjson, and fail to import
                 self.ref(m.item)
+                metadata = m.metadata
+                if m.pk in posted:
+                    # a mark with a post is not one that a check-in made
+                    metadata = {
+                        k: v for k, v in metadata.items() if k != MADE_BY_CHECKIN_KEY
+                    }
                 o = {
                     "type": "ShelfMember",
                     "content": m.ap_object,
                     "visibility": m.visibility,
-                    "metadata": m.metadata,
+                    "metadata": metadata,
                 }
                 progress = progress_by_member.get(m.pk)
                 # always written, null included: a later import has to tell

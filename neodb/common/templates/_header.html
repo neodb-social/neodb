@@ -56,6 +56,14 @@
               <option {% if request.GET.c == 'performance' or '/performance/' in request.path %}selected{% endif %}
                       value="performance">{% trans "Performance" %}</option>
             {% endif %}
+            {% if "exhibition" in cats %}
+              <option {% if request.GET.c == 'exhibition' or '/exhibition/' in request.path %}selected{% endif %}
+                      value="exhibition">{% trans "Exhibition" %}</option>
+            {% endif %}
+            {% if "place" in cats %}
+              <option {% if request.GET.c == 'place' or '/place/' in request.path %}selected{% endif %}
+                      value="place">{% trans "Place" %}</option>
+            {% endif %}
             <option {% if request.GET.c == 'people' or '/person/' in request.path or '/organization/' in request.path %}selected{% endif %}
                     value="people">{% trans "People & organizations" %}</option>
             <option {% if request.GET.c == 'collection' or '/collection/' in request.path %}selected{% endif %}

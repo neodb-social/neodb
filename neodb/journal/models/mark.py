@@ -22,6 +22,7 @@ from takahe.utils import Takahe
 from users.models import APIdentity
 from users.models.user import User
 
+from .checkin import MADE_BY_CHECKIN_KEY, UNCHANGED, Checkin, PlaceChange
 from .comment import Comment
 from .note import Note
 from .rating import Rating
@@ -298,6 +299,12 @@ class Mark:
             if m.review:
                 pieces_to_prefetch.append(m.review)
         prefetch_latest_posts(pieces_to_prefetch)
+        # each of these passed the visibility filter, so with no viewer a
+        # place its post tells about is as visible as it
+        Checkin.attach_shown(
+            [p for p in pieces_to_prefetch if not isinstance(p, Comment)],
+            viewing_user,
+        )
         return marks
 
     @classmethod
@@ -557,14 +564,15 @@ class Mark:
         shelf_type: ShelfType,
         created: bool,
         language: str | None = None,
+        publish: bool = True,
     ):
         # publish a new or updated ActivityPub post
         shelfmember = self.shelfmember
         assert shelfmember is not None
         shelfmember.application_id_when_save = application_id
         shelfmember.language_when_save = language
-        post = shelfmember.sync_to_timeline(update_mode)
-        if share_to_mastodon:
+        post = shelfmember.sync_to_timeline(update_mode) if publish else None
+        if share_to_mastodon and publish:
             shelfmember.sync_to_social_accounts(update_mode)
         else:
             shelfmember.sync_bluesky_records()
@@ -692,6 +700,9 @@ class Mark:
         application_id: int | None = None,
         language: str | None = None,
         again: bool = False,
+        publish: bool = True,
+        place: PlaceChange = UNCHANGED,
+        place_private: bool | None = None,
     ):
         """change shelf, comment or rating
 
@@ -699,6 +710,14 @@ class Mark:
         complete shelf, and is ignored otherwise. A finish later than the
         current one becomes the mark, with a post of its own; an earlier one
         is added to the history only, and the rest is saved as an edit.
+
+        Without ``publish`` the mark gets no post and no crosspost, for a mark
+        that another piece's post already tells about.
+
+        ``place`` is where the owner saw the item, as a check-in told in the
+        mark post: UNCHANGED keeps it, None removes it. One more finish with a
+        place adds a visit; a finish added to the history only, or a wish,
+        takes no place.
         """
         # A Mark may have cached this row before a crosspost replaced its ID.
         self.shelfmember = (
@@ -750,6 +769,9 @@ class Mark:
                 )
                 again = False
                 created_time = None
+                # the earlier finish has no post to tell where it was, and
+                # the place of the current one is not about it
+                place = UNCHANGED
 
         shelfmember_changed, update_mode, log_entry = self._update_shelf_member(
             shelf_type,
@@ -766,6 +788,35 @@ class Mark:
         )
         self._update_rating(rating_grade, normalized_visibility, last_visibility)
         self._update_log_entry(log_entry)
+        shelfmember = self.shelfmember
+        assert shelfmember is not None
+        if publish and MADE_BY_CHECKIN_KEY in shelfmember.metadata:
+            # with a post of its own, it is no longer the mark a check-in made
+            shelfmember.metadata = {
+                k: v
+                for k, v in shelfmember.metadata.items()
+                if k != MADE_BY_CHECKIN_KEY
+            }
+            ShelfMember.objects.filter(pk=shelfmember.pk).update(
+                metadata=shelfmember.metadata
+            )
+        if shelf_type == ShelfType.WISHLIST:
+            # a wish tells of no visit: any visit so far is a past one
+            Checkin.update_for_source(
+                shelfmember, UNCHANGED, None, last_visibility, new_visit=True
+            )
+        elif publish:
+            latest = shelfmember.latest_post_id
+            Checkin.update_for_source(
+                shelfmember,
+                place,
+                place_private,
+                last_visibility,
+                new_visit=again,
+                # a new status starts a new post; any other change renders
+                # or reposts the latest one
+                rerendered={latest} if latest and update_mode != 2 else None,
+            )
 
         self._sync_timeline(
             update_mode,
@@ -774,6 +825,7 @@ class Mark:
             shelf_type,
             created=last_shelf_type is None,
             language=language,
+            publish=publish,
         )
 
     def delete(self, keep_tags=False):

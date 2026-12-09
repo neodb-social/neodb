@@ -66,6 +66,23 @@
 		.converted-object-tz {
 			white-space: nowrap;
 		}
+
+		.event-status {
+			margin-left: 0.25em;
+			padding: 0 0.4em;
+			border: 1px solid var(--pico-muted-border-color);
+			border-radius: var(--pico-border-radius);
+			white-space: nowrap;
+		}
+
+		.event-status-eventcancelled {
+			color: var(--pico-del-color);
+			border-color: var(--pico-del-color);
+		}
+	}
+
+	.event-teaser p {
+		margin: 0.25em 0 0;
 	}
 
 	.converted-object-card + .converted-object-details {
@@ -706,4 +723,21 @@ section.replies section.replies {
 
 #image-attachments .image-attachment {
   margin-bottom: 0.5em;
+}
+
+.event-owner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5em;
+  margin-top: 0.5em;
+
+  form {
+    margin: 0;
+  }
+
+  [role="button"],
+  button {
+    width: auto;
+    margin: 0;
+  }
 }

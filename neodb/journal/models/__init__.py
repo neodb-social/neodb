@@ -5,6 +5,10 @@ from .attachment import (
     is_owned_upload,
     link_attachments_to_piece,
 )
+from .checkin import MAX_CHECKIN_PHOTOS, Checkin
+
+# CollectionMember.note is a jsondata field, which the Piece.note accessor
+# shadows once Note is defined: no module above may import .note
 from .collection import UNMARKED, Collection, CollectionMember, FeaturedCollection
 from .comment import Comment
 from .common import (
@@ -23,6 +27,7 @@ from .common import (
     reindex_loose_posts,
 )
 from .crosspost import CrosspostRetry
+from .event import Event, EventStatus, local_times, time_zone_names, zone_of
 from .like import Like
 from .mark import Mark
 from .mixins import UserOwnedObjectMixin
@@ -54,6 +59,12 @@ from .wrapped import WrappedDeck
 __all__ = [
     "Article",
     "Attachment",
+    "Checkin",
+    "Event",
+    "EventStatus",
+    "local_times",
+    "time_zone_names",
+    "zone_of",
     "Collection",
     "CollectionMember",
     "Content",
@@ -75,6 +86,7 @@ __all__ = [
     "prefetch_latest_posts",
     "q_piece_visible_to_user",
     "Like",
+    "MAX_CHECKIN_PHOTOS",
     "Mark",
     "Note",
     "Rating",

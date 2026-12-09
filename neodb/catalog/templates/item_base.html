@@ -110,6 +110,11 @@
                   <br>
                 {% endif %}
                 <small>{{ mark.created_time | date }}</small>
+                {% shown_place mark.shelfmember as visit %}
+                {% if visit %}
+                  <br>
+                  <small><i class="fa-solid fa-location-dot"></i> {{ visit.item.display_title }}</small>
+                {% endif %}
               </button>
             </div>
             <div class="small-only item-actions-row">

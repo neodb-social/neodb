@@ -291,6 +291,11 @@ article.item-card {
       font-size: var(--dc-fs-xs);
     }
 
+    .mark-place {
+      color: var(--dc-muted);
+      font-size: var(--dc-fs-xs);
+    }
+
     >.action {
       float: none;
     }
