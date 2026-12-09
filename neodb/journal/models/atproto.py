@@ -68,6 +68,8 @@ RSVP_STATUS = {
 }
 # as much of the text as the .ics of the event carries
 EVENT_DESCRIPTION_MAX_CHARS = 2000
+# the event page of atmo.rsvp, as its own links give it
+ATMO_RSVP_EVENT_URL = "https://atmo.rsvp/p/{did}/e/{rkey}"
 # the country of community.lexicon.location.address
 _COUNTRY_LENGTH = (2, 10)
 

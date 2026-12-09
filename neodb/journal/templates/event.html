@@ -68,6 +68,12 @@
               <a href="{% url 'journal:user_events_ics' event.owner.username %}"
                  title="{% trans 'Public events of the organizer, for a calendar app' %}"><i class="fa-regular fa-calendar"></i> {% trans "Calendar feed" %}</a>
             {% endif %}
+            {% if atmo_rsvp_url %}
+              <a href="{{ atmo_rsvp_url }}"
+                 target="_blank"
+                 rel="noopener"
+                 title="{% trans 'ATProto record' %}"><i class="fa-brands fa-bluesky"></i> atmo.rsvp</a>
+            {% endif %}
           </span>
         </p>
         {% if request.user.is_authenticated or event.owner.anonymous_viewable %}

@@ -221,21 +221,24 @@ An event of another server has no event record, so an answer to it writes
 nothing. The write runs in a job after the answer is saved; a failure is
 logged and the answer stands without its record.
 
-When the event stops being public or is deleted, the answer records of
-members here are deleted from their repositories, once and at most 500 for
-an event. Answers given before the event record existed, or before the
-member turned "publish records" on, are not written later.
+When the event stops being public or is deleted, a job deletes the answer
+records of members here from their repositories, at most 500 for an event.
+A record whose delete fails keeps its key in the answer, so that the next
+change of the answer or an unlink tries again. Answers given before the
+event record existed, or before the member turned "publish records" on, are
+not written later.
 
 ### Answers from the Atmosphere
 
-The page of a public event with a record shows how many answers other
-ATProto apps hold for it, from a [Constellation](https://constellation.microcosm.blue)
-backlink index (`NEODB_CONSTELLATION_URL`; empty turns it off). The page
-loads the line after it is shown, and the count is cached for 15 minutes.
-Only the `at://` URI of the public event record is sent. The index counts
-the records that point at the event record whatever their status, so the
-line tells "answers", and the answer records of members here, which the page
-lists already, are left out of the count.
+The page of a public event with a record links the event on atmo.rsvp, a
+third-party event app, and shows how many answers the Atmosphere holds for
+it, from a [Constellation](https://constellation.microcosm.blue) backlink
+index (`NEODB_CONSTELLATION_URL`; empty turns it off). The page loads the
+line after it is shown, and the count is cached for 15 minutes (a failure
+for 5). Only the `at://` URI of the public event record is sent. The index
+counts the records that point at the event record whatever their status, so
+the line tells "answers"; the answer records of members here are part of
+the count.
 
 ## Record keys
 
@@ -271,11 +274,14 @@ require a linked Bluesky/ATProto account and are only written for **public**
 pieces (PDS records are world-readable). When a piece's visibility leaves
 public, or the piece is deleted, its records are removed.
 
-Records are written when a piece is saved; turning "publish records" on
+A crosspost of a public piece to Bluesky writes its records also with
+"publish records" off; an answer is never crossposted, so its record needs
+the preference. Records are written when a piece is saved; turning "publish records" on
 does not write the records of older pieces, and turning it off does not
 remove the records already written. Unlinking the account removes the
-event and answer records written to it (at most 50 of each), since they
-could no longer be changed; the records of marks, reviews and articles stay.
+event and answer records written to it (at most 20 of each, stopping at the
+first failure of the repository), since they could no longer be changed;
+the records of marks, reviews and articles stay.
 
 ## Lexicon publication
 

@@ -69,6 +69,7 @@ if TYPE_CHECKING:
 
 from .article import _COVER_BLOB_MAX_SIZE, _normalize_tags
 from .atproto import (
+    ATMO_RSVP_EVENT_URL,
     EVENT_NSID,
     RSVP_NSID,
     RSVP_STATUS,
@@ -94,7 +95,7 @@ INVITEE_LIMIT = 50
 ANSWER_RECORD_CLEANUP_LIMIT = 500
 # event and answer records deleted at most from a repository being unlinked
 # (each of the two), as the unlink request waits for them
-UNLINK_RECORD_LIMIT = 50
+UNLINK_RECORD_LIMIT = 20
 _NO_RSVP: dict[str, Any] = {"going": 0, "maybe": 0, "mine": None, "approval": None}
 # the end of the local start day is at most this long after the start
 _LONGEST_DAY = timedelta(hours=26)
@@ -1276,21 +1277,23 @@ class Event(Piece):
 
     def drop_answer_records(self) -> None:
         """Have the answer records that members here published to this event
-        deleted from their repositories."""
-        if self.local and self.pk:
+        deleted from their repositories; a failure is logged, as the change
+        of the event stands without it."""
+        if not self.local or not self.pk:
+            return
+        try:
             drop_answer_records(self.all_post_ids)
+        except Exception as e:
+            logger.warning(f"{self} answer records cleanup error {e}")
 
-    def answer_record_count(self) -> int:
-        """How many answers of members here to this event have a record."""
-        post_ids = self.all_post_ids
-        if not post_ids:
-            return 0
-        return PostInteraction.objects.filter(
-            post_id__in=post_ids,
-            type="rsvp",
-            state__in=Takahe._LIVE_INTERACTION,
-            metadata__has_key=Takahe.ANSWER_RECORD_KEY,
-        ).count()
+    @staticmethod
+    def atmo_rsvp_url(ref: dict[str, str] | None) -> str | None:
+        """The page of atmo.rsvp, an event app of the Atmosphere, that shows
+        the event record ``ref`` (from atproto_record_ref) and its answers."""
+        parts = ref["uri"].removeprefix("at://").split("/") if ref else []
+        if len(parts) != 3:
+            return None
+        return ATMO_RSVP_EVENT_URL.format(did=parts[0], rkey=parts[2])
 
     @classmethod
     def visible_at(
@@ -1495,63 +1498,92 @@ class Event(Piece):
         return doc
 
 
-def _forget_answer_records(row_pks: list[int]) -> None:
+_UNSET: Any = object()
+
+
+def _answer_ref(row: PostInteraction) -> dict[str, str] | None:
+    ref = (row.metadata or {}).get(Takahe.ANSWER_RECORD_KEY)
+    return ref if isinstance(ref, dict) and ref.get("rkey") else None
+
+
+def _set_answer_ref(
+    row_pk: int,
+    ref: dict[str, str] | None,
+    answer: tuple[str | None, bool] | None = None,
+    if_ref: Any = _UNSET,
+) -> bool:
+    """Set or, with None, clear the record key of an answer, in a short lock
+    of its row: only while it still gives ``answer`` (value, standing) and
+    still has the key ``if_ref``, when given. False when it changed."""
     with transaction.atomic(using="takahe"):
-        for row in PostInteraction.objects.select_for_update().filter(pk__in=row_pks):
-            metadata = dict(row.metadata or {})
-            if metadata.pop(Takahe.ANSWER_RECORD_KEY, None) is not None:
-                row.metadata = metadata or None
-                row.save(update_fields=["metadata"])
+        row = PostInteraction.objects.select_for_update().filter(pk=row_pk).first()
+        if row is None:
+            return True
+        standing = row.state in Takahe._LIVE_INTERACTION
+        if answer is not None and (row.value, standing) != answer:
+            return False
+        if if_ref is not _UNSET and _answer_ref(row) != if_ref:
+            return False
+        metadata = dict(row.metadata or {})
+        if ref is None:
+            if metadata.pop(Takahe.ANSWER_RECORD_KEY, None) is None:
+                return True
+        elif metadata.get(Takahe.ANSWER_RECORD_KEY) == ref:
+            return True
+        else:
+            metadata[Takahe.ANSWER_RECORD_KEY] = ref
+        row.metadata = metadata or None
+        row.save(update_fields=["metadata"])
+        return True
 
 
 def drop_answer_records(post_ids: list[int]) -> None:
     """Have the answer records of members here to the event posts
-    ``post_ids`` deleted from their repositories, by the job that deletes
-    the records of a piece: once, best effort, at most
-    ANSWER_RECORD_CLEANUP_LIMIT, the newest first. The answers stay. A record
-    in a repository that its member no longer links is left, as no
-    credentials for it remain."""
+    ``post_ids`` deleted from their repositories by a job, at most
+    ANSWER_RECORD_CLEANUP_LIMIT, the newest first. The answers stay."""
     if not post_ids:
         return
-    rows = list(
-        PostInteraction.objects.filter(
-            post_id__in=post_ids,
-            type="rsvp",
-            metadata__has_key=Takahe.ANSWER_RECORD_KEY,
-        ).order_by("-pk")[:ANSWER_RECORD_CLEANUP_LIMIT]
-    )
-    if not rows:
-        return
+    refs: list[tuple[int, int, str, str]] = []
+    for row in PostInteraction.objects.filter(
+        post_id__in=post_ids,
+        type="rsvp",
+        metadata__has_key=Takahe.ANSWER_RECORD_KEY,
+    ).order_by("-pk")[:ANSWER_RECORD_CLEANUP_LIMIT]:
+        ref = _answer_ref(row)
+        if ref:
+            refs.append((row.pk, row.identity_id, ref["rkey"], ref.get("did", "")))
+    if refs:
+        django_rq.get_queue("mastodon").enqueue(delete_answer_records, refs)
+
+
+def delete_answer_records(refs: list[tuple[int, int, str, str]]) -> None:
+    """Delete answer records, each given as (row, identity, rkey, DID), from
+    the repositories of their members, and forget their keys. The refs come
+    with the job, so that it works also after the rows are gone. A record
+    whose delete fails keeps its key, so that a later change of the answer
+    or an unlink tries again; one in a repository that its member no longer
+    links is forgotten, as no credentials for it remain."""
     users = dict(
         APIdentity.objects.filter(
-            pk__in={r.identity_id for r in rows}, user__isnull=False
+            pk__in={identity_pk for _row, identity_pk, _rkey, _did in refs},
+            user__isnull=False,
         ).values_list("pk", "user_id")
     )
-    dids = dict(
-        BlueskyAccount.objects.filter(user_id__in=users.values()).values_list(
-            "user_id", "uid"
-        )
-    )
-    refs: dict[int, set[str]] = {}
-    for row in rows:
-        ref = (row.metadata or {}).get(Takahe.ANSWER_RECORD_KEY)
-        user_pk = users.get(row.identity_id)
-        if (
-            isinstance(ref, dict)
-            and user_pk
-            and ref.get("rkey")
-            and dids.get(user_pk) == ref.get("did")
-        ):
-            refs.setdefault(user_pk, set()).add(ref["rkey"])
-    _forget_answer_records([r.pk for r in rows])
-    queue = django_rq.get_queue("mastodon")
-    for user_pk, rkeys in refs.items():
-        queue.enqueue(
-            Piece._delete_crossposts,
-            user_pk,
-            {},
-            [[RSVP_NSID, rkey] for rkey in sorted(rkeys)],
-        )
+    accounts = {
+        a.user.pk: a
+        for a in BlueskyAccount.objects.filter(
+            user_id__in=users.values()
+        ).select_related("user")
+        if a.user
+    }
+    for row_pk, identity_pk, rkey, did in refs:
+        account = accounts.get(users.get(identity_pk))
+        try:
+            if account is not None and account.uid == did:
+                account.delete_record(RSVP_NSID, rkey)
+            _set_answer_ref(row_pk, None, if_ref={"rkey": rkey, "did": did})
+        except Exception as e:
+            logger.warning(f"answer {row_pk} record delete error {e}")
 
 
 def sync_answer_record(post_pk: int, identity_pk: int) -> None:
@@ -1567,7 +1599,20 @@ def sync_answer_record(post_pk: int, identity_pk: int) -> None:
         logger.warning(f"answer record of {identity_pk} on post {post_pk} error {e}")
 
 
+# rounds of a sync while the answer keeps changing under it; each change
+# queues a sync of its own anyway
+_ANSWER_SYNC_ROUNDS = 3
+
+
+def _record_ref_of(event_pk: int) -> dict[str, str] | None:
+    event = Event.objects.filter(pk=event_pk).select_related("owner").first()
+    return event.atproto_record_ref if event else None
+
+
 def _sync_answer_record(post_pk: int, identity_pk: int) -> None:
+    """The repository is written with no lock held, as a PDS may take
+    seconds; the key of the record is stored before a write, so that a drop
+    or a take-back finds it, and the answer is checked again after it."""
     event = Event.get_by_post_id(post_pk)
     if event is None or not event.local:
         return
@@ -1575,34 +1620,45 @@ def _sync_answer_record(post_pk: int, identity_pk: int) -> None:
     user = identity.user if identity else None
     account = user.bluesky if user else None
     publish = bool(user and account and user.preference.bluesky_publish_records)
-    subject = event.atproto_record_ref
-    # the row stays locked while the repository is written, as a piece is
-    # in _sync_bluesky_records, so that two jobs of one answer take turns
-    with transaction.atomic(using="takahe"):
+    for _round in range(_ANSWER_SYNC_ROUNDS):
         row = (
-            PostInteraction.objects.select_for_update()
-            .filter(type="rsvp", identity_id=identity_pk, post_id=post_pk)
+            PostInteraction.objects.filter(
+                type="rsvp", identity_id=identity_pk, post_id=post_pk
+            )
             .order_by("-pk")
             .first()
         )
         if row is None:
             return
-        metadata = dict(row.metadata or {})
-        ref = metadata.get(Takahe.ANSWER_RECORD_KEY)
-        live = row.state in Takahe._LIVE_INTERACTION and row.value in RSVP_STATUS
-        if live and subject and publish and account:
-            rkey = build_answer_rkey(event, identity_pk)
+        ref = _answer_ref(row)
+        standing = row.state in Takahe._LIVE_INTERACTION
+        answer = (row.value, standing)
+        subject = _record_ref_of(event.pk)
+        if standing and row.value in RSVP_STATUS and subject and publish and account:
+            rkey = (
+                ref["rkey"]
+                if ref and ref.get("did") == account.uid
+                else build_answer_rkey(event, identity_pk)
+            )
+            new_ref: dict[str, str] | None = {"rkey": rkey, "did": account.uid}
+            if not _set_answer_ref(row.pk, new_ref, answer):
+                continue
             record = build_answer_record(subject, row.value or "", row.published)
             account.put_record(RSVP_NSID, rkey, record)
-            metadata[Takahe.ANSWER_RECORD_KEY] = {"rkey": rkey, "did": account.uid}
-        elif isinstance(ref, dict):
-            if account and ref.get("rkey") and account.uid == ref.get("did"):
+            if _record_ref_of(event.pk) is None:
+                # the event stopped being public meanwhile
+                account.delete_record(RSVP_NSID, rkey)
+                _set_answer_ref(row.pk, None, if_ref=new_ref)
+                return
+        elif ref:
+            if account and account.uid == ref.get("did"):
                 account.delete_record(RSVP_NSID, ref["rkey"])
-            metadata.pop(Takahe.ANSWER_RECORD_KEY)
+            new_ref = None
         else:
             return
-        row.metadata = metadata or None
-        row.save(update_fields=["metadata"])
+        if _set_answer_ref(row.pk, new_ref, answer):
+            return
+    logger.warning(f"answer of {identity_pk} on post {post_pk} kept changing")
 
 
 def drop_records_of_account(account: BlueskyAccount) -> None:
@@ -1610,7 +1666,8 @@ def drop_records_of_account(account: BlueskyAccount) -> None:
     records and the answer records written to it, at most
     UNLINK_RECORD_LIMIT of each, the newest first, and have the answers of
     others to those events deleted too: none of them could be changed or
-    deleted later. Best effort; runs in the unlink request."""
+    deleted later. Best effort: it runs in the unlink request, so it stops
+    at the first failure of the repository."""
     user_pk = account.user.pk if account.user else None
     did = account.uid
     if not user_pk or not did:
@@ -1629,7 +1686,7 @@ def drop_records_of_account(account: BlueskyAccount) -> None:
             account.delete_record(EVENT_NSID, event.atproto_document_rkey())
         except Exception as e:
             logger.warning(f"{event} unlink record delete error {e}")
-            continue
+            return
         with transaction.atomic():
             locked = Event.objects.select_for_update().filter(pk=event.pk).first()
             if locked is not None:
@@ -1650,15 +1707,13 @@ def drop_records_of_account(account: BlueskyAccount) -> None:
         identity_id=identity.pk,
         **{f"metadata__{Takahe.ANSWER_RECORD_KEY}__did": did},
     ).order_by("-pk")[:UNLINK_RECORD_LIMIT]
-    deleted: list[int] = []
     for row in rows:
-        ref = (row.metadata or {}).get(Takahe.ANSWER_RECORD_KEY) or {}
+        ref = _answer_ref(row)
+        if not ref:
+            continue
         try:
-            if ref.get("rkey"):
-                account.delete_record(RSVP_NSID, ref["rkey"])
+            account.delete_record(RSVP_NSID, ref["rkey"])
         except Exception as e:
             logger.warning(f"answer {row.pk} unlink record delete error {e}")
-            continue
-        deleted.append(row.pk)
-    if deleted:
-        _forget_answer_records(deleted)
+            return
+        _set_answer_ref(row.pk, None, if_ref=ref)

@@ -73,7 +73,9 @@ def atmosphere_answer_total(uri: str) -> int | None:
             timeout=ATMOSPHERE_TIMEOUT,
         )
         response.raise_for_status()
-        value = response.json().get("total")
+        data = response.json()
+        # {"total": n} as it answers; the page does not document the shape
+        value = data.get("total", data.get("count"))
         if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
             total = value
     except Exception as e:
@@ -246,6 +248,7 @@ def event_retrieve(request: HttpRequest, event_uuid: str) -> HttpResponse:
         else None
     )
     identity = viewer.identity if viewer else None
+    ref = event.atproto_record_ref
     return render(
         request,
         "event.html",
@@ -254,18 +257,17 @@ def event_retrieve(request: HttpRequest, event_uuid: str) -> HttpResponse:
             "when": event.when_text(zone),
             "attendees": event.attendees(identity),
             "invited": event.invited(identity),
-            "atmosphere": bool(constellation_url())
-            and event.atproto_record_ref is not None,
+            "atmo_rsvp_url": Event.atmo_rsvp_url(ref),
+            "atmosphere": bool(constellation_url()) and ref is not None,
         },
     )
 
 
 @require_http_methods(["GET"])
 def event_atmosphere(request: HttpRequest, event_uuid: str) -> HttpResponse:
-    """The line of the event page that tells how many answered the event
-    with other ATProto apps, loaded after the page; empty without a record,
-    a count or such an answer. Answers of members here with a record are
-    shown on the page already, so they are not counted again."""
+    """The line of the event page that tells how many answers to the event
+    the Atmosphere holds, those of members here with a record included;
+    loaded after the page, and empty without a record or a count."""
     event = get_object_or_404(
         Event.objects.select_related("owner"), uid=get_uuid_or_404(event_uuid)
     )
@@ -274,11 +276,10 @@ def event_atmosphere(request: HttpRequest, event_uuid: str) -> HttpResponse:
         raise PermissionDenied(_("Insufficient permission"))
     ref = event.atproto_record_ref
     total = atmosphere_answer_total(ref["uri"]) if ref else None
-    count = max(0, total - event.answer_record_count()) if ref and total else 0
     return render(
         request,
         "_event_atmosphere.html",
-        {"count": count, "uri": ref["uri"] if ref else ""},
+        {"count": total or 0, "url": Event.atmo_rsvp_url(ref)},
     )
 
 

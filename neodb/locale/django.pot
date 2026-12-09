@@ -13420,7 +13420,7 @@ msgstr ""
 msgid "Base URL of the Constellation backlink index that counts the answers to a public event from other ATProto apps. The count is not shown when empty."
 msgstr ""
 
-#: journal/templates/_event_atmosphere.html:5
+#: journal/templates/event.html:75
 msgid "ATProto record"
 msgstr ""
 
