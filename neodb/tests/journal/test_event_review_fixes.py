@@ -6,7 +6,9 @@ from typing import Any
 
 import httpx
 import pytest
+from django.db import connections
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -129,6 +131,48 @@ class TestEventReviewFixes:
         )
         assert r.status_code == 400
         assert "No one found for @someone@down.example" in r.content.decode()
+
+    def test_two_peers_of_one_name_in_two_cases_stay_invited(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        lower = _make_remote_identity("rvremote")
+        event = self._event(invitees=[self.remote, lower])
+
+        def dead(*args: Any, **kwargs: Any) -> None:
+            raise httpx.ConnectError("the peer is down")
+
+        monkeypatch.setattr(httpx.Client, "send", dead)
+        client = _client(self.organizer)
+        r = client.post(
+            event.edit_url,
+            self._form(
+                invitees="@RvRemote@remote.example @rvremote@remote.example",
+                title="Moved",
+            ),
+        )
+        assert r.status_code == 302
+        assert set(
+            Event.objects.get(pk=event.pk).invitees.values_list("pk", flat=True)
+        ) == {self.remote.pk, lower.pk}
+        # a third case names neither for sure, so it is looked up
+        r = client.post(event.edit_url, self._form(invitees="@RVREMOTE@remote.example"))
+        assert r.status_code == 400
+
+    def test_bell_reads_no_event_rows_when_none_is_unread(self) -> None:
+        TimelineEvent.objects.create(
+            identity_id=self.guest.identity.pk,
+            type="followed",
+            subject_identity_id=self.other.identity.pk,
+        )
+        with CaptureQueriesContext(connections["takahe"]) as ctx:
+            r = _client(self.guest).get(reverse("social:notification"))
+        assert r.context["unread"] == 1
+        assert not [
+            q
+            for q in ctx.captured_queries
+            if 'FROM "activities_timelineevent"' in q["sql"]
+            and '"in_reply_to" IS NULL' in q["sql"]
+        ]
 
     def test_invitee_input_is_bounded(self) -> None:
         client = _client(self.organizer)

@@ -1841,20 +1841,6 @@ class Post(StatorModel):
             )
         return document
 
-    def to_uninvite_ap(self) -> dict:
-        """
-        The Delete that takes a local event from a person no longer invited
-        to it: of a bare Tombstone, with an id of its own each time.
-        """
-        return canonicalise(
-            {
-                "type": "Delete",
-                "id": f"{self.object_uri}#uninvite-{Snowflake.generate_post()}",
-                "actor": self.author.actor_uri,
-                "object": {"id": self.object_uri, "type": "Tombstone"},
-            }
-        )
-
     def to_fan_out_ap(self, type_: str) -> dict | None:
         """
         Returns the canonicalised AP document for delivering this post to a
@@ -3041,15 +3027,19 @@ class Post(StatorModel):
         local event mentions, its invitations. ``removed`` and ``added`` are
         identity ids; one removed whom the event still mentions is skipped.
 
-        A removed person loses a followers-only event: deliveries not sent
-        yet are dropped, and here it leaves their timeline unless they follow
-        the organizer. A peer gets a Delete of a bare Tombstone, unless the
-        event still reaches their inbox, as a shared inbox, where a Delete
-        would take it from every person there. A public, unlisted or local
-        event reaches them anyway, so nothing is done for it.
+        A member here who is removed loses a followers-only event unless they
+        follow the organizer: deliveries to them not sent yet are dropped,
+        and it leaves their timeline. A peer keeps the copy its server
+        received; later changes are not sent to them. No Delete is sent:
+        Mastodon keeps a Tombstone of a deleted status and then refuses a
+        Create of it, so the event could not reach that server again, by a
+        new invitation or a new follower there. A delivery to a removed peer
+        not sent yet is dropped only when no one else on that server is
+        still reached, as one delivery stands for a whole shared inbox.
 
         A peer that the edit adds gets a Create, one for each inbox: the
         Update of the edit alone does not show them an event they never had.
+        Not one whom the organizer blocks, or who blocks the organizer.
         """
         from .timeline_event import TimelineEvent
 
@@ -3067,53 +3057,52 @@ class Post(StatorModel):
         if post.visibility == cls.Visibilities.local_only:
             return
         if removed and post.visibility == cls.Visibilities.followers:
-            FanOut.transition_perform_queryset(
-                FanOut.objects.filter(
-                    subject_post=post,
-                    identity_id__in=removed,
-                    type__in=[FanOut.Types.post, FanOut.Types.post_edited],
-                    state=FanOutStates.new,
-                    state_locked_until__isnull=True,
-                ),
-                FanOutStates.skipped,
-            )
             following = set(
                 post.author.inbound_follows.accepted()
                 .filter(source_id__in=removed)
                 .values_list("source_id", flat=True)
             )
+            remote_targets = [t for t in post.get_targets() if not t.local]
+            domains = {t.domain_id for t in remote_targets}
+            inboxes = {t.shared_inbox_uri or t.inbox_uri for t in remote_targets}
+            dropped = [
+                identity.pk
+                for identity in Identity.objects.filter(pk__in=removed - following)
+                if identity.local
+                or (
+                    identity.domain_id not in domains
+                    and (identity.shared_inbox_uri or identity.inbox_uri) not in inboxes
+                )
+            ]
+            if dropped:
+                FanOut.transition_perform_queryset(
+                    FanOut.objects.filter(
+                        subject_post=post,
+                        identity_id__in=dropped,
+                        type__in=[FanOut.Types.post, FanOut.Types.post_edited],
+                        state=FanOutStates.new,
+                        state_locked_until__isnull=True,
+                    ),
+                    FanOutStates.skipped,
+                )
             TimelineEvent.objects.filter(
                 subject_post=post,
                 identity_id__in=removed - following,
                 identity__local=True,
                 type__in=[TimelineEvent.Types.post, TimelineEvent.Types.mentioned],
             ).delete()
-            targets = set(post.get_targets())
-            reached = {
-                t.shared_inbox_uri or t.inbox_uri for t in targets if not t.local
-            }
-            gone = [
-                identity
-                for identity in Identity.objects.filter(
-                    pk__in=removed - following, local=False
-                )
-                if identity not in targets
-                and (identity.shared_inbox_uri or identity.inbox_uri) not in reached
-            ]
-            sent: set[str] = set()
-            for identity in gone:
-                inbox = identity.shared_inbox_uri or identity.inbox_uri
-                if not inbox or inbox in sent:
-                    continue
-                sent.add(inbox)
-                FanOut.objects.create(
-                    identity=identity,
-                    type=FanOut.Types.post_deleted,
-                    subject_post=post,
-                    subject_document=post.to_uninvite_ap(),
-                )
         if added:
-            sent = set()
+            added -= set(
+                post.author.outbound_blocks.active()
+                .filter(mute=False, target_id__in=added)
+                .values_list("target_id", flat=True)
+            )
+            added -= set(
+                Block.objects.active()
+                .filter(mute=False, source_id__in=added, target=post.author)
+                .values_list("source_id", flat=True)
+            )
+            sent: set[str] = set()
             for identity in Identity.objects.filter(pk__in=added, local=False):
                 inbox = identity.shared_inbox_uri or identity.inbox_uri
                 if not inbox or inbox in sent:

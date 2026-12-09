@@ -113,10 +113,10 @@ def _public_posts(typ: int, identity: APIdentity) -> QuerySet[Post]:
 _HIDDEN_CHECKED = 200
 
 
-def _see_hidden_event_notifications(identity_pk: int) -> None:
-    """Marks as seen the unread notifications about events that the member
-    can no longer see, which the list leaves out, so that the count and the
-    dot leave them out too."""
+def _see_hidden_event_notifications(identity_pk: int) -> int:
+    """Marks as seen the newest unread notifications about events that the
+    member can no longer see, which the list leaves out, so that the count
+    and the dot leave them out too; how many it marked."""
     rows = dict(
         TimelineEvent.objects.filter(
             Q(type__in=_SEEN_EVENT_TYPES)
@@ -124,10 +124,12 @@ def _see_hidden_event_notifications(identity_pk: int) -> None:
             identity_id=identity_pk,
             seen=False,
             subject_post__type="Event",
-        ).values_list("pk", "subject_post_id")[:_HIDDEN_CHECKED]
+        )
+        .order_by("-created")
+        .values_list("pk", "subject_post_id")[:_HIDDEN_CHECKED]
     )
     if not rows:
-        return
+        return 0
     visible = set(
         Takahe.filter_posts_visible_to(
             Post.objects.filter(pk__in=set(rows.values())), identity_pk
@@ -136,19 +138,30 @@ def _see_hidden_event_notifications(identity_pk: int) -> None:
     hidden = [pk for pk, post_id in rows.items() if post_id not in visible]
     if hidden:
         TimelineEvent.objects.filter(pk__in=hidden).update(seen=True)
+    return len(hidden)
+
+
+def _unread(identity_pk: int, limit: int, undismissed: bool) -> list[bool]:
+    """Of the newest unread notifications, whether each is about an event,
+    which the member may no longer see."""
+    events = Takahe.get_events(identity_pk, _all_notification_types).filter(seen=False)
+    if undismissed:
+        events = events.filter(dismissed=False)
+    return [
+        post_type == "Event" and (kind in _SEEN_EVENT_TYPES or kind == "mentioned")
+        for kind, post_type in events.values_list("type", "subject_post__type")[:limit]
+    ]
 
 
 def _unread_count(user) -> str | int:
     """Unread notifications for the bell in the page header, capped for display."""
-    _see_hidden_event_notifications(user.identity.pk)
-    unread_ids = list(
-        Takahe.get_events(user.identity.pk, _all_notification_types)
-        .filter(seen=False, dismissed=False)
-        .values_list("pk", flat=True)[: MAX_UNREAD_DISPLAY + 1]
-    )
-    if len(unread_ids) > MAX_UNREAD_DISPLAY:
+    identity_pk = user.identity.pk
+    unread = _unread(identity_pk, MAX_UNREAD_DISPLAY + 1, True)
+    if any(unread) and _see_hidden_event_notifications(identity_pk):
+        unread = _unread(identity_pk, MAX_UNREAD_DISPLAY + 1, True)
+    if len(unread) > MAX_UNREAD_DISPLAY:
         return f"{MAX_UNREAD_DISPLAY}+"
-    return len(unread_ids)
+    return len(unread)
 
 
 def _add_interaction_to_events(events, identity_id):
@@ -597,12 +610,11 @@ def unread_notifications_status(request):
         has_crosspost_failure = False
         passkey_closed = True
     else:
-        _see_hidden_event_notifications(request.user.identity.pk)
-        has_unread = (
-            Takahe.get_events(request.user.identity.pk, _all_notification_types)
-            .filter(seen=False)
-            .exists()
-        )
+        identity_pk = request.user.identity.pk
+        unread = _unread(identity_pk, 1, False)
+        if unread and unread[0] and _see_hidden_event_notifications(identity_pk):
+            unread = _unread(identity_pk, 1, False)
+        has_unread = bool(unread)
         has_unread_messages = Takahe.has_unread_conversations(request.user.identity.pk)
         has_crosspost_failure = CrosspostRetry.objects.filter(
             user=request.user

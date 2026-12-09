@@ -351,15 +351,31 @@ class EventForm(forms.Form):
         self.invited = invited or []
 
     def _handle_key(self, handle: str) -> tuple[str, str]:
+        """The name as typed and the site of a handle, in lowercase."""
         username, _, domain = handle.lstrip("@").partition("@")
         owner_domain = (self.owner.domain_name if self.owner else "") or ""
-        return username.lower(), (domain or owner_domain).lower()
+        return username, (domain or owner_domain).lower()
+
+    def _invited_as(self, key: tuple[str, str]) -> APIdentity | None:
+        """The person invited now whom a handle names: the one of that name
+        in any case when only one is, else the one of the exact name, as a
+        peer may serve Alice and alice as two people."""
+        username, domain = key
+        same = [
+            i
+            for i in self.invited
+            if (i.domain_name or "").lower() == domain
+            and (i.username or "").lower() == username.lower()
+        ]
+        if len(same) == 1:
+            return same[0]
+        return next((i for i in same if i.username == username), None)
 
     def clean_invitees(self) -> list[APIdentity] | None:
         """The people a handle names, @name here or @name@host elsewhere, as
         a mention names them; None when the form has no such field. Those
-        invited already are matched by name and site, in any case, with no
-        lookup; only new handles are looked up, a peer's over the network."""
+        invited already are matched by name and site with no lookup; only
+        new handles are looked up, a peer's over the network."""
         if "invitees" not in self.data or self.owner is None:
             return None
         handles: dict[tuple[str, str], str] = {}
@@ -383,12 +399,13 @@ class EventForm(forms.Form):
                 ),
                 params={"limit": INVITEE_LIMIT},
             )
-        invited = {
-            ((i.username or "").lower(), (i.domain_name or "").lower()): i
-            for i in self.invited
-        }
-        kept = [invited[key] for key in handles if key in invited]
-        new = [handle for key, handle in handles.items() if key not in invited]
+        kept: list[APIdentity] = []
+        new: list[str] = []
+        for key, handle in handles.items():
+            if person := self._invited_as(key):
+                kept.append(person)
+            else:
+                new.append(handle)
         identities, unknown = (
             Takahe.resolve_handles(new, self.owner.pk) if new else ([], [])
         )
@@ -397,7 +414,12 @@ class EventForm(forms.Form):
                 _("No one found for %(handles)s"),
                 params={"handles": ", ".join(unknown)},
             )
-        return kept + [Takahe.get_or_create_remote_apidentity(i) for i in identities]
+        people: dict[int, APIdentity] = {}
+        for person in kept + [
+            Takahe.get_or_create_remote_apidentity(i) for i in identities
+        ]:
+            people.setdefault(person.pk, person)
+        return list(people.values())
 
     def clean_related_item(self) -> Item | None:
         value = self.cleaned_data.get("related_item", "").strip()

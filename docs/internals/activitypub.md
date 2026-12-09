@@ -345,10 +345,18 @@ can then answer it even when it is followers-only and they do not follow the
 organizer. The invited people are named in the event as it is sent, in `cc`
 and in its `Mention` tags, also when it is followers-only: everyone who gets
 the event can see who is invited, and Mastodon clients show them in the
-`mentions` of the status. Gancio drops an `Event` with a tag that is not a
-`Hashtag`, so an event with invited people does not reach it. A private event
-mentions no one, so its invited people are kept but not sent the event. NeoDB keeps at most 50 invited people for an event, and drops the
-people that the organizer blocks or who block the organizer.
+`mentions` of the status. The tags of an event are `Mention` and `Hashtag`
+only, which is what Gancio accepts. A private event mentions no one, so its
+invited people are kept but not sent the event. NeoDB keeps at most 50 invited
+people for an event, and drops the people that the organizer blocks or who
+block the organizer.
+
+When an edit removes an invited person, a member here loses a followers-only
+event unless they follow the organizer. A person on another server who was
+invited keeps the copy that server received; later changes are not sent to
+them. No `Delete` is sent: Mastodon keeps a tombstone of a deleted status and
+refuses it again after that, so a new invitation, or a new follower on that
+server, could not get the event.
 
 The actor of a member has an `upcomingEvents` collection (FEP-8a8e): an
 `OrderedCollection` of the public events of the member that are not over,

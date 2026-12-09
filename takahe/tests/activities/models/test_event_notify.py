@@ -134,6 +134,8 @@ def test_invitees_are_mentioned_and_reached(
         mentions=[other_identity, remote_identity],
     )
     document = post.to_ap()
+    # Gancio accepts only these kinds of tag
+    assert {t["type"] for t in document["tag"]} <= {"Mention", "Hashtag"}
     mentions = [t for t in document["tag"] if t["type"] == "Mention"]
     assert {m["href"] for m in mentions} == {
         other_identity.actor_uri,
@@ -283,48 +285,57 @@ def _followers_event(
     return post
 
 
+def _peer(remote_identity: Identity, n: int) -> Identity:
+    """One more person on the server of ``remote_identity``, behind the same
+    shared inbox."""
+    Identity.objects.filter(pk=remote_identity.pk).update(
+        shared_inbox_uri="https://remote.test/inbox/"
+    )
+    return Identity.objects.create(
+        actor_uri=f"https://remote.test/test-actor-{n}/",
+        inbox_uri=f"https://remote.test/@test{n}/inbox/",
+        shared_inbox_uri="https://remote.test/inbox/",
+        username=f"test{n}",
+        domain=remote_identity.domain,
+        local=False,
+    )
+
+
+def _remove(post: Post, removed: list[Identity]) -> None:
+    post.mentions.remove(*removed)
+    InboxMessage.create_internal(
+        {
+            "type": "EventInvitees",
+            "object": post.pk,
+            "removed": [i.pk for i in removed],
+            "added": [],
+        }
+    )
+    message = InboxMessage.objects.latest("pk")
+    assert str(InboxMessageStates.handle_received(message)) == "processed"
+
+
 @pytest.mark.django_db
 def test_removed_invitees_lose_a_followers_only_event(
     identity: Identity,
     other_identity: Identity,
     remote_identity: Identity,
     config_system: Any,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     post = _followers_event(identity, [other_identity, remote_identity])
-    pending = FanOut.objects.create(
-        identity=other_identity, type=FanOut.Types.post, subject_post=post
-    )
-    post.mentions.clear()
-    InboxMessage.create_internal(
-        {
-            "type": "EventInvitees",
-            "object": post.pk,
-            "removed": [other_identity.pk, remote_identity.pk],
-            "added": [],
-        }
-    )
-    message = InboxMessage.objects.latest("pk")
-    assert str(InboxMessageStates.handle_received(message)) == "processed"
-    # the delivery not sent yet is dropped, the timeline rows go
-    pending.refresh_from_db()
-    assert pending.state == "skipped"
+    pending = [
+        FanOut.objects.create(identity=i, type=FanOut.Types.post, subject_post=post)
+        for i in (other_identity, remote_identity)
+    ]
+    _remove(post, [other_identity, remote_identity])
+    # deliveries not sent yet are dropped, and the timeline rows go
+    for fan_out in pending:
+        fan_out.refresh_from_db()
+        assert fan_out.state == "skipped"
     assert not TimelineEvent.objects.filter(subject_post=post, identity=other_identity)
-    # the peer gets a Delete of a bare Tombstone
-    [fan_out] = FanOut.objects.filter(subject_post=post, type="post_deleted")
-    assert fan_out.identity == remote_identity
-    document = fan_out.subject_document
-    assert document["type"] == "Delete"
-    assert document["object"] == {"id": post.object_uri, "type": "Tombstone"}
-    assert "#uninvite-" in document["id"]
-    sent: list[dict] = []
-    monkeypatch.setattr(
-        Identity,
-        "signed_request",
-        lambda self, method, uri, body=None: sent.append(body),
-    )
-    FanOutStates.handle_new(fan_out)
-    assert sent == [document]
+    # the peer keeps what its server got: a Delete would leave a tombstone
+    # there that refuses the event for good
+    assert not FanOut.objects.filter(subject_post=post, type="post_deleted").exists()
 
 
 @pytest.mark.django_db
@@ -334,51 +345,49 @@ def test_removed_invitee_who_follows_keeps_the_event(
     remote_identity: Identity,
     config_system: Any,
 ) -> None:
-    Follow.objects.create(
-        source=other_identity, target=identity, state=FollowStates.accepted
-    )
-    Follow.objects.create(
-        source=remote_identity, target=identity, state=FollowStates.accepted
-    )
+    for source in (other_identity, remote_identity):
+        Follow.objects.create(
+            source=source, target=identity, state=FollowStates.accepted
+        )
     post = _followers_event(identity, [other_identity, remote_identity])
-    post.mentions.clear()
-    Post.handle_event_invitees(
-        {"object": post.pk, "removed": [other_identity.pk, remote_identity.pk]}
+    update = FanOut.objects.create(
+        identity=remote_identity, type=FanOut.Types.post_edited, subject_post=post
     )
+    _remove(post, [other_identity, remote_identity])
     assert TimelineEvent.objects.filter(
         subject_post=post, identity=other_identity, type="post"
     ).exists()
-    assert not FanOut.objects.filter(subject_post=post, type="post_deleted").exists()
+    update.refresh_from_db()
+    assert update.state == "new"
 
 
 @pytest.mark.django_db
-def test_removed_invitee_on_a_reached_inbox_or_public_event_gets_nothing(
+def test_removed_invitee_on_a_shared_inbox_keeps_the_delivery_of_the_server(
     identity: Identity,
     remote_identity: Identity,
     config_system: Any,
 ) -> None:
-    neighbour = Identity.objects.create(
-        actor_uri="https://remote.test/test-actor-2/",
-        inbox_uri="https://remote.test/@test2/inbox/",
-        shared_inbox_uri="https://remote.test/inbox/",
-        username="test2",
-        domain=remote_identity.domain,
-        local=False,
-    )
-    Identity.objects.filter(pk=remote_identity.pk).update(
-        shared_inbox_uri="https://remote.test/inbox/"
-    )
+    neighbour = _peer(remote_identity, 2)
     Follow.objects.create(
         source=neighbour, target=identity, state=FollowStates.accepted
     )
     post = _followers_event(identity, [remote_identity])
-    post.mentions.clear()
-    Post.handle_event_invitees({"object": post.pk, "removed": [remote_identity.pk]})
-    assert not FanOut.objects.filter(subject_post=post, type="post_deleted").exists()
+    # the one delivery to the shared inbox, made out to the removed person
+    pending = FanOut.objects.create(
+        identity=remote_identity, type=FanOut.Types.post, subject_post=post
+    )
+    _remove(post, [remote_identity])
+    pending.refresh_from_db()
+    assert pending.state == "new"
+    assert neighbour in set(post.get_targets())
+    # a public event reaches them anyway
     public = _followers_event(identity, [remote_identity], visibility=0)
-    public.mentions.clear()
-    Post.handle_event_invitees({"object": public.pk, "removed": [remote_identity.pk]})
-    assert not FanOut.objects.filter(subject_post=public, type="post_deleted")
+    pending = FanOut.objects.create(
+        identity=remote_identity, type=FanOut.Types.post, subject_post=public
+    )
+    _remove(public, [remote_identity])
+    pending.refresh_from_db()
+    assert pending.state == "new"
 
 
 @pytest.mark.django_db
@@ -389,17 +398,7 @@ def test_added_invitee_of_a_peer_gets_a_create(
     config_system: Any,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    neighbour = Identity.objects.create(
-        actor_uri="https://remote.test/test-actor-2/",
-        inbox_uri="https://remote.test/@test2/inbox/",
-        username="test2",
-        domain=remote_identity.domain,
-        local=False,
-    )
-    for i in (remote_identity, neighbour):
-        Identity.objects.filter(pk=i.pk).update(
-            shared_inbox_uri="https://remote.test/inbox/"
-        )
+    neighbour = _peer(remote_identity, 2)
     post = _local_event(identity, mentions=[remote_identity, neighbour, other_identity])
     Post.handle_event_invitees(
         {
@@ -419,6 +418,27 @@ def test_added_invitee_of_a_peer_gets_a_create(
     FanOutStates.handle_new(create)
     assert sent[0]["type"] == "Create"
     assert sent[0]["object"]["id"] == post.object_uri
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("organizer_blocks", [True, False])
+def test_added_invitee_with_a_block_gets_nothing(
+    identity: Identity,
+    remote_identity: Identity,
+    config_system: Any,
+    organizer_blocks: bool,
+) -> None:
+    if organizer_blocks:
+        Block.objects.create(source=identity, target=remote_identity, mute=False)
+    else:
+        Block.objects.create(source=remote_identity, target=identity, mute=False)
+    post = _local_event(identity, mentions=[remote_identity])
+    Post.handle_event_invitees({"object": post.pk, "added": [remote_identity.pk]})
+    assert not FanOut.objects.filter(subject_post=post, type="post").exists()
+    # a mute is no block
+    Block.objects.all().update(mute=True)
+    Post.handle_event_invitees({"object": post.pk, "added": [remote_identity.pk]})
+    assert FanOut.objects.filter(subject_post=post, type="post").exists()
 
 
 @pytest.mark.django_db

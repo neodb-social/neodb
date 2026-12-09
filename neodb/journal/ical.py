@@ -144,6 +144,6 @@ def calendar(
         except Exception:
             # one event that cannot be written leaves out only it
             event = entry[0] if isinstance(entry, tuple) else entry
-            logger.exception(f"unable to write {event.uuid or event.title!r}")
+            logger.warning(f"unable to write {event.uuid or event.title!r}")
     lines.append("END:VCALENDAR")
     return "".join(fold(line) + "\r\n" for line in lines)

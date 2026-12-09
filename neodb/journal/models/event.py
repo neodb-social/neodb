@@ -1039,10 +1039,9 @@ class Event(Piece):
         joinMode free lets peers answer with Join (Mobilizon, Bonfire) or
         Accept (Friendica); with answers off, joinMode external and the
         event page tell them to look there instead. The tags here are
-        Hashtags only, as Gancio drops an Event with another kind; but takahe
-        adds a Mention for each person the post mentions, invitees among
-        them, so an event with invitees does not reach Gancio. The item it is
-        about is in relatedItem.
+        Hashtags; takahe adds a Mention for each person the post mentions,
+        invitees among them. The tags are Mentions and Hashtags only, which
+        is what Gancio accepts. The item it is about is in relatedItem.
         """
         end, display_end = self.ap_end_time
         tags: list[dict[str, Any]] = [
