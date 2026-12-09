@@ -6,6 +6,8 @@ from django.contrib.auth.decorators import login_required
 from django.core.exceptions import BadRequest, PermissionDenied
 from django.http import Http404, HttpResponse, HttpResponseRedirect
 from django.shortcuts import get_object_or_404, redirect, render
+from django.template.loader import render_to_string
+from django.utils.functional import Promise
 from django.utils.translation import gettext as _
 from django.views.decorators.http import require_http_methods
 
@@ -308,26 +310,53 @@ def post_unlike(request: AuthedHttpRequest, post_id: int):
     return render(request, "action_like_post.html", {"post": Takahe.get_post(post_id)})
 
 
+def _rsvp_error(message: str | Promise, status: int) -> HttpResponse:
+    # plain text, which the card shows next to the buttons
+    return HttpResponse(str(message), status=status, content_type="text/plain")
+
+
 @require_http_methods(["POST"])
 @login_required
-def post_rsvp(request: AuthedHttpRequest, post_id: int):
+def post_rsvp(request: AuthedHttpRequest, post_id: int) -> HttpResponse:
     """Give, change or, with an empty answer, take back an answer to an
-    event post; renders the answers of the card again."""
+    event post; renders the answers of the card again, and on the event
+    page its list of attendees too."""
     answer = request.POST.get("answer") or None
     identity_pk = request.user.identity.pk
     try:
         post = _get_viewable_post(request, post_id)
+    except BadRequest:
+        return _rsvp_error(_("Invalid parameter"), 400)
     except PermissionDenied:
-        # one who can no longer see the event may still take back an answer
+        # one who can no longer see the event may still take back an answer,
+        # and is shown nothing more of it
         post = Takahe.get_post(post_id)
         if answer or post is None or not Takahe.has_rsvp(post.pk, identity_pk):
-            raise
+            return _rsvp_error(_("Insufficient permission"), 403)
+        refusal = rsvp_refusal(post, identity_pk, None)
+        if refusal:
+            return _rsvp_error(refusal, 400)
+        Takahe.set_rsvp(post.pk, identity_pk, None)
+        record_activity("event_rsvp", "web")
+        return HttpResponse("")
     refusal = rsvp_refusal(post, identity_pk, answer)
     if refusal:
-        raise BadRequest(refusal)
+        return _rsvp_error(refusal, 400)
     Takahe.set_rsvp(post.pk, identity_pk, answer)
     record_activity("event_rsvp", "web")
-    return render(request, "_event_rsvp.html", {"post": Takahe.get_post(post_id)})
+    post = Takahe.get_post(post_id)
+    on_page = bool(request.POST.get("attendees"))
+    html = render_to_string(
+        "_event_rsvp.html", {"post": post, "rsvp_on_page": on_page}, request=request
+    )
+    event = post.piece if post and on_page else None
+    if isinstance(event, Event):
+        html += render_to_string(
+            "_event_attendees.html",
+            {"attendees": event.attendees(request.user.identity), "oob": True},
+            request=request,
+        )
+    return HttpResponse(html)
 
 
 @require_http_methods(["POST"])

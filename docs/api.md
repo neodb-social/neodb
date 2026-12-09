@@ -152,7 +152,8 @@ events change, a JSON document is POSTed to the URL with
   piece (as in `GET /api/me/shelf/item/{uuid}`, `/api/me/note/item/{uuid}/`,
   `/api/review/{uuid}`, `/api/collection/{uuid}`, `/api/article/{uuid}`,
   `/api/me/checkin/item/{uuid}/`, `/api/me/event/{uuid}`),
-  minus fields the API documents as deprecated.
+  minus fields the API documents as deprecated. An event leaves out
+  `going_count`, `maybe_count` and `my_rsvp`.
 - On `delete`, `object` only identifies the piece: `{"uuid": "..."}`, or
   `{"item": {"uuid": "..."}}` for a mark, since marks are addressed by item.
 

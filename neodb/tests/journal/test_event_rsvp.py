@@ -3,7 +3,9 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
+from django.db import connections
 from django.test import Client
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -94,7 +96,7 @@ class TestEventRsvp:
         assert r.status_code == 400
         # an answer given before can still be taken back
         html = _client(self.member).get(event.url).content.decode()
-        assert 'class="activated"' in html
+        assert 'aria-pressed="true"' in html
         assert '{"answer": "maybe"}' not in html
         assert self._answer(self.member, event.latest_post_id, "").status_code == 200
         assert self._live(event.latest_post_id, self.member) is None
@@ -109,12 +111,15 @@ class TestEventRsvp:
         r = self._answer(self.member, post_id, "going")
         assert r.status_code == 200
         html = r.content.decode()
-        assert "1 going, 0 maybe" in html
-        assert 'class="activated"' in html
+        assert "1 going" in html
+        assert "maybe</span>" not in html
+        assert 'aria-pressed="true"' in html
         row = self._live(post_id, self.member)
         assert row is not None and row.value == "going"
         r = self._answer(self.member, post_id, "maybe")
-        assert "0 going, 1 maybe" in r.content.decode()
+        html = r.content.decode()
+        assert "1 maybe" in html
+        assert "going</span>" not in html
         changed = self._live(post_id, self.member)
         assert changed is not None and changed.pk == row.pk
         assert changed.value == "maybe"
@@ -128,7 +133,8 @@ class TestEventRsvp:
         }
         r = self._answer(self.member, post_id, "")
         assert r.status_code == 200
-        assert "0 going, 0 maybe" in r.content.decode()
+        # no zero counts: nothing when nobody is going or maybe
+        assert "event-rsvp-counts" not in r.content.decode()
         assert self._live(post_id, self.member) is None
         assert self._answer(self.member, post_id, "perhaps").status_code == 400
 
@@ -166,7 +172,7 @@ class TestEventRsvp:
         assert "You are the host" in html
         assert rsvp_url not in html
         html = _client().get(event.url).content.decode()
-        assert "0 going, 0 maybe" in html
+        assert "event-rsvp-counts" not in html
         assert rsvp_url not in html
         event.cancel()
         html = _client(self.member).get(event.url).content.decode()
@@ -186,7 +192,9 @@ class TestEventRsvp:
         html = _client(self.viewer).get(event.url).content.decode()
         assert "@rsvpmem@" in html
         assert "@rsvpoth@" not in html
-        assert "event-attendees" not in _client().get(event.url).content.decode()
+        assert (
+            'class="event-attendees"' not in _client().get(event.url).content.decode()
+        )
         # one the viewer mutes or blocks is not listed
         Takahe.mute(self.viewer.identity.pk, self.member.identity.pk)
         assert "@rsvpmem@" not in _client(self.viewer).get(event.url).content.decode()
@@ -205,7 +213,9 @@ class TestEventRsvp:
         assert self._live(post_id, self.member) is not None
         # one with no answer to take back gets nothing
         assert self._answer(self.other, post_id, "").status_code == 403
-        assert self._answer(self.member, post_id, "").status_code == 200
+        r = self._answer(self.member, post_id, "")
+        assert r.status_code == 200
+        assert r.content == b""
         assert self._live(post_id, self.member) is None
         assert self._answer(self.member, post_id, "").status_code == 403
 
@@ -253,6 +263,112 @@ class TestEventRsvp:
         summary = Takahe.rsvp_summaries([new_id], self.other.identity.pk)[new_id]
         assert summary["maybe"] == 0
         assert summary["mine"] is None
+
+    def test_post_of_an_event_saved_before_the_switch(self):
+        event = self._event()
+        post_id = event.latest_post_id
+        assert post_id
+        # the post of an event from before the switch tells external
+        post = Post.objects.get(pk=post_id)
+        obj = dict(_obj(post), joinMode="external")
+        Post.objects.filter(pk=post_id).update(type_data={"object": obj})
+        assert event.rsvp_enabled
+        r = self._answer(self.member, post_id, "going")
+        assert r.status_code == 200
+        assert 'aria-pressed="true"' in r.content.decode()
+        Event.objects.filter(pk=event.pk).update(rsvp_enabled=False)
+        assert self._answer(self.other, post_id, "going").status_code == 400
+
+    def test_organizer_blocks_and_suspended_members_are_left_out(self):
+        event = self._event()
+        post_id = event.latest_post_id
+        assert post_id
+        self._answer(self.member, post_id, "going")
+        self._answer(self.other, post_id, "going")
+        self._answer(self.viewer, post_id, "maybe")
+        Takahe.block(self.organizer.identity.pk, self.member.identity.pk)
+        TakaheIdentity.objects.filter(pk=self.viewer.identity.pk).update(
+            restriction=TakaheIdentity.Restriction.blocked
+        )
+        summary = Takahe.rsvp_summaries([post_id], None)[post_id]
+        assert summary["going"] == 1
+        assert summary["maybe"] == 0
+        for viewer in (self.organizer, self.other):
+            [going] = event.attendees(viewer.identity)
+            assert going["total"] == 1
+            assert [i.pk for i in going["identities"]] == [self.other.identity.pk]
+        html = _client(self.other).get(event.url).content.decode()
+        assert "1 going" in html
+        assert "@rsvpmem@" not in html
+
+    def test_counts_beyond_the_list_are_told(self):
+        event = self._event()
+        post_id = event.latest_post_id
+        assert post_id
+        for user in (self.member, self.other, self.viewer):
+            self._answer(user, post_id, "going")
+        [going] = event.attendees(self.organizer.identity, limit=1)
+        assert going["total"] == 3
+        assert going["more"] == 2
+        html = _client(self.organizer).get(event.url).content.decode()
+        assert "3 going" in html
+        # one the viewer mutes is not listed, and not told as more
+        Takahe.mute(self.organizer.identity.pk, self.viewer.identity.pk)
+        [going] = event.attendees(self.organizer.identity, limit=1)
+        assert going["total"] == 3
+        assert going["more"] == 1
+
+    def test_attendee_list_comes_with_the_answer_on_the_event_page(self):
+        event = self._event()
+        post_id = event.latest_post_id
+        assert post_id
+        html = _client(self.member).get(event.url).content.decode()
+        assert '<div id="event-attendees">' in html
+        assert '"attendees": "1"' in html
+        url = reverse("journal:post_rsvp", args=[post_id])
+        r = _client(self.member).post(url, {"answer": "going", "attendees": "1"})
+        html = r.content.decode()
+        assert 'id="event-attendees" hx-swap-oob="true"' in html
+        assert "@rsvpmem@" in html
+        # a card in a feed gets the card alone
+        r = _client(self.other).post(url, {"answer": "maybe"})
+        html = r.content.decode()
+        assert "event-attendees" not in html
+        assert '"attendees": "1"' not in html
+
+    def test_errors_are_plain_text_for_the_card(self):
+        event = self._event()
+        post_id = event.latest_post_id
+        assert post_id
+        r = self._answer(self.organizer, post_id, "going")
+        assert r.status_code == 400
+        assert r["Content-Type"].startswith("text/plain")
+        assert r.content.decode() == "The organizer does not answer their own event."
+        html = _client(self.member).get(event.url).content.decode()
+        assert 'class="event-rsvp-error" role="alert" hidden' in html
+        assert '<button type="button"' in html
+        assert 'aria-pressed="false"' in html
+        assert 'id="rsvp_' not in html
+
+    def test_profile_loads_event_answers_at_once(self):
+        for n in range(3):
+            self._event(title=f"Club {n}")
+        url = f"/users/{self.organizer.username}/"
+
+        def rsvp_queries(user: User | None) -> int:
+            client = _client(user)
+            client.get(url)
+            with CaptureQueriesContext(connections["takahe"]) as ctx:
+                assert client.get(url).status_code == 200
+            return sum(
+                1
+                for q in ctx.captured_queries
+                if "activities_postinteraction" in q["sql"] and "'rsvp'" in q["sql"]
+            )
+
+        # three event cards: the counts in one query, the own answers in one
+        assert rsvp_queries(None) == 1
+        assert rsvp_queries(self.member) == 2
 
     def test_made_private_keeps_answers_for_the_organizer(self):
         event = self._event()
@@ -309,9 +425,12 @@ class TestRemoteEventRsvp:
         html = self._page(post)
         rsvp_url = reverse("journal:post_rsvp", args=[post.pk])
         assert rsvp_url in html
-        assert "0 going, 0 maybe on" in html
+        assert "event-rsvp-counts" not in html
         r = _client(self.member).post(rsvp_url, {"answer": "going"})
         assert r.status_code == 200
+        # a peer's event: the count is of members here
+        assert "On " in r.content.decode()
+        assert "1 going" in r.content.decode()
         row = PostInteraction.objects.get(
             post=post, identity_id=self.member.identity.pk
         )
@@ -330,7 +449,7 @@ class TestRemoteEventRsvp:
         )
         html = self._page(post)
         assert "Waiting for the organizer" in html
-        assert "0 going, 0 maybe" in html
+        assert "event-rsvp-counts" not in html
         PostInteraction.objects.filter(post=post).update(
             metadata={"approval": "rejected"}
         )
@@ -467,7 +586,12 @@ class TestEventRsvpApi:
         assert r.status_code == 200
         r = self._call("delete", f"/api/event/{uuid}/rsvp", self.member)
         assert r.status_code == 200
-        assert r.json()["answer"] is None
+        assert r.json() == {
+            "answer": None,
+            "approval": None,
+            "going_count": None,
+            "maybe_count": None,
+        }
         r = self._call("delete", f"/api/event/{uuid}/rsvp", self.member)
         assert r.status_code == 403
 

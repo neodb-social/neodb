@@ -754,8 +754,38 @@ section.replies section.replies {
     white-space: nowrap;
   }
 
+  // the answers are buttons, drawn as the action links next to them
+  .action button[type="button"] {
+    all: unset;
+    cursor: pointer;
+    white-space: nowrap;
+    color: var(--pico-muted-color);
+    opacity: 0.5;
+
+    &:hover,
+    &:focus-visible {
+      color: var(--pico-primary);
+      opacity: 1;
+    }
+
+    &:focus-visible {
+      outline: 2px solid var(--pico-primary-focus);
+      outline-offset: 2px;
+      border-radius: var(--pico-border-radius);
+    }
+
+    &[aria-pressed="true"] {
+      color: var(--pico-primary);
+      opacity: 1;
+    }
+  }
+
   i {
     color: var(--pico-muted-color);
+  }
+
+  .event-rsvp-error {
+    color: var(--pico-del-color);
   }
 }
 

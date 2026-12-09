@@ -1,10 +1,14 @@
+from typing import Any
+
 from django import template
+from django.template import Context
 from django.utils.html import format_html
 from django.utils.safestring import SafeString
 from django.utils.translation import gettext as _
 
 from journal.models import Checkin, Piece, rsvp_info
 from journal.models.mark import Mark
+from takahe.models import Post
 from takahe.utils import Takahe
 
 register = template.Library()
@@ -68,7 +72,7 @@ def pinned_post(context, post):
 
 
 @register.simple_tag(takes_context=True)
-def event_rsvp(context, post):
+def event_rsvp(context: Context, post: Post) -> dict[str, Any] | None:
     user = context["request"].user
     identity_pk = user.identity.pk if user and user.is_authenticated else None
     return rsvp_info(post, identity_pk)

@@ -108,6 +108,31 @@ class TestEventExportImport:
         importer.run()
         assert len(self._imported()) == 2
 
+    def test_ndjson_without_the_switch_reads_on(self, tmp_path):
+        exporter = NdjsonExporter.create(user=self.user1)
+        exporter.run()
+        older = tmp_path / "older.zip"
+        with (
+            zipfile.ZipFile(exporter.local_path()) as zf,
+            zipfile.ZipFile(older, "w") as out,
+        ):
+            for name in zf.namelist():
+                data = zf.read(name)
+                if name == "journal.ndjson":
+                    lines = data.decode().splitlines()
+                    records = [json.loads(line) for line in lines[1:]]
+                    for record in records:
+                        record.pop("rsvp_enabled", None)
+                    data = "\n".join(
+                        [lines[0], *(json.dumps(r) for r in records)]
+                    ).encode()
+                out.writestr(name, data)
+        importer = NdjsonImporter.create(user=self.user2, file=str(older), visibility=0)
+        importer.run()
+        assert importer.metadata["failed"] == 0
+        # the party was off, and its object tells external: read as on
+        assert [e.rsvp_enabled for e in self._imported()] == [True, True]
+
     def test_csv_round_trip(self):
         exporter = CsvExporter.create(user=self.user1)
         exporter.run()

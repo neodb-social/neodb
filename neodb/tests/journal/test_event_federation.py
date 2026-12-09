@@ -245,6 +245,9 @@ class TestEventFederation:
         assert obj["timezone"] == "America/New_York"
         assert obj["place"]["uuid"] == self.place.uuid
         assert obj["related_item"]["uuid"] == self.book.uuid
+        # the answers are no change of the event, and depend on who asks
+        assert obj["rsvp_enabled"] is True
+        assert not {"going_count", "maybe_count", "my_rsvp"} & set(obj)
         assert event.to_webhook_change("delete")["object"] == {"uuid": event.uuid}
 
     def test_schema_org_and_post_page(self):

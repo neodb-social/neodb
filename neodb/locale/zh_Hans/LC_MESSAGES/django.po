@@ -13287,24 +13287,9 @@ msgstr "移除封面图片"
 msgid "The online link must be an http or https URL."
 msgstr "线上链接须为 http 或 https 网址。"
 
-#: social/templates/_event_rsvp.html:14
-#, python-format
-msgid "%(going)s going, %(maybe)s maybe"
-msgstr "%(going)s 人参加，%(maybe)s 人可能参加"
-
-#: social/templates/_event_rsvp.html:16
-#, python-format
-msgid "%(going)s going, %(maybe)s maybe on %(site)s"
-msgstr "%(site)s 上 %(going)s 人参加，%(maybe)s 人可能参加"
-
 #: journal/forms.py:309
 msgid "Allow people to RSVP"
 msgstr "允许他人报名"
-
-#: journal/templates/event.html:136
-#, python-format
-msgid "And %(more)s more."
-msgstr "还有 %(more)s 人。"
 
 #: journal/models/event.py:535 social/templates/_event_rsvp.html:27
 msgid "Going"
@@ -13358,3 +13343,26 @@ msgstr "等待主办方确认"
 #: social/templates/_event_rsvp.html:21
 msgid "You are the host"
 msgstr "你是主办方"
+
+#: social/templates/_event_rsvp.html:14
+#, python-format
+msgid "On %(site)s:"
+msgstr "%(site)s 上："
+
+#: social/templates/_event_rsvp.html:17
+#, python-format
+msgid "%(counter)s going"
+msgid_plural "%(counter)s going"
+msgstr[0] "%(counter)s 人参加"
+
+#: social/templates/_event_rsvp.html:21
+#, python-format
+msgid "%(counter)s maybe"
+msgid_plural "%(counter)s maybe"
+msgstr[0] "%(counter)s 人可能参加"
+
+#: journal/templates/_event_attendees.html:26
+#, python-format
+msgid "And %(counter)s more."
+msgid_plural "And %(counter)s more."
+msgstr[0] "还有 %(counter)s 人。"

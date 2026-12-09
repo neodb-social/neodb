@@ -52,7 +52,9 @@
                alt="{{ event.title }}">
         {% endif %}
         {% if event.latest_post %}
-          <div class="post">{% include "_converted_object_card.html" with post=event.latest_post %}</div>
+          <div class="post">
+            {% include "_converted_object_card.html" with post=event.latest_post rsvp_on_page=1 %}
+          </div>
         {% else %}
           <p>
             <i class="fa-regular fa-calendar" title="{% trans "Time" %}"></i> {{ when }}
@@ -83,34 +85,7 @@
             {% for tag in event.normalized_tags %}<span class="tag-list"><span>{{ tag }}</span></span>{% endfor %}
           </p>
         {% endif %}
-        {% if attendees %}
-          <section class="event-attendees">
-            {% for group in attendees %}
-              <h6>
-                {{ group.label }} <small>{{ group.total }}</small>
-              </h6>
-              <ul>
-                {% for identity in group.identities %}
-                  <li>
-                    <a href="{{ identity.url }}"
-                       class="nickname"
-                       title="@{{ identity.handle }}">
-                      <img class="avatar"
-                           src="{{ identity.local_icon_url }}"
-                           alt=""
-                           width="24"
-                           height="24">
-                      {{ identity.name|default:identity.username }}
-                    </a>
-                  </li>
-                {% endfor %}
-              </ul>
-              {% if group.more %}
-                <small>{% blocktranslate with more=group.more %}And {{ more }} more.{% endblocktranslate %}</small>
-              {% endif %}
-            {% endfor %}
-          </section>
-        {% endif %}
+        {% include "_event_attendees.html" %}
         <footer>
           <span class="action inline">
             {% if event.latest_post %}

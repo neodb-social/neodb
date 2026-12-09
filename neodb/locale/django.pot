@@ -13229,23 +13229,8 @@ msgstr ""
 msgid "The online link must be an http or https URL."
 msgstr ""
 
-#: social/templates/_event_rsvp.html:14
-#, python-format
-msgid "%(going)s going, %(maybe)s maybe"
-msgstr ""
-
-#: social/templates/_event_rsvp.html:16
-#, python-format
-msgid "%(going)s going, %(maybe)s maybe on %(site)s"
-msgstr ""
-
 #: journal/forms.py:309
 msgid "Allow people to RSVP"
-msgstr ""
-
-#: journal/templates/event.html:136
-#, python-format
-msgid "And %(more)s more."
 msgstr ""
 
 #: journal/models/event.py:535 social/templates/_event_rsvp.html:27
@@ -13300,3 +13285,29 @@ msgstr ""
 #: social/templates/_event_rsvp.html:21
 msgid "You are the host"
 msgstr ""
+
+#: social/templates/_event_rsvp.html:14
+#, python-format
+msgid "On %(site)s:"
+msgstr ""
+
+#: social/templates/_event_rsvp.html:17
+#, python-format
+msgid "%(counter)s going"
+msgid_plural "%(counter)s going"
+msgstr[0] ""
+msgstr[1] ""
+
+#: social/templates/_event_rsvp.html:21
+#, python-format
+msgid "%(counter)s maybe"
+msgid_plural "%(counter)s maybe"
+msgstr[0] ""
+msgstr[1] ""
+
+#: journal/templates/_event_attendees.html:26
+#, python-format
+msgid "And %(counter)s more."
+msgid_plural "And %(counter)s more."
+msgstr[0] ""
+msgstr[1] ""

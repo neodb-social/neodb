@@ -13,7 +13,7 @@ from django.core.cache import cache
 from django.core.files import File
 from django.core.files.images import ImageFile
 from django.core.signing import b62_encode
-from django.db.models import Count, OuterRef, Q, QuerySet, Subquery
+from django.db.models import Count, Exists, OuterRef, Q, QuerySet, Subquery
 from django.utils import timezone
 from django.db import connections, transaction
 from django.utils.dateparse import parse_datetime
@@ -1261,6 +1261,29 @@ class Takahe:
         )
 
     @staticmethod
+    def _shown_rsvps(**filters: Any) -> QuerySet[PostInteraction]:
+        """The answers standing on event posts that are counted and listed:
+        not those of a deleted or suspended identity, nor of one that the
+        organizer blocks."""
+        blocked = Block.objects.filter(
+            source_id=OuterRef("post__author_id"),
+            target_id=OuterRef("identity_id"),
+            mute=False,
+            state__in=["new", "sent", "awaiting_expiry"],
+        )
+        return (
+            PostInteraction.objects.filter(
+                type="rsvp",
+                state__in=Takahe._LIVE_INTERACTION,
+                identity__deleted__isnull=True,
+                **filters,
+            )
+            .exclude(identity__restriction=Identity.Restriction.blocked)
+            .exclude(Exists(blocked))
+            .filter(Takahe._counted_rsvp())
+        )
+
+    @staticmethod
     def rsvp_summaries(
         post_pks: list[int], identity_pk: int | None
     ) -> dict[int, dict[str, Any]]:
@@ -1279,8 +1302,7 @@ class Takahe:
             identity__deleted__isnull=True,
         )
         counts = (
-            live.filter(value__in=["going", "maybe"])
-            .filter(Takahe._counted_rsvp())
+            Takahe._shown_rsvps(post_id__in=post_pks, value__in=["going", "maybe"])
             .values("post_id", "value")
             .annotate(n=Count("identity_id", distinct=True))
         )
@@ -1310,21 +1332,15 @@ class Takahe:
     @staticmethod
     def rsvp_attendees(
         post_pk: int, answer: str, hidden_ids: Iterable[int], limit: int
-    ) -> tuple[list[Identity], int]:
+    ) -> tuple[list[Identity], int, int]:
         """Who gave ``answer`` to an event post, the latest first, but those
-        in ``hidden_ids``; at most ``limit`` of them, and how many in all."""
-        rows = (
-            PostInteraction.objects.filter(
-                post_id=post_pk,
-                type="rsvp",
-                value=answer,
-                state__in=Takahe._LIVE_INTERACTION,
-                identity__deleted__isnull=True,
-            )
-            .filter(Takahe._counted_rsvp())
-            .exclude(identity_id__in=list(hidden_ids))
-        )
-        total = rows.values("identity_id").distinct().count()
+        in ``hidden_ids``; at most ``limit`` of them. Also how many gave it,
+        as the counts tell, and how many more than those listed the viewer
+        could see."""
+        shown = Takahe._shown_rsvps(post_id=post_pk, value=answer)
+        total = shown.values("identity_id").distinct().count()
+        rows = shown.exclude(identity_id__in=list(hidden_ids))
+        seeable = rows.values("identity_id").distinct().count()
         identities: list[Identity] = []
         seen: set[int] = set()
         for row in rows.select_related("identity").order_by("-published")[: limit * 2]:
@@ -1334,7 +1350,7 @@ class Takahe:
             identities.append(row.identity)
             if len(identities) >= limit:
                 break
-        return identities, total
+        return identities, total, max(seeable - len(identities), 0)
 
     @staticmethod
     def uninteract_post(post_pk: int, identity_pk: int, type: str):
@@ -2094,16 +2110,16 @@ class Takahe:
                 parent.thread_replies = [*(parent.thread_replies or []), child]
             budget -= len(children)
             level = children
+        flat: list[Post] = []
+        stack = list(replies)
+        while stack:
+            node = stack.pop()
+            flat.append(node)
+            stack.extend(node.thread_replies or [])
         if identity_pk:
-            flat: list[Post] = []
-            stack = list(replies)
-            while stack:
-                node = stack.pop()
-                flat.append(node)
-                stack.extend(node.thread_replies or [])
             Takahe.prefetch_interaction_flags(flat, identity_pk)
         else:
-            Takahe.prefetch_rsvp(replies, None)
+            Takahe.prefetch_rsvp(flat, None)
         return replies
 
     @staticmethod

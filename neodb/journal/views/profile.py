@@ -182,6 +182,7 @@ def profile(request: AuthedHttpRequest, user_name):
     else:
         recent_posts = list(Takahe.get_recent_posts(target.pk, viewer_identity_pk)[:10])
     prefetch_pieces_for_posts(recent_posts)
+    Takahe.prefetch_rsvp(recent_posts, viewer_identity_pk)
     default_layout.append({"id": "collection_created", "visibility": True})
     default_layout.append({"id": "collection_marked", "visibility": True})
     default_layout.append({"id": "people_person_following", "visibility": True})
@@ -264,6 +265,7 @@ def profile_posts_data(request: AuthedHttpRequest, user_name):
     )
     posts = list(qs[:20])
     prefetch_pieces_for_posts(posts)
+    Takahe.prefetch_rsvp(posts, viewer_pk)
     return render(
         request, "profile_posts.html", {"posts": posts, "user_name": user_name}
     )

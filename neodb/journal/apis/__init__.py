@@ -24,7 +24,7 @@ from journal.models import (
 from .article import ArticleSchema
 from .checkin import CheckinSchema
 from .collection import CollectionSchema
-from .event import EventSchema
+from .event import EventWebhookSchema
 from .note import NoteSchema
 from .review import ReviewSchema
 from .shelf import MarkSchema
@@ -37,6 +37,6 @@ Piece.webhook_schemas.update(
         Collection: CollectionSchema,
         Article: ArticleSchema,
         Checkin: CheckinSchema,
-        Event: EventSchema,
+        Event: EventWebhookSchema,
     }
 )

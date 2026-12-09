@@ -18,6 +18,7 @@ from common.api import (
     api,
 )
 from common.sentry import record_activity
+from common.utils import AuthedHttpRequest
 from takahe.utils import Takahe
 from users.apis import UserIdentitySchema
 from users.models import APIdentity, User
@@ -40,7 +41,10 @@ def _viewer_pk(context: Any) -> int | None:
     return user.identity.pk if isinstance(user, User) else None
 
 
-class EventSchema(Schema):
+class EventWebhookSchema(Schema):
+    """An event as a webhook sends it: without the answers, which are no
+    change of the event and depend on who asks."""
+
     id: str = Field(alias="absolute_url")
     uuid: str
     url: str
@@ -74,6 +78,22 @@ class EventSchema(Schema):
     rsvp_enabled: bool = Field(
         description="whether people may answer; of a peer's event, whether it takes answers from here"
     )
+
+    # an all-day event has its first and last day, as the input takes them
+    @staticmethod
+    def resolve_start_time(obj: Event) -> datetime:
+        if obj.all_day:
+            return datetime.combine(obj.first_date, time(0), obj.zone)
+        return obj.start_time
+
+    @staticmethod
+    def resolve_end_time(obj: Event) -> datetime | None:
+        if obj.all_day:
+            return datetime.combine(obj.last_date, time(0), obj.zone)
+        return obj.end_time
+
+
+class EventSchema(EventWebhookSchema):
     going_count: int = Field(
         description="going, of members here only for an event of a peer"
     )
@@ -93,19 +113,6 @@ class EventSchema(Schema):
     @staticmethod
     def resolve_my_rsvp(obj: Event, context: Any) -> str | None:
         return obj.rsvp_summary(_viewer_pk(context))["mine"]
-
-    # an all-day event has its first and last day, as the input takes them
-    @staticmethod
-    def resolve_start_time(obj: Event) -> datetime:
-        if obj.all_day:
-            return datetime.combine(obj.first_date, time(0), obj.zone)
-        return obj.start_time
-
-    @staticmethod
-    def resolve_end_time(obj: Event) -> datetime | None:
-        if obj.all_day:
-            return datetime.combine(obj.last_date, time(0), obj.zone)
-        return obj.end_time
 
 
 class EventInSchema(Schema):
@@ -151,8 +158,10 @@ class RsvpSchema(Schema):
     approval: str | None = Field(
         description="for a peer's event whose organizer approves each one: pending, accepted or rejected"
     )
-    going_count: int
-    maybe_count: int
+    going_count: int | None = Field(
+        description="null after taking back an answer to an event the user can no longer see"
+    )
+    maybe_count: int | None
 
 
 class AttendeeSchema(Schema):
@@ -439,19 +448,19 @@ def list_events_at_place(request, place_uuid: str):
     )
 
 
-def _rsvp_result(event: Event, identity_pk: int) -> dict[str, Any]:
+def _rsvp_result(event: Event, identity_pk: int, counts: bool = True) -> dict[str, Any]:
     post_id = event.latest_post_id
     summary = Takahe.rsvp_summaries([post_id], identity_pk)[post_id] if post_id else {}
     return {
         "answer": summary.get("mine"),
         "approval": summary.get("approval"),
-        "going_count": summary.get("going", 0),
-        "maybe_count": summary.get("maybe", 0),
+        "going_count": summary.get("going", 0) if counts else None,
+        "maybe_count": summary.get("maybe", 0) if counts else None,
     }
 
 
 def _answerable(
-    request, event_uuid: str, take_back: bool = False
+    request: AuthedHttpRequest, event_uuid: str, take_back: bool = False
 ) -> tuple[Event, Any] | Status:
     e = Event.get_by_url(event_uuid)
     if not e:
@@ -474,7 +483,9 @@ def _answerable(
     response={200: RsvpSchema, 400: Result, 401: Result, 403: Result, 404: Result},
     tags=["event"],
 )
-def rsvp_event(request, event_uuid: str, a_in: RsvpInSchema):
+def rsvp_event(
+    request: AuthedHttpRequest, event_uuid: str, a_in: RsvpInSchema
+) -> dict[str, Any] | Status:
     """
     Answer an event: `going`, `maybe` or `declined` (not going). A new answer
     replaces the one before. The organizer does not answer their own event;
@@ -500,10 +511,12 @@ def rsvp_event(request, event_uuid: str, a_in: RsvpInSchema):
     response={200: RsvpSchema, 400: Result, 401: Result, 403: Result, 404: Result},
     tags=["event"],
 )
-def unrsvp_event(request, event_uuid: str):
+def unrsvp_event(
+    request: AuthedHttpRequest, event_uuid: str
+) -> dict[str, Any] | Status:
     """
     Take back the answer of the current user to an event, also one the user
-    can no longer see.
+    can no longer see; the counts are null then.
     """
     r = _answerable(request, event_uuid, take_back=True)
     if isinstance(r, Status):
@@ -511,7 +524,7 @@ def unrsvp_event(request, event_uuid: str):
     event, post = r
     identity_pk = request.user.identity.pk
     Takahe.set_rsvp(post.pk, identity_pk, None)
-    return _rsvp_result(event, identity_pk)
+    return _rsvp_result(event, identity_pk, counts=event.is_visible_to(request.user))
 
 
 @api.get(
@@ -519,7 +532,9 @@ def unrsvp_event(request, event_uuid: str):
     response={200: list[AttendeeSchema], 401: Result, 403: Result, 404: Result},
     tags=["event"],
 )
-def list_event_attendees(request, event_uuid: str):
+def list_event_attendees(
+    request: AuthedHttpRequest, event_uuid: str
+) -> list[dict[str, Any]] | Status:
     """
     Who is going and who said maybe, the latest first, for an event the
     requesting user may see; who declined, for its organizer only. Answers

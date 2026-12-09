@@ -279,6 +279,17 @@ def related_item_at(url: Any, may_fetch: bool) -> Item | None:
     return item
 
 
+def _takes_answers_here(post: "Post", event: dict[str, Any]) -> bool:
+    """Whether members here may answer an event post: a local event as its
+    organizer set it, as the post of an event saved before the switch may
+    still tell otherwise; a peer's event as it tells."""
+    if post.local:
+        piece = post.piece
+        if isinstance(piece, Event):
+            return piece.rsvp_enabled
+    return rsvp_dialect(event) is not None
+
+
 def rsvp_refusal(post: "Post", identity_pk: int, answer: str | None) -> str | None:
     """Why a member may not give ``answer`` to an event post, None when it
     may. Taking an answer back (None) is always allowed. The viewer must be
@@ -292,7 +303,7 @@ def rsvp_refusal(post: "Post", identity_pk: int, answer: str | None) -> str | No
     if post.author_id == identity_pk:
         return _("The organizer does not answer their own event.")
     event = Takahe.event_object(post)
-    if rsvp_dialect(event) is None:
+    if not _takes_answers_here(post, event):
         return _("This event takes no answers here.")
     if answer != "declined" and not takes_attendees(event, dj_timezone.now()):
         return _("This event is over or cancelled.")
@@ -309,7 +320,7 @@ def rsvp_info(post: "Post", identity_pk: int | None) -> dict[str, Any] | None:
     summary = post.rsvp_summary
     if summary is None:
         summary = Takahe.rsvp_summaries([post.pk], identity_pk)[post.pk]
-    taken = rsvp_dialect(event) is not None
+    taken = _takes_answers_here(post, event)
     host = identity_pk is not None and identity_pk == post.author_id
     info = {
         **summary,
@@ -547,8 +558,9 @@ class Event(Piece):
     ) -> list[dict[str, Any]]:
         """Who is going and who said maybe, for a signed-in viewer; who is
         not going, for the organizer only. Without those the viewer blocks
-        or mutes, or who block the viewer. Empty for a peer's event, whose
-        answers are kept by the peer."""
+        or mutes, or who block the viewer; ``total`` is the count the card
+        shows, ``more`` those beyond ``limit``. Empty for a peer's event,
+        whose answers are kept by the peer."""
         post_id = self.latest_post_id
         if viewer is None or not self.local or not post_id:
             return []
@@ -561,7 +573,9 @@ class Event(Piece):
             answers.append(("declined", _("Not going")))
         groups = []
         for answer, label in answers:
-            identities, total = Takahe.rsvp_attendees(post_id, answer, hidden, limit)
+            identities, total, more = Takahe.rsvp_attendees(
+                post_id, answer, hidden, limit
+            )
             if total:
                 groups.append(
                     {
@@ -569,7 +583,7 @@ class Event(Piece):
                         "label": label,
                         "identities": identities,
                         "total": total,
-                        "more": max(total - len(identities), 0),
+                        "more": more,
                     }
                 )
         return groups
