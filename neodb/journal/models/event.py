@@ -14,7 +14,7 @@ from html import unescape
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Self, TypeGuard
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit, urlunsplit
 from zoneinfo import ZoneInfo, available_timezones
 
 from django.core.cache import cache
@@ -158,7 +158,7 @@ _AP_LOCATION_URLS = 2
 # a URL that a peer's event names is fetched at most once in this time
 _FETCH_KEY = "event_ref_fetch:"
 _FETCH_TTL = 3600
-_PEER_PLACE_PATH = re.compile(r"^/place/[A-Za-z0-9]{21,22}/?$")
+_PEER_PLACE_PATH = re.compile(r"^/place/([A-Za-z0-9]{21,22})/?$")
 _STATUS_FROM_AP = {
     "EventTentative": EventStatus.TENTATIVE,
     "EventCancelled": EventStatus.CANCELLED,
@@ -211,39 +211,42 @@ def _place_at(url: str, may_fetch: bool) -> Place | None:
     an OpenStreetMap element; a URL of any other site gives none and makes no
     request. A place not in the catalog yet is fetched only when
     ``may_fetch``, and a URL fetched lately is not fetched again."""
+    # a query or a fragment does not name another place
+    url = urlunsplit(urlsplit(url)._replace(query="", fragment=""))
     if FediverseInstance.is_local_item_url(url):
         return _live_place(Item.get_by_url(url, True))
-    if not (
-        OpenStreetMap.validate_url(url)
-        or (
-            urlparse(url).hostname in Takahe.get_neodb_peers()
-            and _PEER_PLACE_PATH.match(urlparse(url).path)
-        )
-    ):
-        return None
+    if osm_id := OpenStreetMap.url_to_id(url):
+        key = f"osm:{osm_id}"
+    else:
+        host = urlparse(url).hostname
+        m = _PEER_PLACE_PATH.match(urlparse(url).path)
+        if not (m and host in Takahe.get_neodb_peers()):
+            return None
+        key = f"neodb:{host}/{m[1]}"
     if known := place_from_ref({"id": url}):
         return known
     if not may_fetch:
         return None
     return _live_place(
         _fetched_once(
-            url,
+            key,
             lambda: _live_place(Item.get_by_ap_object({"type": "Place", "href": url})),
         )
     )
 
 
-def _fetched_once(url: str, fetch: Callable[[], Item | None]) -> Item | None:
-    """The item that ``fetch`` gives for a URL that a peer's event names; a
-    URL is fetched at most once in _FETCH_TTL, whether it resolved or not."""
-    key = _FETCH_KEY + hashlib.sha256(url.encode()).hexdigest()
+def _fetched_once(ref: str, fetch: Callable[[], Item | None]) -> Item | None:
+    """The item that ``fetch`` gives for a place or an item that a peer's
+    event names, by a ``ref`` that is the same for each URL of it; fetched at
+    most once in _FETCH_TTL, whether it resolved or not."""
+    key = _FETCH_KEY + hashlib.sha256(ref.encode()).hexdigest()
     fetched = cache.get(key)
     if fetched is not None:
         return Item.objects.filter(pk=fetched).first() if fetched else None
     try:
         item = fetch()
     except Exception as e:
-        logger.warning(f"unable to resolve {url}: {e}")
+        logger.warning(f"unable to resolve {ref}: {e}")
         item = None
     cache.set(key, item.pk if item else 0, _FETCH_TTL)
     return item
@@ -259,7 +262,9 @@ def related_item_at(url: Any, may_fetch: bool) -> Item | None:
     else:
         item = Item.get_by_remote_url(url)
         if item is None and may_fetch:
-            item = _fetched_once(url, lambda: Item.get_by_ap_object({"href": url}))
+            # a fragment is not sent to the server; a query may name the item
+            ref = urlunsplit(urlsplit(url)._replace(fragment=""))
+            item = _fetched_once(ref, lambda: Item.get_by_ap_object({"href": url}))
     if item is None or item.is_deleted or isinstance(item, Place):
         return None
     return item
@@ -981,6 +986,16 @@ class Event(Piece):
             "tags": _normalize_tags(tags),
         }
 
+    @staticmethod
+    def _fields_differ(event: "Event", fields: dict[str, Any]) -> bool:
+        for k, v in fields.items():
+            if k in ("place", "related_item"):
+                if getattr(event, f"{k}_id") != (v.pk if v else None):
+                    return True
+            elif getattr(event, k) != v:
+                return True
+        return False
+
     @classmethod
     def update_by_ap_object(
         cls,
@@ -1015,7 +1030,10 @@ class Event(Piece):
         if existing is not None:
             # without updated, as from a peer that does not send it, the
             # update is applied
-            if updated is not None and existing.edited_time >= updated:
+            if (
+                updated is not None and existing.edited_time >= updated
+            ) or not cls._fields_differ(existing, d):
+                # stale, or a redelivery that changes nothing kept here
                 existing.relink_post_id(post.pk)
                 return existing
             for k, v in d.items():

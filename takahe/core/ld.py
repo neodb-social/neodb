@@ -768,7 +768,7 @@ def _has_events(value: Any) -> bool:
 _EVENT_LIST_FIELDS = ("to", "cc", "tag", "attachment")
 
 
-def _list_event_fields(value) -> None:
+def _list_event_fields(value: Any) -> None:
     if isinstance(value, dict):
         if value.get("type") == "Event":
             for key in _EVENT_LIST_FIELDS:

@@ -152,7 +152,6 @@ _EVENT_STATUS_LABELS = {
 }
 
 
-# not functools.cache: takahe.utils star-imports this module after its own cache
 def _event_details(obj: dict[str, Any]) -> dict[str, Any]:
     """Time, status and places of an AS Event, local or remote.
 

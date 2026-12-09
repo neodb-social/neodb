@@ -11,6 +11,7 @@ from django.utils import timezone
 
 from catalog.models import Edition, IdType, Place
 from common.event_time import read_event_times
+from common.models import SiteConfig
 from journal.models import Event, EventStatus, local_times
 from takahe.ap_handlers import post_deleted, post_fetched
 from takahe.models import Follow, Post
@@ -300,10 +301,25 @@ class TestEventInbound:
                 assert not fetch.called, url
                 assert Event.place_from_ap_location(location, True) is None
                 assert fetch.called == fetched, url
-                # a URL that failed lately is not fetched again
+                # a URL that failed lately is not fetched again, nor the same
+                # place with a query or a fragment
                 fetch.reset_mock()
                 Event.place_from_ap_location(location, True)
+                for variant in (f"{url}?x=1", f"{url}#map", f"{url}/?a=b#c"):
+                    Event.place_from_ap_location({"type": "Place", "id": variant}, True)
                 assert not fetch.called, url
+
+    def test_peer_place_url_with_a_query_is_fetched_as_the_place(self):
+        n = uuid4().int % 10**9
+        with patch("catalog.models.Item.get_by_ap_object", return_value=None) as fetch:
+            location = {
+                "type": "Place",
+                "id": f"https://www.openstreetmap.org/node/{n}?layers=N#map=17",
+            }
+            Event.place_from_ap_location(location, True)
+        assert fetch.call_args.args[0]["href"] == (
+            f"https://www.openstreetmap.org/node/{n}"
+        )
 
     def _follow(self) -> None:
         local = User.register(email="evfollow@test.com", username="evfollow")
@@ -392,6 +408,11 @@ class TestEventInbound:
         assert event.status == EventStatus.CANCELLED
         # each change of the peer reaches calendar clients
         assert event.sequence == 1
+        edited = event.edited_time
+        # a redelivery that changes nothing keeps the row as it is
+        self._fetch({**obj, "eventStatus": "EventCancelled"}, post)
+        event.refresh_from_db()
+        assert event.sequence == 1 and event.edited_time == edited
 
     def test_bad_online_link_is_dropped(self):
         self._fetch(
@@ -511,3 +532,26 @@ class TestEventInbound:
             call_command("prune", number=1)
         assert list(Post.objects.filter(pk__in=[over.pk, running.pk])) == [running]
         assert [e.latest_post_id for e in Event.objects.all()] == [running.pk]
+
+    def test_prune_uses_one_cutoff(self):
+        horizon = SiteConfig.system.remote_prune_horizon
+        soon = timezone.now() + timedelta(days=3)
+        running = self._fetch(
+            self._obj(
+                location={"type": "Place", "id": self.place.absolute_url},
+                startTime=soon.isoformat(),
+            )
+        )
+        real_now = timezone.now()
+        # just inside the horizon when the run starts
+        Post.objects.filter(pk=running.pk).update(
+            created=real_now - timedelta(days=horizon) + timedelta(minutes=30)
+        )
+        # each reading of the clock is an hour later, as in a long run
+        clock = (real_now + timedelta(hours=h) for h in range(1000))
+        with (
+            patch("django.utils.timezone.now", side_effect=lambda: next(clock)),
+            pytest.raises(SystemExit),
+        ):
+            call_command("prune", number=10)
+        assert Post.objects.filter(pk=running.pk).exists()

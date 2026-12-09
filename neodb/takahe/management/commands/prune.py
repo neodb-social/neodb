@@ -71,14 +71,16 @@ class Command(SiteCommand):
             self.stdout.write(f"Excluding ones from: {' '.join(remote_peers)} ...")
             self.stdout.write("Finding posts...", ending="")
         # events that are not over stay, as a place page may list them; they
-        # are left out of the query so that a batch always makes progress
-        running = running_event_ids(timezone.now() - datetime.timedelta(days=horizon))
+        # are left out of the query so that a batch always makes progress.
+        # One cutoff serves the whole run, so no event crosses it in between.
+        cutoff = timezone.now() - datetime.timedelta(days=horizon)
+        running = running_event_ids(cutoff)
         num = number
         c = 1
         t = tqdm(total=number)
         while c > 0 and num > 0:
             n = min(num, 1000)
-            c = self.run_once(n, dry_run, verbose, horizon, all_nodes, running)
+            c = self.run_once(n, dry_run, verbose, cutoff, all_nodes, running)
             t.update(c)
             num -= c
         t.close()
@@ -90,17 +92,14 @@ class Command(SiteCommand):
         number: int,
         dry_run: bool,
         verbose: bool,
-        horizon: int,
+        cutoff: datetime.datetime,
         all_nodes: list[str],
         running: list[int],
     ) -> int:
         # Find a set of posts that match the initial criteria
 
         posts = (
-            Post.objects.filter(
-                local=False,
-                created__lt=timezone.now() - datetime.timedelta(days=horizon),
-            )
+            Post.objects.filter(local=False, created__lt=cutoff)
             .exclude(author__domain__in=all_nodes)
             .exclude(pk__in=running)
             .exclude(

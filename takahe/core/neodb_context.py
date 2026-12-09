@@ -83,8 +83,8 @@ MOBILIZON_SCHEMA = "http://schema.org#"
 # Event terms under the key names that Mobilizon and Gancio read; both read
 # keys, not IRIs. Times, zone, status and flags take the IRIs of FEP-8a8e.
 # joinMode, externalParticipationUrl and isOnline take the definitions of the
-# Mobilizon context, which defined them first and is the one consumer, so a
-# relayed Mobilizon event reads back under the same keys.
+# Mobilizon context, which defined them first and is the one consumer, so
+# these three read back under the same keys in a relayed Mobilizon event.
 EVENT_TERMS = {
     "timezone": FEP_8A8E + "timezone",
     "eventStatus": {"@id": FEP_8A8E + "eventStatus", "@type": "@vocab"},

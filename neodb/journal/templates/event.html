@@ -16,7 +16,7 @@
     <meta property="og:site_name" content="{{ site_name }}">
     <meta property="og:image" content="{{ event.display_cover_image_url }}">
     <link rel="canonical" href="{{ event.absolute_url }}">
-    {% if event.visibility == 0 %}
+    {% if event.local and event.visibility == 0 %}
       <script type="application/ld+json">{{ event.to_schema_org_json | safe }}</script>
     {% endif %}
     {% if event.latest_post %}

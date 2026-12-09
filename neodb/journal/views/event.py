@@ -160,10 +160,15 @@ def event_retrieve(request: HttpRequest, event_uuid: str) -> HttpResponse:
         raise PermissionDenied(_("Insufficient permission"))
     if request.method == "HEAD":
         return HttpResponse()
+    # the zone of the viewer only when the browser told it, else the site
+    # default would pass for it
+    zone = (
+        timezone.get_current_timezone()
+        if getattr(request, "timezone_active", False)
+        else None
+    )
     return render(
-        request,
-        "event.html",
-        {"event": event, "when": event.when_text(timezone.get_current_timezone())},
+        request, "event.html", {"event": event, "when": event.when_text(zone)}
     )
 
 

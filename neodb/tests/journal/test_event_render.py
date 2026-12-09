@@ -16,6 +16,7 @@ from django.utils import timezone, translation
 from catalog.models import Exhibition, Place, PlaceKind
 from journal.ical import calendar, escape_text, fold
 from journal.models import Event, local_times
+from journal.models.common import PiecePost
 from takahe.models import Post
 from users.models import User
 
@@ -167,6 +168,21 @@ class TestEventCard:
         text = Client().get(reverse("journal:event_ics", args=[event.uuid]))
         assert "DESCRIPTION:Tom & <Jerry>" in text.content.decode()
 
+    def test_page_time_without_a_post(self):
+        event = _event(self.user.identity, place=self.place)
+        PiecePost.objects.filter(piece=event).delete()
+        with translation.override("en"):
+            html = Client().get(event.url).content.decode()
+            # the event zone, not the default zone of the site
+            assert "Sat, Dec. 12, 2026 7 p.m." in html and "(EST)" in html
+            assert "(CST)" not in html
+            client = Client()
+            session = client.session
+            session["detected_tz"] = "Asia/Tokyo"
+            session.save()
+            html = client.get(event.url).content.decode()
+            assert "Sun, Dec. 13, 2026 9 a.m." in html and "(JST)" in html
+
     def test_event_page_schema_org(self):
         event = _event(
             self.user.identity,
@@ -187,6 +203,10 @@ class TestEventCard:
         assert data["location"][0]["name"] == "Cafe Lalo"
         assert data["location"][1]["url"] == "https://meet.example/r"
         assert data["description"] == "Bring </script> & the book"
+        # not for the mirror of a peer's event
+        Event.objects.filter(pk=event.pk).update(local=False)
+        assert "application/ld+json" not in Client().get(event.url).content.decode()
+        Event.objects.filter(pk=event.pk).update(local=True)
         # only for a public event
         Event.objects.filter(pk=event.pk).update(visibility=1)
         client = Client()
