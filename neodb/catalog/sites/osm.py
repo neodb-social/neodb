@@ -47,6 +47,12 @@ _PHOTON_ELEMENTS = {"N": "node", "W": "way", "R": "relation"}
 _PHOTON_LANGUAGES = {"de", "en", "fr"}
 # kinds of results that are not places a member would visit
 _PHOTON_EXCLUDED_KEYS = ("highway", "railway", "public_transport")
+# kinds of places near a point that a member would check in at; without
+# them, the nearest results are artworks, tombs and plots of grass
+_PHOTON_NEAR_KEYS = ("amenity", "tourism", "shop", "leisure")
+_PHOTON_NEAR_EXCLUDED = ("tourism:artwork",)
+# kilometres around the point that a lookup without text searches
+_PHOTON_NEAR_RADIUS_KM = 1
 
 nominatim_limiter = RedisRateLimiter(key="ratelimit:nominatim", rate=1.0)
 
@@ -328,6 +334,60 @@ class OpenStreetMap(AbstractSite):
             params.append(("lang", lang))
         params += [("osm_tag", f"!{k}") for k in _PHOTON_EXCLUDED_KEYS]
         return f"{base}/api?{urlencode(params)}"
+
+    @classmethod
+    def near_url(
+        cls, base: str, latitude: float, longitude: float, q: str, size: int
+    ) -> str:
+        """A Photon lookup of places near a point, which goes out rounded to
+        2 decimals (about 1 km): a search biased to it with text, else a
+        reverse lookup around it."""
+        point: list[tuple[str, str | int]] = [
+            ("lat", f"{latitude:.2f}"),
+            ("lon", f"{longitude:.2f}"),
+        ]
+        lang = (get_language() or "").split("-")[0]
+        langs: list[tuple[str, str | int]] = (
+            [("lang", lang)] if lang in _PHOTON_LANGUAGES else []
+        )
+        if q:
+            params = [("q", q), *point, ("limit", size), *langs]
+            params += [("osm_tag", f"!{k}") for k in _PHOTON_EXCLUDED_KEYS]
+            return f"{base}/api?{urlencode(params)}"
+        params = [*point, ("radius", _PHOTON_NEAR_RADIUS_KM), ("limit", size), *langs]
+        params += [("osm_tag", k) for k in _PHOTON_NEAR_KEYS]
+        params += [("osm_tag", f"!{k}") for k in _PHOTON_NEAR_EXCLUDED]
+        return f"{base}/reverse?{urlencode(params)}"
+
+    @classmethod
+    async def near_task(
+        cls, latitude: float, longitude: float, q: str, size: int
+    ) -> list[ExternalSearchResultItem]:
+        base = photon_url()
+        if not base:
+            return []
+        results: list[ExternalSearchResultItem] = []
+        async with httpx.AsyncClient() as client:
+            try:
+                response = await client.get(
+                    cls.near_url(base, latitude, longitude, q, size),
+                    headers=_headers(),
+                    timeout=3,
+                )
+                response.raise_for_status()
+                for feature in response.json().get("features") or []:
+                    item = cls._search_result(feature)
+                    if item:
+                        results.append(item)
+            # neither the URL nor the error goes to the log: both hold the
+            # position
+            except httpx.TimeoutException:
+                _logger.warning("Photon nearby lookup timeout")
+                record_search_failure(cls.SITE_NAME.value, "timeout")
+            except Exception as e:
+                _logger.warning(f"Photon nearby lookup error: {type(e).__name__}")
+                record_search_failure(cls.SITE_NAME.value, "error")
+        return results
 
     @classmethod
     async def search_task(

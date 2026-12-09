@@ -5,7 +5,13 @@ from .article import (
     article_translate,
     user_article_list,
 )
-from .checkin import checkin_edit, checkin_retrieve, place_pick, place_search
+from .checkin import (
+    checkin_edit,
+    checkin_retrieve,
+    place_near,
+    place_pick,
+    place_search,
+)
 from .collection import (
     add_to_collection,
     collection_add_featured,
@@ -125,6 +131,7 @@ __all__ = [
     "user_article_list",
     "checkin_edit",
     "checkin_retrieve",
+    "place_near",
     "place_pick",
     "place_search",
     "add_to_collection",

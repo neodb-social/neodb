@@ -488,6 +488,13 @@
     margin: 0;
   }
 
+  .place-near {
+    width: auto;
+    margin: 0;
+    padding: 0.25rem 0.5rem;
+    font-size: 0.85em;
+  }
+
   // nested deep enough to win over the full-width buttons of the review
   // editor's settings panel
   .place-chip {

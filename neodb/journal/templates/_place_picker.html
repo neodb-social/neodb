@@ -24,6 +24,13 @@
          hx-sync="this:replace"
          hx-target="next .place-results"
          hx-swap="innerHTML">
+  <button type="button"
+          class="secondary outline place-near"
+          data-url="{% url 'journal:place_near' %}"
+          data-error="{% trans 'Your browser did not share its position.' %}"
+          hidden>
+    <i class="fa-solid fa-location-crosshairs" aria-hidden="true"></i> {% trans "Near me" %}
+  </button>
   <div class="place-results"></div>
   {% if not hide_place_private %}
     <label class="place-private" {% if not place %}hidden{% endif %}>
@@ -46,6 +53,7 @@
       chip = q('.place-chip'),
       title = q('.place-chip-title'),
       search = q('.place-search'),
+      near = q('.place-near'),
       results = q('.place-results'),
       private_label = q('.place-private'),
       status = form.querySelector('[name=status]'),
@@ -58,9 +66,39 @@
       chip.hidden = !uuid;
       if (private_label) private_label.hidden = !uuid;
       search.hidden = !!uuid;
+      near.hidden = !!uuid || !navigator.geolocation;
       search.value = '';
       results.innerHTML = '';
     }
+
+    // the position goes in the body of a POST, rounded to 3 decimals here
+    function nearDone() {
+      near.disabled = false;
+      near.removeAttribute('aria-busy');
+    }
+    near.hidden = !!value.value || !navigator.geolocation;
+    near.addEventListener('click', function () {
+      near.disabled = true;
+      near.setAttribute('aria-busy', 'true');
+      navigator.geolocation.getCurrentPosition(function (pos) {
+        htmx.ajax('POST', near.dataset.url, {
+          target: results,
+          swap: 'innerHTML',
+          values: {
+            lat: pos.coords.latitude.toFixed(3),
+            lon: pos.coords.longitude.toFixed(3),
+            q: search.value
+          }
+        }).finally(nearDone);
+      }, function () {
+        nearDone();
+        let msg = document.createElement('small');
+        msg.className = 'place-search-error';
+        msg.setAttribute('role', 'alert');
+        msg.textContent = near.dataset.error;
+        results.replaceChildren(msg);
+      }, {enableHighAccuracy: false, timeout: 15000, maximumAge: 300000});
+    });
 
     picker.addEventListener('click', function (ev) {
       let row = ev.target.closest('[data-place-uuid]');

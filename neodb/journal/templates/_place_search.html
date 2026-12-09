@@ -32,6 +32,7 @@
   {% if not places and not osm_results %}
     <small>{% trans "No place found." %}</small>
   {% endif %}
+  {% if note %}<small class="place-search-error" role="alert">{{ note }}</small>{% endif %}
   {% if can_search_osm %}
     <button type="button"
             class="secondary outline place-search-osm"

@@ -26,8 +26,10 @@ from django.views.decorators.vary import vary_on_headers
 from catalog.common.downloaders import short_requests
 from catalog.common.sites import SiteManager
 from catalog.models import Item, ItemCategory, Place
+from catalog.models.place import NEARBY_LIMIT_MAX, parse_nearby
 from catalog.models.place_map import PlaceMap
 from catalog.search import get_fetch_lock, release_fetch_lock, suggest_items
+from catalog.templatetags.place_map import distance
 from catalog.sites.osm import OpenStreetMap, nominatim_url, photon_url
 from common.activitypub import activitypub_media_type, journal_ap_response
 from common.sentry import record_activity
@@ -46,6 +48,11 @@ logger = logging.getLogger(__name__)
 PLACE_QUERY_MAX = 100
 PLACE_SEARCH_OSM_SIZE = 8
 PLACE_SEARCH_CACHE_TTL = 300
+# places of the catalog that "Near me" offers, and how far they may be
+PLACE_NEAR_SIZE = 8
+PLACE_NEAR_RADIUS_M = 2000
+# seconds before a member's "Near me" asks OpenStreetMap again
+PLACE_NEAR_INTERVAL = 3
 # seconds that a pick waits for Nominatim
 PLACE_PICK_TIMEOUT = 5
 
@@ -283,6 +290,58 @@ def place_search(request: AuthedHttpRequest) -> HttpResponse:
             "osm_results": osm_results,
             "can_search_osm": _can_search_osm() and not osm,
         },
+    )
+
+
+@login_required
+@require_http_methods(["POST"])
+def place_near(request: AuthedHttpRequest) -> HttpResponse:
+    """Places near the browser for the "Where" field: those of the catalog,
+    then OpenStreetMap ones.
+
+    The position comes in the body of a POST, so it stays out of the access
+    log, and it is not stored. OpenStreetMap gets it rounded to 2 decimals,
+    at most once every few seconds for a member.
+    """
+    try:
+        lat, lon, _radius, _limit = parse_nearby(
+            request.POST.get("lat"),
+            request.POST.get("lon"),
+            None,
+            None,
+            PLACE_NEAR_RADIUS_M,
+            PLACE_NEAR_SIZE,
+        )
+    except ValueError:
+        raise BadRequest(_("Invalid parameter"))
+    lat, lon = round(lat, 3), round(lon, 3)
+    q = request.POST.get("q", "").strip()[:PLACE_QUERY_MAX]
+    nearest = Place.nearby(
+        lat, lon, PLACE_NEAR_RADIUS_M, NEARBY_LIMIT_MAX if q else PLACE_NEAR_SIZE
+    )
+    if q:
+        nearest = [p for p in nearest if q.casefold() in p.display_title.casefold()]
+    places = [
+        {
+            "uuid": p.uuid,
+            "title": p.display_title,
+            "alt": " • ".join(s for s in [p.display_kind, distance(p.distance)] if s),
+        }
+        for p in nearest[:PLACE_NEAR_SIZE]
+    ]
+    osm_results = []
+    note = ""
+    if _can_search_osm():
+        if cache.add(f"place_near:{request.user.pk}", 1, PLACE_NEAR_INTERVAL):
+            osm_results = async_to_sync(OpenStreetMap.near_task)(
+                lat, lon, q, PLACE_SEARCH_OSM_SIZE
+            )
+        else:
+            note = _("Please try again later.")
+    return render(
+        request,
+        "_place_search.html",
+        {"places": places, "osm_results": osm_results, "note": note},
     )
 
 

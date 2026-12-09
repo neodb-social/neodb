@@ -41,6 +41,7 @@ urlpatterns = [
     path("checkin/delete/<str:piece_uuid>", piece_delete, name="checkin_delete"),
     path("checkin/place/search", place_search, name="place_search"),
     path("checkin/place/pick", place_pick, name="place_pick"),
+    path("checkin/place/near", place_near, name="place_near"),
     re_path(
         r"^checkin/(?P<checkin_uuid>[A-Za-z0-9]{21,22})$",
         checkin_retrieve,
