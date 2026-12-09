@@ -33,6 +33,7 @@ from django.conf import settings
 from django.utils.text import Truncator
 
 from catalog.models import IdealIdTypes
+from catalog.models.place import normalize_country_code
 from common.models import SiteConfig
 
 if TYPE_CHECKING:
@@ -71,8 +72,6 @@ RSVP_STATUS = {
 EVENT_DESCRIPTION_MAX_CHARS = 2000
 # the event page of atmo.rsvp, as its own links give it
 ATMO_RSVP_EVENT_URL = "https://atmo.rsvp/p/{did}/e/{rkey}"
-# the country of community.lexicon.location.address
-_COUNTRY_LENGTH = (2, 10)
 
 RATING_MAX = 10
 
@@ -319,9 +318,9 @@ def build_event_locations(event: "Event") -> list[dict[str, Any]]:
     place = event.shown_place
     if place is not None:
         name = place.display_title
-        address = place.address or {}
-        country = address.get("country") or ""
-        if _COUNTRY_LENGTH[0] <= len(country) <= _COUNTRY_LENGTH[1]:
+        address = place.address if isinstance(place.address, dict) else {}
+        country = normalize_country_code(address.get("country"))
+        if country:
             entry: dict[str, Any] = {"$type": ADDRESS_NSID, "country": country}
             for key, prop in (
                 ("street", "street"),
@@ -329,8 +328,9 @@ def build_event_locations(event: "Event") -> list[dict[str, Any]]:
                 ("region", "region"),
                 ("postal_code", "postalCode"),
             ):
-                if address.get(key):
-                    entry[prop] = address[key]
+                value = address.get(key)
+                if isinstance(value, str) and value.strip():
+                    entry[prop] = value.strip()
             if name:
                 entry["name"] = name
             locations.append(entry)

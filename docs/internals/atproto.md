@@ -180,7 +180,10 @@ through the firehose, so the records reach them without any registration.
 
 A public event of a member who links an ATProto account and has "publish
 records" on is written to the member's repository. A change or a
-cancellation writes it again in place; a delete, a change away from public,
+cancellation writes it again in place, also after the member turned
+"publish records" off, so that other apps do not keep an old time or show a
+cancelled event as scheduled; with the preference off no first record is
+written, except by a crosspost. A delete, a change away from public,
 "make private" and unlinking the account delete it. The record key is a TID
 from the creation time and the id of the event, frozen in the event's
 metadata on the first write together with the DID of the repository and the
@@ -202,8 +205,8 @@ CID of the last write.
 
 The lexicon has no time zone, all-day or recurrence field. Like atmo.rsvp,
 NeoDB adds the off-lexicon string `timezone` with the IANA name of the zone
-in which the organizer entered the event; it is the only field outside the
-lexicon.
+in which the organizer entered the event. This and `createdAt` of the
+answer record (below) are the only two fields beyond the lexicons.
 
 ### The answer record
 
@@ -223,8 +226,10 @@ logged and the answer stands without its record.
 
 When the event stops being public or is deleted, a job deletes the answer
 records of members here from their repositories, at most 500 for an event.
-A record whose delete fails keeps its key in the answer, so that the next
-change of the answer or an unlink tries again. Answers given before the
+After a failure in a repository, the job tries the records left there again
+after 5 and then 15 minutes, three tries in all, and logs those still left;
+their keys stay in the answers meanwhile, so that an unlink can find them.
+A record is kept when an answer given anew claims it. Answers given before the
 event record existed, or before the member turned "publish records" on, are
 not written later. With "publish records" turned off, the next change of an
 answer, or taking it back, deletes the record written before.
@@ -284,8 +289,9 @@ A crosspost of a public piece to Bluesky writes its records also with
 "publish records" off; an answer is never crossposted, so its record needs
 the preference. Records are written when a piece is saved; turning "publish records" on
 does not write the records of older pieces, and turning it off does not
-remove the records of pieces already written (the record of an answer goes
-at its next change, see above). Unlinking the account removes the
+remove the records of pieces already written (an event record is still kept
+up to date, and the record of an answer goes at its next change; see
+above). Unlinking the account removes the
 event and answer records written to it (at most 20 of each, stopping at the
 first failure of the repository), since they could no longer be changed;
 the records of marks, reviews and articles stay.

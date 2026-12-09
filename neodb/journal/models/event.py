@@ -93,6 +93,10 @@ RSVP_LIST_LIMIT = 60
 INVITEE_LIMIT = 50
 # answer records deleted at most when an event stops being public or goes
 ANSWER_RECORD_CLEANUP_LIMIT = 500
+# tries of such a delete in a repository that fails, the next after the
+# delay, three times longer each time
+ANSWER_DELETE_TRIES = 3
+ANSWER_DELETE_RETRY_DELAY = timedelta(minutes=5)
 # event and answer records deleted at most from a repository being unlinked
 # (each of the two), as the unlink request waits for them
 UNLINK_RECORD_LIMIT = 20
@@ -1263,6 +1267,16 @@ class Event(Piece):
         cid = (self.metadata or {}).get("atproto_document_cid")
         return {"uri": uri, "cid": cid} if uri and cid else None
 
+    def atproto_keeps_records(self) -> bool:
+        """An event record that exists is kept up to date, so that other
+        apps do not show an old time, or a cancelled event as scheduled."""
+        metadata = self.metadata or {}
+        did = metadata.get("atproto_document_did")
+        if not self.local or not metadata.get("atproto_document_rkey") or not did:
+            return False
+        account = self.owner.user.bluesky if self.owner.user_id else None
+        return account is not None and account.uid == did
+
     def delete_crossposts(self) -> None:
         super().delete_crossposts()
         self.drop_answer_records()
@@ -1271,7 +1285,8 @@ class Event(Piece):
         self, withdraw_crossposts: bool = False, batch: bool = False
     ) -> tuple[bool, list[int]]:
         changed, narrowed = super().make_private(withdraw_crossposts, batch)
-        if changed:
+        # a withdrawal drops them already, through delete_crossposts
+        if changed and not withdraw_crossposts:
             self.drop_answer_records()
         return changed, narrowed
 
@@ -1563,17 +1578,19 @@ def drop_answer_records(event_pk: int, post_ids: list[int]) -> None:
         django_rq.get_queue("mastodon").enqueue(delete_answer_records, refs)
 
 
-def delete_answer_records(refs: list[tuple[int, int, str, str, int]]) -> None:
+def delete_answer_records(
+    refs: list[tuple[int, int, str, str, int]], attempt: int = 0
+) -> None:
     """Delete answer records, each given as (row, identity, rkey, DID,
     event), from the repositories of their members, and forget their keys.
     The refs come with the job, so that it works also after the rows are
     gone. A record is kept while an answer standing on the post of an event
     that has a record again claims it, as an answer given anew writes its
-    record under the same key. A record
-    whose delete fails keeps its key, so that a later change of the answer
-    or an unlink tries again, and the other records in that repository wait
-    for that try too; one in a repository that its member no longer links is
-    forgotten, as no credentials for it remain."""
+    record under the same key. After the first failure in a repository its
+    other records wait too; the job tries those again later, at most
+    ANSWER_DELETE_TRIES times, keeping their keys meanwhile. One in a
+    repository that its member no longer links is forgotten, as no
+    credentials for it remain."""
     users = dict(
         APIdentity.objects.filter(
             pk__in={ref[1] for ref in refs}, user__isnull=False
@@ -1605,8 +1622,13 @@ def delete_answer_records(refs: list[tuple[int, int, str, str, int]]) -> None:
         if ref:
             claimed.add((ref["rkey"], ref.get("did", "")))
     failed: set[str] = set()
-    for row_pk, identity_pk, rkey, did, _event_pk in refs:
-        if (rkey, did) in claimed or did in failed:
+    left: list[tuple[int, int, str, str, int]] = []
+    for ref in refs:
+        row_pk, identity_pk, rkey, did, _event_pk = ref
+        if (rkey, did) in claimed:
+            continue
+        if did in failed:
+            left.append(ref)
             continue
         account = accounts.get(users.get(identity_pk))
         try:
@@ -1615,7 +1637,19 @@ def delete_answer_records(refs: list[tuple[int, int, str, str, int]]) -> None:
             _set_answer_ref(row_pk, None, if_ref={"rkey": rkey, "did": did})
         except Exception as e:
             failed.add(did)
+            left.append(ref)
             logger.warning(f"answer {row_pk} record delete error {e}")
+    if not left:
+        return
+    if attempt + 1 >= ANSWER_DELETE_TRIES:
+        logger.warning(f"{len(left)} answer records left after {attempt + 1} tries")
+        return
+    django_rq.get_queue("mastodon").enqueue_in(
+        ANSWER_DELETE_RETRY_DELAY * 3**attempt,
+        delete_answer_records,
+        left,
+        attempt + 1,
+    )
 
 
 def sync_answer_record(post_pk: int, identity_pk: int) -> None:
@@ -1647,6 +1681,9 @@ def _sync_answer_record(post_pk: int, identity_pk: int) -> None:
     user = identity.user if identity else None
     account = user.bluesky if user else None
     publish = bool(user and account and user.preference.bluesky_publish_records)
+    # the record this job wrote: a take-back that ran during the write may
+    # have cleared its key before the record was there to delete
+    written: dict[str, str] | None = None
     for _round in range(_ANSWER_SYNC_ROUNDS):
         row = (
             PostInteraction.objects.filter(
@@ -1672,17 +1709,20 @@ def _sync_answer_record(post_pk: int, identity_pk: int) -> None:
                 continue
             record = build_answer_record(subject, row.value or "", row.published)
             account.put_record(RSVP_NSID, rkey, record)
+            written = new_ref
             if _record_ref_of(event.pk) is None:
                 # the event stopped being public meanwhile
                 account.delete_record(RSVP_NSID, rkey)
                 _set_answer_ref(row.pk, None, if_ref=new_ref)
                 return
-        elif ref:
-            if account and account.uid == ref.get("did"):
-                account.delete_record(RSVP_NSID, ref["rkey"])
-            new_ref = None
         else:
-            return
+            target = ref or written
+            if not target:
+                return
+            if account and account.uid == target.get("did"):
+                account.delete_record(RSVP_NSID, target["rkey"])
+            written = None
+            new_ref = None
         if _set_answer_ref(row.pk, new_ref, answer):
             return
     logger.warning(f"answer of {identity_pk} on post {post_pk} kept changing")

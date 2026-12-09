@@ -1,3 +1,4 @@
+import hashlib
 import re
 from datetime import datetime, timedelta
 from io import BytesIO
@@ -8,6 +9,7 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 from django.conf import settings
+from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client
 from django.urls import reverse
@@ -16,7 +18,7 @@ from PIL import Image
 
 from catalog.models import Place
 from common.models import SiteConfig
-from journal.models import Event, EventStatus
+from journal.models import Event, EventStatus, Review
 from journal.models.atproto import (
     ADDRESS_NSID,
     EVENT_NSID,
@@ -34,6 +36,7 @@ from journal.models.event import (
 from mastodon.models import BlueskyAccount
 from takahe.models import PostInteraction
 from takahe.utils import Takahe
+from journal.views.event import _shows_body
 from tests.conftest import settle_posts
 from users.models import User
 
@@ -431,6 +434,28 @@ class TestEventRecordBuilder:
         assert record["mode"] == f"{EVENT_NSID}#inperson"
         assert "locations" not in record
 
+    def test_country_is_normalized_and_values_checked(self):
+        event = _event(self.identity, place=self.place)
+        place = event.shown_place
+        assert place is not None
+        place.address = {"country": "France", "street": 5, "locality": " Paris "}
+        record = build_event_record(event)
+        check_event_record(record)
+        address = record["locations"][0]
+        assert address == {
+            "$type": ADDRESS_NSID,
+            "country": "FR",
+            "locality": "Paris",
+            "name": "Cafe Lalo",
+        }
+        place.address = {"country": "Atlantis", "locality": "Deep"}
+        record = build_event_record(event)
+        check_event_record(record)
+        assert [loc["$type"] for loc in record["locations"]] == [GEO_NSID]
+        place.address = ["not", "a", "dict"]
+        record = build_event_record(event)
+        assert [loc["$type"] for loc in record["locations"]] == [GEO_NSID]
+
     def test_place_without_country(self):
         place = Place.objects.create(
             localized_title=[{"lang": "en", "text": "Park"}],
@@ -551,6 +576,41 @@ class TestEventRecordSync:
         self.user.preference.save(update_fields=["bluesky_publish_records"])
         _event(self.identity)
         assert not _jobs(self.queue, "_sync_bluesky_records")
+
+    def test_preference_off_keeps_an_existing_record_up_to_date(self):
+        event = _sync(_event(self.identity))
+        rkey = event.metadata["atproto_document_rkey"]
+        self.user.preference.bluesky_publish_records = False
+        self.user.preference.save(update_fields=["bluesky_publish_records"])
+        self.queue.jobs.clear()
+        event = Event.objects.get(pk=event.pk)
+        event = _event(self.identity, event=event, title="Moved")
+        assert _jobs(self.queue, "_sync_bluesky_records")
+        event = _sync(event)
+        record = self.repos.puts[("did:plc:org", EVENT_NSID, rkey)]
+        assert record["name"] == "Moved"
+        event.cancel()
+        event = _sync(event)
+        record = self.repos.puts[("did:plc:org", EVENT_NSID, rkey)]
+        assert record["status"] == f"{EVENT_NSID}#cancelled"
+        # once deleted, no first record is written with the preference off
+        event = _sync(_event(self.identity, event=event, visibility=1))
+        assert self.repos.records("did:plc:org", EVENT_NSID) == {}
+        self.queue.jobs.clear()
+        event = _event(self.identity, event=event, visibility=0)
+        assert not _jobs(self.queue, "_sync_bluesky_records")
+        event._sync_bluesky_records()
+        assert self.repos.records("did:plc:org", EVENT_NSID) == {}
+
+    def test_preference_off_leaves_reviews_as_they_were(self):
+        """Only an event keeps its record up to date with the preference
+        off; other pieces keep the rule they had."""
+        review = Review(owner=self.identity, title="T", body="b", visibility=0)
+        assert review.atproto_keeps_records() is False
+        event = _sync(_event(self.identity))
+        assert event.atproto_keeps_records() is True
+        BlueskyAccount.objects.filter(pk=self.account.pk).update(uid="did:plc:new")
+        assert Event.objects.get(pk=event.pk).atproto_keeps_records() is False
 
     def test_cover_as_header_media(self):
         event = _sync(_event(self.identity, cover=_png(3, 2)))
@@ -807,6 +867,26 @@ class TestAnswerRecord:
         self.repos.fail = True
         delete_answer_records(refs)
         assert self.repos.delete_attempts == 1
+        # both are tried again later, with a growing delay, three tries in all
+        ((func, args, kwargs),) = self.queue.jobs
+        assert func is delete_answer_records
+        assert args == (refs, 1)
+        assert kwargs["delay"] == timedelta(minutes=5)
+        self.queue.jobs.clear()
+        delete_answer_records(*args)
+        ((func, args, kwargs),) = self.queue.jobs
+        assert args == (refs, 2)
+        assert kwargs["delay"] == timedelta(minutes=15)
+        self.queue.jobs.clear()
+        delete_answer_records(*args)
+        assert self.queue.jobs == []
+        assert self.repos.delete_attempts == 3
+        # the keys stay for an unlink
+        assert Takahe.ANSWER_RECORD_KEY in (self._row().metadata or {})
+        self.repos.fail = False
+        delete_answer_records(refs)
+        assert self._records() == {}
+        assert Takahe.ANSWER_RECORD_KEY not in (self._row().metadata or {})
 
     def test_queue_failure_does_not_fail_the_change_of_the_event(self, monkeypatch):
         self._answer("going")
@@ -829,6 +909,38 @@ class TestAnswerRecord:
         changed, _narrowed = event.make_private()
         assert changed
         assert rkey in [ref[2] for ref in self._dropped()]
+
+    def test_make_private_with_withdrawal_drops_once(self):
+        self._answer("maybe")
+        self._run_jobs()
+        settle_posts(self.organizer.identity.pk)
+        event = Event.objects.get(pk=self.event.pk)
+        changed, _narrowed = event.make_private(withdraw_crossposts=True)
+        assert changed
+        assert len(_jobs(self.queue, "delete_answer_records")) == 1
+
+    def test_take_back_during_the_write(self, monkeypatch):
+        """A take-back whose job runs while the write is on its way clears
+        the key before the record is there; the writing job deletes it."""
+        self._answer("going")
+        jobs = list(self.queue.jobs)
+        self.queue.jobs.clear()
+        put = BlueskyAccount.put_record
+        taken_back = []
+
+        def put_while_taken_back(account, collection, rkey, record):
+            if collection == RSVP_NSID and not taken_back:
+                taken_back.append(rkey)
+                Takahe.set_rsvp(self.post_id, self.member.identity.pk, None)
+                sync_answer_record(self.post_id, self.member.identity.pk)
+            return put(account, collection, rkey, record)
+
+        monkeypatch.setattr(BlueskyAccount, "put_record", put_while_taken_back)
+        for _func, args, _kwargs in jobs:
+            sync_answer_record(*args)
+        assert taken_back
+        assert self._records() == {}
+        assert Takahe.ANSWER_RECORD_KEY not in (self._row().metadata or {})
 
     def test_event_deleted_drops_answer_records(self):
         self._answer("going")
@@ -1094,7 +1206,8 @@ class TestAtmosphereCount:
             "subject": ref["uri"],
             "source": f"{RSVP_NSID}:subject.uri",
         }
-        assert kwargs["timeout"] == 3
+        timeout = kwargs["timeout"]
+        assert timeout.connect + timeout.read + timeout.write + timeout.pool <= 5
         assert kwargs["headers"]["User-Agent"] == settings.NEODB_USER_AGENT
 
     def test_cache_hit(self):
@@ -1127,6 +1240,27 @@ class TestAtmosphereCount:
         page = client.get(self.event.url).content.decode()
         assert "atmo.rsvp" in page
         assert 'rel="noopener noreferrer"' in page
+
+    def test_shows_body(self):
+        event = Event.objects.select_related("owner").get(pk=self.event.pk)
+        assert _shows_body(event, self.organizer)
+        assert _shows_body(event, None)
+        event.owner.anonymous_viewable = False
+        assert not _shows_body(event, None)
+        assert _shows_body(event, self.organizer)
+
+    def test_one_view_asks_at_a_time(self):
+        ref = self.event.atproto_record_ref
+        assert ref
+        key = "event_atmosphere:" + hashlib.sha256(ref["uri"].encode()).hexdigest()
+        cache.add(key + ":lock", 1, 10)
+        assert self._count() == ""
+        assert self.calls == []
+        cache.delete(key + ":lock")
+        assert "5 answers" in self._count()
+        assert len(self.calls) == 1
+        # the lock is gone after the call
+        assert cache.get(key + ":lock") is None
 
     def test_timeout_shows_nothing(self):
         self.response = httpx.TimeoutException("slow")

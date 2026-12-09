@@ -41,7 +41,10 @@ logger = logging.getLogger(__name__)
 # the count of answers on the Atmosphere is asked for at most this often
 ATMOSPHERE_CACHE_TTL = 900
 ATMOSPHERE_FAILURE_TTL = 300
-ATMOSPHERE_TIMEOUT = 3
+# httpx bounds each phase, not the whole call: at most 5 s together
+ATMOSPHERE_TIMEOUT = httpx.Timeout(2.0, connect=1.0, write=1.0, pool=1.0)
+# one view of an event asks at a time; the others show nothing meanwhile
+ATMOSPHERE_LOCK_TTL = 10
 _ATMOSPHERE_KEY = "event_atmosphere:"
 
 
@@ -61,6 +64,9 @@ def atmosphere_answer_total(uri: str) -> int | None:
     cached = cache.get(key)
     if cached is not None:
         return cached if cached >= 0 else None
+    lock = key + ":lock"
+    if not cache.add(lock, 1, ATMOSPHERE_LOCK_TTL):
+        return None
     total = None
     try:
         response = httpx.get(
@@ -86,6 +92,7 @@ def atmosphere_answer_total(uri: str) -> int | None:
         cache.set(key, -1, ATMOSPHERE_FAILURE_TTL)
     else:
         cache.set(key, total, ATMOSPHERE_CACHE_TTL)
+    cache.delete(lock)
     return total
 
 

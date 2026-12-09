@@ -822,11 +822,21 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         if not self.owner.user_id:
             return
         user = self.owner.user
-        if self.visibility == 0 and not user.preference.bluesky_publish_records:
+        if (
+            self.visibility == 0
+            and not user.preference.bluesky_publish_records
+            and not self.atproto_keeps_records()
+        ):
             return
         if not user.bluesky:
             return
         django_rq.get_queue("mastodon").enqueue(self._sync_bluesky_records)
+
+    def atproto_keeps_records(self) -> bool:
+        """Whether this public piece keeps the records it already has up to
+        date also with "publish records" off; it writes no first one then.
+        The default does not: its records stay as they were."""
+        return False
 
     @transaction.atomic
     def _sync_bluesky_records(self):
@@ -840,7 +850,11 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         if not bluesky:
             return
         drop = self.visibility != 0
-        if not drop and not self.owner.user.preference.bluesky_publish_records:
+        if (
+            not drop
+            and not self.owner.user.preference.bluesky_publish_records
+            and not self.atproto_keeps_records()
+        ):
             # owner opted out after this job was enqueued; never write
             # records for a public piece without the preference on
             return
