@@ -696,6 +696,11 @@ DEFAULT_EXTENSION_TERMS = {
     "toot": "http://joinmastodon.org/ns#",
     "votersCount": "toot:votersCount",
     "featured": {"@id": "toot:featured", "@type": "@id"},
+    # FEP-8a8e: the collection of the events to come of an actor
+    "upcomingEvents": {
+        "@id": "https://w3id.org/fep/8a8e/upcomingEvents",
+        "@type": "@id",
+    },
     "ostatus": "http://ostatus.org#",
     "conversation": {"@id": "ostatus:conversation", "@type": "@id"},
     "litepub": "http://litepub.social/ns#",
