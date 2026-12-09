@@ -71,11 +71,21 @@ class Command(BaseCommand):
         )
         print(f"  narrowed down to {len(final_post_ids)}")
 
+        # Keep events that are not over: a place page may list them
+        print("Excluding events that are not over...")
+        events = list(Post.objects.filter(id__in=final_post_ids, type=Post.Types.event))
+        running = {post.id for post in events if not post.is_over_event()}
+        final_post_ids = [pk for pk in final_post_ids if pk not in running]
+        print(f"  narrowed down to {len(final_post_ids)}")
+
         # Delete them
         if not final_post_ids:
             sys.exit(0)
 
         print("Deleting...")
+        for post in events:
+            if post.id not in running:
+                post.notify_neodb_deleted()
         _, deleted = Post.objects.filter(id__in=final_post_ids).delete()
         print("Deleted:")
         for model, model_deleted in deleted.items():

@@ -8,7 +8,7 @@ from urllib.parse import urlparse
 
 from catalog.bookwyrm import resolve_book
 from catalog.common.downloaders import DownloadError
-from catalog.models import Item
+from catalog.models import Item, Place
 from catalog.sites.bookwyrm import BookWyrm
 from common.sentry import count as sentry_count
 from common.sentry import url_domain
@@ -18,6 +18,7 @@ from journal.models import (
     Checkin,
     Collection,
     Comment,
+    Event,
     Note,
     Piece,
     PieceInteraction,
@@ -314,6 +315,9 @@ def _post_fetched(pk, local, post_data, create: bool | None = None):
             retry += 1
     if not local:
         remote_obj = post_data or (post.type_data or {}).get("object") or {}
+        if post.type == "Event" and "relatedWith" not in remote_obj:
+            _mirror_event(post, remote_obj)
+            return
         if "relatedWith" not in remote_obj and not is_bookwyrm_review(post, remote_obj):
             # takahe hands over every remote Article; leave the others alone
             return
@@ -411,6 +415,30 @@ def _post_fetched(pk, local, post_data, create: bool | None = None):
         Checkin.forget_untold(post)
     for mark in remote_marks:
         mark.update_index()
+
+
+def _mirror_event(post: Post, obj: dict[str, Any]) -> None:
+    """Keep a piece of an event from a peer only at a place of this catalog,
+    which its location names by URL; an update that moves it elsewhere
+    removes the piece."""
+    place = Event.place_from_ap_location(obj.get("location"))
+    if place is None:
+        mirror = Event.get_by_post_id(post.pk)
+        if mirror is not None and not mirror.local:
+            mirror.delete()
+        return
+    _record_remote_post_fetched(post)
+    owner = Takahe.get_or_create_remote_apidentity(post.author)
+    tags = [t for t in obj.get("tag") or [] if isinstance(t, dict) and "type" in t]
+    related = None
+    for ref in _parse_items(tags)[:1]:
+        try:
+            related = Item.get_by_ap_object(ref)
+        except Exception as e:
+            logger.warning(f"unable to resolve {ref.get('href')}: {e}")
+    if isinstance(related, Place):
+        related = None
+    Event.update_by_ap_object(owner, related, obj, post, place=place)
 
 
 def post_deleted(pk, local, post_data):

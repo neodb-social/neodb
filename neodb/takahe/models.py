@@ -136,7 +136,7 @@ _ICAL_EVENT_STATUSES = {
 }
 
 
-def _event_status(obj: dict[str, Any]) -> str:
+def ap_event_status(obj: dict[str, Any]) -> str:
     """The FEP-8a8e status of an AS Event, from eventStatus or from the
     iCalendar status that Mobilizon sends; "" when it tells none."""
     value = _as_first(obj.get("eventStatus"))
@@ -201,7 +201,7 @@ def _event_details(obj: dict[str, Any]) -> dict[str, Any]:
             details["end"] = end
             details["end_same_day"] = end.date() == start.date()
         details["over"] = (end or start) < timezone.now()
-    status = _event_status(obj)
+    status = ap_event_status(obj)
     if status in _EVENT_STATUS_LABELS:
         details["status"] = status
         details["status_label"] = _EVENT_STATUS_LABELS[status]
@@ -2250,7 +2250,7 @@ class Post(models.Model):
             locations.append({"@type": "VirtualLocation", "url": details["online_url"]})
         if locations:
             data["location"] = locations[0] if len(locations) == 1 else locations
-        status = _event_status(obj)
+        status = ap_event_status(obj)
         # schema.org has no tentative status
         if status and status != "EventTentative":
             data["eventStatus"] = "https://schema.org/" + status

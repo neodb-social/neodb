@@ -7,9 +7,10 @@ of an article is the article.
 
 import logging
 import mimetypes
+import re
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from functools import cache
-from typing import TYPE_CHECKING, Any, Self
+from typing import TYPE_CHECKING, Any, Self, TypeGuard
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo, available_timezones
 
@@ -23,17 +24,23 @@ from django.utils.formats import date_format, time_format
 from django.utils.html import escape, strip_tags
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
+from markdownify import markdownify as md
 
 from catalog.models import Item, Place
+from catalog.models.place import place_from_ref
+from catalog.sites.fedi import FediverseInstance
+from catalog.sites.osm import OpenStreetMap
 from catalog.models.utils import piece_cover_path
 from common.models.misc import MISSING_COVER
 from common.utils import get_default_cover_image_url, get_file_absolute_url
+from takahe.models import ap_event_status
 from takahe.utils import Takahe
 from users.models import APIdentity
 
 if TYPE_CHECKING:
     from django.contrib.auth.models import AnonymousUser
 
+    from takahe.models import Post
     from users.models import User
 
 from .article import _normalize_tags
@@ -116,6 +123,68 @@ _POSTAL_KEYS = (
 def _postal_address(address: dict[str, str]) -> dict[str, str] | None:
     postal = {prop: address[key] for key, prop in _POSTAL_KEYS if address.get(key)}
     return {"type": "PostalAddress", **postal} if postal else None
+
+
+# how much of the location of an event from a peer is read
+_AP_LOCATIONS = 5
+_AP_LOCATION_URLS = 5
+_PEER_PLACE_PATH = re.compile(r"^/place/[A-Za-z0-9]{21,22}/?$")
+_STATUS_FROM_AP = {
+    "EventTentative": EventStatus.TENTATIVE,
+    "EventCancelled": EventStatus.CANCELLED,
+}
+
+
+def _as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else [] if value is None else [value]
+
+
+def _first_str(value: Any) -> str | None:
+    value = value[0] if isinstance(value, list) and value else value
+    return value if isinstance(value, str) else None
+
+
+def _is_http_url(value: Any) -> TypeGuard[str]:
+    return isinstance(value, str) and value.startswith(("https://", "http://"))
+
+
+def _ap_time(value: Any) -> datetime | None:
+    """A time of an AS object; one with no offset is UTC."""
+    value = _first_str(value)
+    if not value:
+        return None
+    try:
+        when = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return when if when.tzinfo else when.replace(tzinfo=UTC)
+
+
+def _place_at(url: str) -> Place | None:
+    """The live place at a URL: a known one with no fetch, else one fetched
+    only from this site, a NeoDB peer or OpenStreetMap, so that an unknown
+    URL makes no request and no other site makes an item."""
+    if known := place_from_ref({"id": url}):
+        return known
+    host = urlparse(url).hostname
+    if not (
+        FediverseInstance.is_local_item_url(url)
+        or OpenStreetMap.validate_url(url)
+        or (
+            host in Takahe.get_neodb_peers()
+            and _PEER_PLACE_PATH.match(urlparse(url).path)
+        )
+    ):
+        return None
+    try:
+        item = Item.get_by_ap_object({"type": "Place", "href": url})
+    except Exception as e:
+        logger.warning(f"unable to resolve place {url}: {e}")
+        return None
+    final = item.final_item if item is not None else None
+    if isinstance(final, Place) and not final.is_deleted:
+        return final
+    return None
 
 
 class Event(Piece):
@@ -610,6 +679,141 @@ class Event(Piece):
         ]
         Takahe.prefetch_takahe_identities([e.owner for e in events])
         return events
+
+    @classmethod
+    def place_from_ap_location(cls, location: Any) -> Place | None:
+        """The live place here that the location of an event from a peer
+        names by URL or id: a place page of this site or of a NeoDB peer, an
+        OpenStreetMap element (openstreetmap.org or places.pub), or a place
+        already known by one of these. Never by name or coordinates."""
+        locations = location if isinstance(location, list) else [location]
+        urls: list[str] = []
+        for loc in locations[:_AP_LOCATIONS]:
+            if not isinstance(loc, dict) or loc.get("type") == "VirtualLocation":
+                continue
+            aka = loc.get("alsoKnownAs")
+            for url in [loc.get("id"), loc.get("url"), *_as_list(aka)]:
+                if _is_http_url(url) and url not in urls:
+                    urls.append(url)
+        for url in urls[:_AP_LOCATION_URLS]:
+            if place := _place_at(url):
+                return place
+        return None
+
+    @classmethod
+    def fields_from_ap_event(
+        cls, post: "Post", obj: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """The fields of an event from its AS object; None with no start."""
+        start = _ap_time(obj.get("startTime"))
+        if start is None:
+            return None
+        zone = zone_of(_first_str(obj.get("timezone")))
+        tz_name = zone.key if zone else "UTC"
+        zone = zone or ZoneInfo("UTC")
+        end = _ap_time(obj.get("endTime"))
+        all_day = obj.get("isAllDayEvent") is True
+        if all_day:
+            last = end.astimezone(zone).date() if end else None
+            start, end = local_times(
+                start.astimezone(zone).date(), None, last, None, zone, True
+            )
+        elif obj.get("displayEndTime") is False or (end and end <= start):
+            end = None
+        source = obj.get("source")
+        if (
+            isinstance(source, dict)
+            and source.get("mediaType") == "text/markdown"
+            and isinstance(source.get("content"), str)
+        ):
+            body = source["content"]
+        else:
+            content = obj.get("content")
+            body = md(content) if isinstance(content, str) else ""
+        tags = [
+            t["name"].lstrip("#")
+            for t in _as_list(obj.get("tag"))
+            if isinstance(t, dict)
+            and t.get("type") == "Hashtag"
+            and isinstance(t.get("name"), str)
+        ]
+        online = ""
+        for loc in _as_list(obj.get("location")):
+            if isinstance(loc, dict) and loc.get("type") == "VirtualLocation":
+                url = loc.get("url")
+                if _is_http_url(url) and len(url) <= 1000:
+                    online = url
+                    break
+        return {
+            "title": (_first_str(obj.get("name")) or "")[:500],
+            "body": body,
+            "start_time": start.astimezone(UTC),
+            "end_time": end.astimezone(UTC) if end else None,
+            "timezone": tz_name,
+            "all_day": all_day,
+            "status": _STATUS_FROM_AP.get(ap_event_status(obj), EventStatus.CONFIRMED),
+            "location_name": "",
+            "address": "",
+            "online_url": online,
+            "language": (post.language or "")[:8],
+            "tags": _normalize_tags(tags),
+        }
+
+    @classmethod
+    def update_by_ap_object(
+        cls,
+        owner: APIdentity,
+        item: Item | None,
+        obj: dict[str, Any],
+        post: "Post",
+        crosspost: bool | None = None,
+        place: Place | None = None,
+    ) -> "Event | None":
+        """Keep the event of a peer at ``place``, a place of this catalog,
+        so that the place page lists it; ``item`` is what it is about. The
+        post stays the record: this piece is made again from it."""
+        if post.local or place is None:
+            return None
+        existing = cls.get_by_post_id(post.pk)
+        if existing is None and isinstance(obj.get("id"), str):
+            # a pruned and fetched again post has a new pk
+            existing = cls.objects.filter(owner=owner, remote_id=obj["id"]).first()
+        if existing is not None and existing.owner_id != owner.pk:
+            logger.warning(f"event owner mismatch: {existing.owner_id} {owner.pk}")
+            return None
+        d = cls.fields_from_ap_event(post, obj)
+        if d is None:
+            logger.warning(f"event {obj.get('id')} has no start time")
+            return None
+        published = _ap_time(obj.get("published")) or post.published
+        edited = _ap_time(obj.get("updated")) or published
+        d["place"] = place
+        d["related_item"] = None if isinstance(item, Place) else item
+        d["visibility"] = Takahe.visibility_t2n(post.visibility)
+        if existing is not None:
+            if existing.edited_time >= edited:
+                existing.relink_post_id(post.pk)
+                return existing
+            for k, v in d.items():
+                setattr(existing, k, v)
+            existing.edited_time = edited
+            existing.save(
+                update_fields=[*d, "edited_time"],
+                post_when_save=False,
+                link_post_id=post.pk,
+            )
+            return existing
+        event = cls(
+            **d,
+            owner=owner,
+            local=False,
+            remote_id=obj.get("id"),
+            created_time=published,
+            edited_time=edited,
+        )
+        event.previous_visibility = d["visibility"]
+        event.save(post_when_save=False, link_post_id=post.pk)
+        return event
 
     def to_indexable_doc(self) -> dict[str, Any]:
         items = [i for i in (self.place, self.related_item) if i is not None]

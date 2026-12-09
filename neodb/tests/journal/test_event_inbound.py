@@ -1,0 +1,194 @@
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from django.test import Client
+
+from catalog.models import Edition, IdType, Place
+from journal.models import Event, EventStatus
+from takahe.ap_handlers import post_deleted, post_fetched
+from takahe.models import Post
+from tests.journal.test_shelf_federation import _make_remote_identity
+from tests.social.test_converted_details import GANCIO_EVENT
+from users.models import User
+
+START = "2026-12-12T19:00:00-05:00"
+
+
+@pytest.mark.django_db(databases="__all__")
+class TestEventInbound:
+    @pytest.fixture(autouse=True)
+    def setup_data(self):
+        self.place = Place.objects.create(
+            localized_title=[{"lang": "en", "text": "Cafe Lalo"}],
+            primary_lookup_id_type=IdType.OpenStreetMap,
+            primary_lookup_id_value="node/1",
+        )
+        self.book = Edition.objects.create(
+            localized_title=[{"lang": "en", "text": "A book"}]
+        )
+        self.identity = _make_remote_identity("organizer")
+        self.count = 0
+
+    def _obj(self, **extra: Any) -> dict[str, Any]:
+        self.count += 1
+        return {
+            "id": f"https://remote.example/events/{self.count}",
+            "type": "Event",
+            "attributedTo": self.identity.actor_uri,
+            "name": "Book club",
+            "content": "<p>Bring <em>the book</em></p>",
+            "published": "2026-11-01T10:00:00Z",
+            "startTime": START,
+            "endTime": "2026-12-12T21:00:00-05:00",
+            "timezone": "America/New_York",
+            **extra,
+        }
+
+    def _fetch(self, obj: dict[str, Any], post: Post | None = None) -> Post:
+        if post is None:
+            post = Post.objects.create(
+                author_id=self.identity.pk,
+                local=False,
+                object_uri=obj["id"],
+                content=obj["content"],
+                type="Event",
+                type_data={"object": obj},
+                visibility=Post.Visibilities.public,
+                state="fanned_out",
+            )
+        else:
+            post.type_data = {"object": obj}
+            post.save()
+        post_fetched(post.pk, obj)
+        return post
+
+    def test_event_at_a_place_of_this_site(self):
+        obj = self._obj(
+            location={
+                "type": "Place",
+                "id": self.place.absolute_url,
+                "name": "Somewhere else",
+            },
+            tag=[{"type": "Hashtag", "name": "#books"}, self.book.ap_object_ref],
+            isAllDayEvent=False,
+        )
+        post = self._fetch(obj)
+        event = Event.objects.get(owner=self.identity)
+        assert not event.local
+        assert event.remote_id == obj["id"]
+        assert event.place == self.place
+        assert event.related_item == self.book
+        assert event.title == "Book club"
+        assert event.body == "Bring *the book*"
+        assert event.start_time == datetime(2026, 12, 13, 0, 0, tzinfo=UTC)
+        assert event.end_time == datetime(2026, 12, 13, 2, 0, tzinfo=UTC)
+        assert event.timezone == "America/New_York"
+        assert event.normalized_tags == ["books"]
+        assert event.latest_post_id == post.pk
+        assert event.created_time == datetime(2026, 11, 1, 10, 0, tzinfo=UTC)
+        # the place page lists it to members, as other pieces of peers
+        viewer = Client()
+        viewer.force_login(
+            User.register(email="evin@test.com", username="evin"),
+            backend="mastodon.auth.OAuth2Backend",
+        )
+        with patch(
+            "catalog.models.place_events.timezone.now",
+            return_value=datetime(2026, 12, 1, tzinfo=UTC),
+        ):
+            html = viewer.get(self.place.url).content.decode()
+        assert "<h5>Upcoming</h5>" in html
+        assert "Book club" in html
+        # an update cancels it
+        obj = {
+            **obj,
+            "eventStatus": "EventCancelled",
+            "updated": "2026-11-02T10:00:00Z",
+        }
+        self._fetch(obj, post)
+        event.refresh_from_db()
+        assert event.status == EventStatus.CANCELLED
+        # an older update is not applied
+        obj = {**obj, "name": "Old", "updated": "2026-11-01T12:00:00Z"}
+        self._fetch(obj, post)
+        event.refresh_from_db()
+        assert event.title == "Book club"
+        # the peer deletes it
+        post_deleted(post.pk, False, obj)
+        assert not Event.objects.filter(pk=event.pk).exists()
+
+    def test_osm_place_and_mobilizon_shape(self):
+        obj = self._obj(
+            location=[
+                {
+                    "type": "Place",
+                    "id": "https://mobilizon.example/address/3f2a",
+                    "name": "Cafe",
+                    "alsoKnownAs": ["https://www.openstreetmap.org/node/1"],
+                },
+                {"type": "VirtualLocation", "url": "https://meet.example/room"},
+            ],
+            **{"ical:status": "TENTATIVE"},
+            isAllDayEvent=True,
+            startTime="2026-12-24T00:00:00-05:00",
+            endTime="2026-12-25T23:59:59-05:00",
+        )
+        self._fetch(obj)
+        event = Event.objects.get(owner=self.identity)
+        assert event.place == self.place
+        assert event.online_url == "https://meet.example/room"
+        assert event.status == EventStatus.TENTATIVE
+        assert event.all_day
+        assert event.end_time == datetime(2026, 12, 26, 5, 0, tzinfo=UTC)
+
+    def test_no_mirror_without_a_known_place(self):
+        with patch("catalog.models.Item.get_by_ap_object") as fetch:
+            self._fetch(dict(GANCIO_EVENT, attributedTo=self.identity.actor_uri))
+            # neither by name nor by coordinates
+            self._fetch(
+                self._obj(
+                    location={
+                        "type": "Place",
+                        "name": "Cafe Lalo",
+                        "latitude": 40.78,
+                        "longitude": -73.97,
+                    }
+                )
+            )
+            self._fetch(
+                self._obj(location={"type": "VirtualLocation", "url": "https://v.test"})
+            )
+        # an unknown URL is not fetched
+        fetch.assert_not_called()
+        assert not Event.objects.exists()
+
+    def test_moved_away_and_no_start(self):
+        obj = self._obj(location={"type": "Place", "id": self.place.absolute_url})
+        post = self._fetch(obj)
+        assert Event.objects.count() == 1
+        self._fetch({**obj, "location": {"type": "Place", "name": "Elsewhere"}}, post)
+        assert not Event.objects.exists()
+        self._fetch(
+            self._obj(
+                location={"type": "Place", "id": self.place.absolute_url},
+                startTime="soon",
+            )
+        )
+        assert not Event.objects.exists()
+
+    def test_open_end_and_bad_end(self):
+        self._fetch(
+            self._obj(
+                location={"type": "Place", "id": self.place.absolute_url},
+                displayEndTime=False,
+            )
+        )
+        self._fetch(
+            self._obj(
+                location={"type": "Place", "id": self.place.absolute_url},
+                endTime=(datetime(2026, 12, 12) - timedelta(days=1)).isoformat(),
+            )
+        )
+        assert [e.end_time for e in Event.objects.all()] == [None, None]

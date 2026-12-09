@@ -362,10 +362,14 @@ class PostStates(StateGraph):
         domain = instance.author.domain
         if domain and "neodb" in ((domain.nodeinfo or {}).get("protocols") or []):
             return
+        # An event stays until it is over, as a place page may list it
+        if not instance.is_over_event():
+            return
         # It must have no local interactions
         if instance.interactions.filter(identity__local=True).exists():
             return
         # OK, delete it!
+        instance.notify_neodb_deleted()
         instance.delete()
         return cls.deleted_fanned_out
 
@@ -2367,8 +2371,11 @@ class Post(StatorModel):
                         )
                 else:
                     parent.calculate_stats()
-            # NeoDB picks which Articles it maps to its own pieces
-            if "relatedWith" in data or post.type == cls.Types.article:
+            # NeoDB picks which Articles and Events it maps to its own pieces
+            if "relatedWith" in data or post.type in (
+                cls.Types.article,
+                cls.Types.event,
+            ):
                 settings.NEODB_MQ.enqueue(
                     "takahe.ap_handlers.post_fetched", post.pk, data
                 )
@@ -2671,26 +2678,51 @@ class Post(StatorModel):
                 raise
             cls.refresh_from_origin(object_uri)
 
-    def perform_remote_deletion(self):
-        """
-        Removes our copy of a remote post, cleaning up any NeoDB piece
-        data attached to it.
-        """
-        if self.type == "Article" or (
+    def notify_neodb_deleted(self) -> None:
+        """Tell NeoDB that this remote post goes, if a piece may be linked to
+        it: Reviews and Comments by ``relatedWith``, standalone Articles and
+        Events, which omit it. Otherwise the piece row and its search
+        document are orphaned."""
+        if self.type in (self.Types.article, self.Types.event) or (
             self.type_data
             and "object" in self.type_data
             and "relatedWith" in self.type_data.get("object", {})
         ):
-            # NeoDB-managed posts (Reviews/Comments via ``relatedWith``,
-            # plus standalone Articles which deliberately omit it) need
-            # the post_deleted callback so the linked Piece row + search
-            # document are cleaned up; otherwise we orphan them.
             settings.NEODB_MQ.enqueue(
                 "takahe.ap_handlers.post_deleted",
                 self.pk,
                 False,
                 self.type_data["object"] if self.type_data else {},
             )
+
+    def is_over_event(self, now: datetime.datetime | None = None) -> bool:
+        """False for an Event whose end, or start when it has none, is to
+        come; True for any other post, and for an Event with no readable
+        time."""
+        if self.type != self.Types.event or not isinstance(self.type_data, dict):
+            return True
+        obj = self.type_data.get("object")
+        if not isinstance(obj, dict):
+            return True
+        for key in ("endTime", "startTime"):
+            value = obj.get(key)
+            if not isinstance(value, str):
+                continue
+            try:
+                when = datetime.datetime.fromisoformat(value)
+            except ValueError:
+                continue
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=datetime.UTC)
+            return when <= (now or timezone.now())
+        return True
+
+    def perform_remote_deletion(self):
+        """
+        Removes our copy of a remote post, cleaning up any NeoDB piece
+        data attached to it.
+        """
+        self.notify_neodb_deleted()
         with transaction.atomic():
             publish_post(self, "delete")
             self.delete()

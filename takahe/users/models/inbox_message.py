@@ -305,7 +305,11 @@ class InboxMessageStates(StateGraph):
                             case "note":
                                 Post.handle_delete_ap(instance.message)
                             case unknown:
-                                return cls.errored
+                                # Mobilizon and Gancio embed the deleted Event
+                                if unknown in Post.Types.names:
+                                    Post.handle_delete_ap(instance.message)
+                                else:
+                                    return cls.errored
                 case "add":
                     match instance.message_object_type:
                         case "hashtag":
