@@ -70,7 +70,7 @@
             {% if show_all_actions %}
               {% include "action_quote_post.html" %}
             {% endif %}
-            {% if translate_enabled and request.user.is_authenticated %}
+            {% if translate_enabled and post.language|translatable_for:request.user %}
               {% include "action_translate_post.html" %}
             {% endif %}
             {% if post.author_id == request.user.identity.pk %}

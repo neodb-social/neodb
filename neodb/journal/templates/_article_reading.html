@@ -1,4 +1,4 @@
-{% load i18n mastodon duration %}
+{% load i18n mastodon duration user_actions %}
 <main>
   <div class="article-reading-column">
     {% if article.classname == "review" %}
@@ -24,7 +24,7 @@
               {% if request.user.identity != article.owner %}
                 {% include "users/_follow_action.html" with identity=article.owner compact=1 %}
               {% endif %}
-              {% if translate_enabled and article.latest_post %}
+              {% if translate_enabled and article.latest_post and article.latest_post.language|translatable_for:request.user %}
                 <span>
                   <a class="article-translate-link"
                      title="{% trans 'Translate' %}"
