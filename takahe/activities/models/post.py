@@ -14,6 +14,7 @@ from urllib.parse import quote, urlparse
 import httpx
 import urlman
 from api.streaming_events import publish_post
+from core.event_time import event_over_at
 from core.exceptions import ActivityPubFormatError, ActorMismatchError
 from core.html import ContentRenderer, FediverseHtmlParser
 from core.json import json_from_response
@@ -1704,9 +1705,11 @@ class Post(StatorModel):
                     "type": "Hashtag",
                 }
             )
-        # Emoji
-        for emoji in self.emojis.all():
-            value["tag"].append(emoji.to_ap_tag())
+        # Emoji; not on an Event, which Gancio drops for a tag other than
+        # a Mention or a Hashtag
+        if self.type != Post.Types.event:
+            for emoji in self.emojis.all():
+                value["tag"].append(emoji.to_ap_tag())
         # Attachments
         for attachment in self.attachments.all():
             value["attachment"].append(attachment.to_ap())
@@ -1842,14 +1845,30 @@ class Post(StatorModel):
         Returns a list of Identities that need to see posts and their changes;
         ``visibility`` overrides the post's own, to find a past audience
         """
+        from activities.models.post_interaction import (
+            RSVP_DECLINED,
+            PostInteraction,
+            PostInteractionStates,
+        )
+
         if visibility is None:
             visibility = self.visibility
         targets = set()
         for mention in self.mentions.all():
             targets.add(mention)
         if visibility in [Post.Visibilities.public, Post.Visibilities.unlisted]:
-            # deliver edit to all previously interacted to this post
-            for interaction in self.interactions.all():
+            # deliver edit to all previously interacted to this post; of the
+            # answers to an event, to those going or maybe
+            interactions = self.interactions.exclude(
+                type=PostInteraction.Types.rsvp, value=RSVP_DECLINED
+            )
+            if self.state not in [PostStates.deleted, PostStates.deleted_fanned_out]:
+                # NeoDB takes back every answer before a deletion fans out
+                interactions = interactions.exclude(
+                    models.Q(type=PostInteraction.Types.rsvp)
+                    & ~models.Q(state__in=PostInteractionStates.group_active())
+                )
+            for interaction in interactions.select_related("identity"):
                 targets.add(interaction.identity)
             # deliver to all hashtag followers
             if self.hashtags:
@@ -2367,8 +2386,11 @@ class Post(StatorModel):
                         )
                 else:
                     parent.calculate_stats()
-            # NeoDB picks which Articles it maps to its own pieces
-            if "relatedWith" in data or post.type == cls.Types.article:
+            # NeoDB picks which Articles and Events it maps to its own pieces
+            if "relatedWith" in data or post.type in (
+                cls.Types.article,
+                cls.Types.event,
+            ):
                 settings.NEODB_MQ.enqueue(
                     "takahe.ap_handlers.post_fetched", post.pk, data
                 )
@@ -2671,26 +2693,38 @@ class Post(StatorModel):
                 raise
             cls.refresh_from_origin(object_uri)
 
-    def perform_remote_deletion(self):
-        """
-        Removes our copy of a remote post, cleaning up any NeoDB piece
-        data attached to it.
-        """
-        if self.type == "Article" or (
+    def notify_neodb_deleted(self) -> None:
+        """Tell NeoDB that this remote post goes, if a piece may be linked to
+        it: Reviews and Comments by ``relatedWith``, standalone Articles and
+        Events, which omit it. Otherwise the piece row and its search
+        document are orphaned."""
+        if self.type in (self.Types.article, self.Types.event) or (
             self.type_data
             and "object" in self.type_data
             and "relatedWith" in self.type_data.get("object", {})
         ):
-            # NeoDB-managed posts (Reviews/Comments via ``relatedWith``,
-            # plus standalone Articles which deliberately omit it) need
-            # the post_deleted callback so the linked Piece row + search
-            # document are cleaned up; otherwise we orphan them.
             settings.NEODB_MQ.enqueue(
                 "takahe.ap_handlers.post_deleted",
                 self.pk,
                 False,
                 self.type_data["object"] if self.type_data else {},
             )
+
+    def is_over_event(self, now: datetime.datetime | None = None) -> bool:
+        """False for an Event that is not over, as NeoDB reads it (see
+        core.event_time); True for any other post."""
+        if self.type != self.Types.event:
+            return True
+        obj = self.type_data.get("object") if isinstance(self.type_data, dict) else None
+        over_at = event_over_at(obj if isinstance(obj, dict) else {}, self.created)
+        return over_at is None or over_at <= (now or timezone.now())
+
+    def perform_remote_deletion(self):
+        """
+        Removes our copy of a remote post, cleaning up any NeoDB piece
+        data attached to it.
+        """
+        self.notify_neodb_deleted()
         with transaction.atomic():
             publish_post(self, "delete")
             self.delete()

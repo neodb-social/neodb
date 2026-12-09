@@ -5,6 +5,7 @@ from .article import (
     article_translate,
     user_article_list,
 )
+from .checkin import checkin_edit, checkin_retrieve, place_pick, place_search
 from .collection import (
     add_to_collection,
     collection_add_featured,
@@ -24,6 +25,14 @@ from .collection import (
     user_liked_collection_list,
 )
 from .common import generate_upload_path, piece_delete, upload_image
+from .event import (
+    event_cancel,
+    event_edit,
+    event_ics,
+    event_retrieve,
+    place_events_ics,
+    user_events_ics,
+)
 from .mark import (
     book_progress,
     comment,
@@ -50,6 +59,7 @@ from .post import (
     post_quote,
     post_replies,
     post_reply,
+    post_rsvp,
     post_translate,
     post_unlike,
     post_view,
@@ -96,9 +106,19 @@ from .wrapped import (
 __all__ = [
     "ArticleFeed",
     "article_edit",
+    "event_cancel",
+    "event_edit",
+    "event_ics",
+    "event_retrieve",
+    "place_events_ics",
+    "user_events_ics",
     "article_retrieve",
     "article_translate",
     "user_article_list",
+    "checkin_edit",
+    "checkin_retrieve",
+    "place_pick",
+    "place_search",
     "add_to_collection",
     "save_as_dynamic_collection",
     "collection_add_featured",
@@ -140,6 +160,7 @@ __all__ = [
     "post_like",
     "post_replies",
     "post_reply",
+    "post_rsvp",
     "post_unlike",
     "post_compose",
     "post_vote",

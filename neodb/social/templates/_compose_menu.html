@@ -32,5 +32,16 @@
         </span>
       </a>
     </li>
+    <li role="none">
+      <a role="menuitem"
+         class="compose-item"
+         href="{% url 'journal:event_compose' %}">
+        <i class="fa-regular fa-calendar" aria-hidden="true"></i>
+        <span>
+          <strong>{% trans "New event" %}</strong>
+          <small>{% trans "Invite people to a time and a place" %}</small>
+        </span>
+      </a>
+    </li>
   </ul>
 </details>

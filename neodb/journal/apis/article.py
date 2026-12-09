@@ -184,6 +184,26 @@ def update_article(request, article_uuid: str, a_in: ArticleInSchema):
     return article
 
 
+def cover_from_upload(cover: UploadedFile) -> Any:
+    """The image of an uploaded cover, or an error message."""
+    if (cover.size or 0) > COVER_MAX_BYTES:
+        return "Image file too large"
+    try:
+        f = forms.ImageField().to_python(cover)
+    except forms.ValidationError:
+        return "Invalid image file"
+    if f is None:
+        return "Invalid image file"
+    # normalize the filename from the detected format so the stored path gets
+    # a meaningful extension even for extension-less uploads
+    image = getattr(f, "image", None)  # set by ImageField.to_python
+    fmt = (image.format or "").lower() if image else ""
+    ext = {"jpeg": "jpg"}.get(fmt, fmt)
+    if ext:
+        f.name = f"cover.{ext}"
+    return f
+
+
 @api.put(
     "/me/article/{article_uuid}/cover",
     response={200: ArticleSchema, 400: Result, 401: Result, 403: Result, 404: Result},
@@ -200,21 +220,9 @@ def set_article_cover(request, article_uuid: str, cover: File[UploadedFile]):
     article = Article.get_by_url_and_owner(article_uuid, request.user.identity.pk)
     if not article:
         return NOT_FOUND
-    if (cover.size or 0) > COVER_MAX_BYTES:
-        return Status(400, {"message": "Image file too large"})
-    try:
-        f = forms.ImageField().to_python(cover)
-    except forms.ValidationError:
-        return Status(400, {"message": "Invalid image file"})
-    if f is None:
-        return Status(400, {"message": "Invalid image file"})
-    # normalize the filename from the detected format so the stored path gets
-    # a meaningful extension even for extension-less uploads
-    image = getattr(f, "image", None)  # set by ImageField.to_python
-    fmt = (image.format or "").lower() if image else ""
-    ext = {"jpeg": "jpg"}.get(fmt, fmt)
-    if ext:
-        f.name = f"cover.{ext}"
+    f = cover_from_upload(cover)
+    if isinstance(f, str):
+        return Status(400, {"message": f})
     article.cover = f
     article.application_id_when_save = getattr(request, "application_id", None)
     article.save()

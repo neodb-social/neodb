@@ -1,0 +1,45 @@
+{% load i18n %}
+{% if error %}
+  <small class="place-search-error" role="alert">{{ error }}</small>
+{% else %}
+  <ul class="place-search-rows">
+    {% for p in places %}
+      <li>
+        <button type="button"
+                class="secondary outline"
+                data-place-uuid="{{ p.uuid }}"
+                data-place-title="{{ p.title }}">
+          {{ p.title }}
+          {% if p.alt %}<small>{{ p.alt }}</small>{% endif %}
+        </button>
+      </li>
+    {% endfor %}
+    {% for r in osm_results %}
+      <li>
+        <button type="button"
+                class="secondary outline"
+                hx-post="{% url 'journal:place_pick' %}"
+                hx-vals='{"url": "{{ r.source_url|escapejs }}"}'
+                hx-target="closest .place-results"
+                hx-swap="innerHTML"
+                hx-disabled-elt="this">
+          {{ r.display_title }}
+          {% if r.subtitle %}<small>{{ r.subtitle }}</small>{% endif %}
+        </button>
+      </li>
+    {% endfor %}
+  </ul>
+  {% if not places and not osm_results %}
+    <small>{% trans "No place found." %}</small>
+  {% endif %}
+  {% if can_search_osm %}
+    <button type="button"
+            class="secondary outline place-search-osm"
+            hx-get="{% url 'journal:place_search' %}"
+            hx-vals='{"q": "{{ q|escapejs }}", "osm": "1"}'
+            hx-target="closest .place-results"
+            hx-swap="innerHTML">
+      <i class="fa-solid fa-magnifying-glass"></i> {% trans "Search OpenStreetMap" %}
+    </button>
+  {% endif %}
+{% endif %}

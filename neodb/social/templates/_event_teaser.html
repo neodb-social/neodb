@@ -1,0 +1,12 @@
+<div class="event-teaser">
+  <strong>
+    {% if post.piece.classname == "event" %}
+      <a href="{{ post.piece.url }}">{{ post.piece.title }}</a>
+    {% else %}
+      <a href="{% url 'journal:post_view' post.author.handle post.pk %}">{{ post.thread_title }}</a>
+    {% endif %}
+  </strong>
+  {% with text=post.converted_text %}
+    {% if text %}<p>{{ text|truncatechars:280 }}</p>{% endif %}
+  {% endwith %}
+</div>

@@ -31,6 +31,7 @@ import re
 import uuid
 from typing import TYPE_CHECKING, Any
 
+from django import forms
 from django.conf import settings
 from django.core.files.base import File
 from django.core.files.storage import Storage, default_storage, storages
@@ -46,7 +47,22 @@ from .renderers import RE_MD_IMAGE, normalize_image_src
 
 logger = logging.getLogger(__name__)
 
+# The images that every upload endpoint accepts. Mirrored by the editor's
+# imageAccept / imageMaxSize in markdown_editor.html: that list is the file
+# picker's accept filter, so anything missing there cannot be uploaded from
+# the toolbar however permissive this set is.
+ALLOWED_IMAGE_TYPES = {
+    "image/jpeg",
+    "image/png",
+    "image/gif",
+    "image/webp",
+    "image/avif",
+}
+MAX_IMAGE_SIZE = 10 * 1024 * 1024  # 10MB
+
 if TYPE_CHECKING:
+    from django.db.models.fields.related_descriptors import ManyRelatedManager
+
     from takahe.models import Post, PostAttachment
 
     from .common import Piece
@@ -427,6 +443,51 @@ class Attachment(models.Model):
             description=description,
         )
 
+    @staticmethod
+    def validate_image(file: File) -> tuple[File, str, int | None, int | None]:
+        """The file, its extension, width and height, for an uploaded image.
+
+        Raises ValueError when the file is too large, does not decode as an
+        image, or is of a type not accepted.
+        """
+        if (file.size or 0) > MAX_IMAGE_SIZE:
+            raise ValueError("File too large")
+        # Validate by decoding rather than trusting the declared content type,
+        # and take the extension from the detected format so the stored path is
+        # meaningful even for an extension-less upload.
+        try:
+            f = forms.ImageField().to_python(file)
+        except forms.ValidationError:
+            f = None
+        if f is None:
+            raise ValueError("Invalid image file")
+        image = getattr(f, "image", None)  # set by ImageField.to_python
+        fmt = (image.format or "").lower() if image else ""
+        ext = {"jpeg": "jpg"}.get(fmt, fmt)
+        mimetype = f"image/{'jpeg' if ext == 'jpg' else ext}"
+        if not ext or mimetype not in ALLOWED_IMAGE_TYPES:
+            raise ValueError("Unsupported image type")
+        width, height = image.size if image else (None, None)
+        f.seek(0)
+        return f, ext, width, height
+
+    @classmethod
+    def register_image(
+        cls, owner: APIdentity, file: File, description: str = ""
+    ) -> "Attachment":
+        """Validate an uploaded image and register it; see validate_image."""
+        f, ext, width, height = cls.validate_image(file)
+        mimetype = f"image/{'jpeg' if ext == 'jpg' else ext}"
+        return cls.register(
+            owner,
+            f,
+            ext,
+            mimetype=mimetype,
+            description=description,
+            width=width,
+            height=height,
+        )
+
     @classmethod
     def adopt(cls, owner: APIdentity, rel_path: str) -> "Attachment | None":
         """Register an already-stored file in place, without copying bytes.
@@ -725,3 +786,49 @@ def link_attachments_to_piece(piece: "Piece", *texts: str) -> None:
     stale = [a for name, a in linked.items() if name not in paths]
     if stale:
         piece.attachment_records.remove(*stale)
+
+
+class PostMediaMixin:
+    """Media of a piece kept in the registry and shown on its post."""
+
+    if TYPE_CHECKING:
+        attachment_records: "ManyRelatedManager[Attachment, Any]"
+        latest_post: "Post | None"
+
+    # True when the registry rows describe the post's media exactly,
+    # including "none"
+    post_media_from_records: bool = False
+
+    @property
+    def attachment_list(self) -> list[Attachment]:
+        """Registry rows to render, in creation order."""
+        # .all() so a prefetch is honored; Attachment.Meta.ordering keeps the
+        # sequence stable, which the templates depend on (their lightbox
+        # anchors are keyed off forloop.counter)
+        return list(self.attachment_records.all())
+
+    def _build_post_attachments(self) -> list | None:
+        """Takahe attachments matching the registry rows, or None to keep.
+
+        Runs only when ``post_media_from_records`` is set. Rows already on the
+        post are kept, files not on it are uploaded, and post media no row
+        describes is dropped -- an empty list clears the post. Pointer rows
+        have no file and cannot be posted.
+        """
+        if not self.post_media_from_records:
+            return None
+        post = self.latest_post
+        on_post: dict[str, "PostAttachment"] = {}
+        for pa in post.attachments.all() if post else []:
+            # both source forms sync_from_post writes
+            on_post[source_for_post_attachment(pa.pk)] = pa
+            on_post[pending_source_for_post_attachment(pa.pk)] = pa
+        attachments = []
+        for a in self.attachment_records.all():
+            if a.source in on_post:
+                attachments.append(on_post[a.source])
+            else:
+                pa = a.to_post_attachment()
+                if pa:
+                    attachments.append(pa)
+        return attachments

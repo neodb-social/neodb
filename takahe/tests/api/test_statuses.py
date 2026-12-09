@@ -377,3 +377,23 @@ def test_post_status_idempotency_key_in_progress(api_client, identity):
     response = _post_with_key(api_client, "key-1", status="Racing")
     assert response.status_code == 409
     assert not Post.objects.filter(author=identity).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("post_type", ["Article", "Event"])
+def test_neodb_object_post_is_not_edited(api_client, identity, post_type):
+    """The text of an article or event post is made from its NeoDB piece, so
+    an edit here would be lost or would corrupt the object."""
+    post = Post.create_local(author=identity, content="Book club")
+    content = post.content
+    post.type = post_type
+    post.type_data = {"object": {"type": post_type, "name": "Book club"}}
+    post.save()
+    response = api_client.put(
+        f"/api/v1/statuses/{post.pk}",
+        content_type="application/json",
+        data={"status": "changed"},
+    )
+    assert response.status_code == 422
+    post.refresh_from_db()
+    assert post.content == content

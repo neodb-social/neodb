@@ -25,6 +25,7 @@ How NeoDB instances interconnect with each other, the Fediverse, and the Atmosph
 ## Supported FEPs
 
 - [FEP-f1d5: NodeInfo in Fediverse Software](https://codeberg.org/fediverse/fep/src/branch/main/fep/f1d5/fep-f1d5.md)
+- [FEP-8a8e: A common approach to using the Event object type](https://codeberg.org/fediverse/fep/src/branch/main/fep/8a8e/fep-8a8e.md), for [events](#events)
 
 ## NodeInfo
 
@@ -85,7 +86,8 @@ reviews):
 - `tag` carries the catalog items referenced by the activity. Each item's `type`
   is one of `Edition`, `Movie`, `TVShow`, `TVSeason`, `TVEpisode`, `Album`,
   `Game`, `Podcast`, `PodcastEpisode`, `Performance`, `PerformanceProduction`,
-  and `href` links to the item.
+  `Exhibition`, or the ActivityStreams core type `Place` for a place, and `href`
+  links to the item.
 
 NeoDB terms expand under `https://neodb.net/ns#`, which
 [the vocabulary page](../ns.md) documents. For example,
@@ -312,6 +314,84 @@ see them.
 - **Not yet federated.** Tag lists and collaborative collections are local-only.
   The `post` link on `ShelfItem` entries is emitted but not yet consumed
   automatically on ingest.
+
+## Events
+
+The post of an event that a member organizes is an ActivityStreams `Event`, as
+FEP-8a8e describes:
+
+- `startTime` and `endTime` have the offset of the event zone, which is in
+  `timezone` as an IANA name. An event with no end has the last second of its
+  start day as `endTime`, with `displayEndTime` false. An all-day event has
+  `isAllDayEvent` true and the last second of its last day as `endTime`.
+- The status is in `eventStatus` (`EventScheduled`, `EventTentative` or
+  `EventCancelled`) and, for Mobilizon, in `ical:status` (`CONFIRMED`,
+  `TENTATIVE` or `CANCELLED`). Cancelling sends an `Update`.
+- `location` is a `Place` with a `name`. For a place of the catalog, `id` and
+  `url` are its NeoDB page, and the place has the coordinates, a Schema.org
+  `PostalAddress` and its OpenStreetMap URL in `alsoKnownAs`. An event that is
+  only online has a `VirtualLocation` in a list. The online link is also a
+  `Link` attachment named `Website`, which Mobilizon and Gancio read.
+- `joinMode` is `free`: the event takes answers (see below). An organizer who
+  turns answers off sends `external` with the event page in
+  `externalParticipationUrl`. These two terms and `isOnline` have the IRIs of
+  the Mobilizon context.
+- `tag` has `Hashtag` entries only. The catalog item that the event is about is
+  in [`relatedItem`](../ns.md#relatedItem).
+
+NeoDB keeps an event from another server as a post. When the `id` or `url` of
+its `location` is a place page of NeoDB or an OpenStreetMap URL, it also lists
+the event on the page of that place. The place ids of Mobilizon and Gancio are
+their own pages, so their events do not show on a place page.
+
+### Answers to events
+
+A member answers an event going, maybe or not going. NeoDB keeps the answer as
+an interaction on the post of the event, one per person, which a new answer
+replaces. Peers answer in one of two ways:
+
+- With `Join` and `Leave`, as Mobilizon and Bonfire do. `Join` means going,
+  and `Leave` or an `Undo` of the `Join` takes it back.
+- With `Accept` (going), `TentativeAccept` (maybe) and `Reject` (not going)
+  of the event, as Friendica and Hubzilla do, and `Undo` of the answer to take
+  it back. `TentativeReject` also means not going.
+
+NeoDB takes both for a local event. The object can be the event id, an object
+with the id, the event, or an `Invite` to it. An `Accept` or `Reject` whose
+object is a `Follow` stays an answer to the follow. NeoDB answers a `Join`
+with an `Accept` that embeds the `Join`, to the joiner only. It drops an
+answer from someone the organizer blocks, an answer to a followers-only event
+from someone who does not follow the organizer, to a mentioned-only event from
+someone not mentioned, and a new going or maybe to a cancelled or ended event.
+An `Undo` takes back only the answer that stands, and an answer older (by
+`published`) than the one kept changes nothing. A new `Join` with another id
+is accepted again.
+
+Hubzilla and Friendica publish an event as an `Invite` of the `Event`. NeoDB
+takes an `Invite` from the event's own author as a `Create` of the event, and
+refuses any other `Invite` for now.
+
+To an event from another server, a member here answers as the event asks:
+
+- `joinMode` `free`, `restricted` or `invite`: going sends `Join`, and
+  taking it back or changing to maybe or not going sends `Leave`. Maybe and not
+  going stay on this site. For `restricted` and `invite` the member waits
+  until the organizer sends `Accept` or `Reject` of the `Join`: the author of
+  the event, or an actor it names as `organizer`. A Mobilizon group event is
+  approved by a moderator of the group, whom the event does not name, so
+  NeoDB does not take that answer yet.
+- No `joinMode`: `Accept`, `TentativeAccept` or `Reject` of the event; a
+  change or taking it back first sends `Undo` of the answer before.
+- `joinMode` `external`, `none` or another value: nothing is sent, and the
+  card links to `externalParticipationUrl`.
+
+Each answer goes to the organizer only, never to followers. Members who answer
+going or maybe to a public or unlisted event get its updates and its deletion.
+
+A change of the visibility of a local event replaces its post. Answers of
+members here who still see the event move to the new post, with nothing sent;
+the others are dropped. Answers of peers stay with the old post: its `Delete`
+reaches them, and they would have to answer the new post again.
 
 ## BookWyrm reviews
 

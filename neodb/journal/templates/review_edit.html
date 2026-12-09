@@ -59,6 +59,9 @@
               {{ form.visibility }}{{ form.visibility.errors }}
               <label for="{{ form.language.id_for_label }}">{{ form.language.label }}</label>
               {{ form.language }}{{ form.language.errors }}
+              {% if place_picker %}
+                {% include "_place_picker.html" %}
+              {% endif %}
               <label for="{{ form.share_to_mastodon.id_for_label }}"
                      title="{{ form.share_to_mastodon.help_text }}">{{ form.share_to_mastodon }}{{ form.share_to_mastodon.label }}</label>{{ form.share_to_mastodon.errors }}
               <details {% if form.mark_date.errors %}open{% endif %}>

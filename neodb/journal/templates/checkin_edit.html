@@ -1,0 +1,70 @@
+{% load i18n %}
+<dialog open
+        class="mark-editor"
+        _="on close_dialog add .closing then wait for animationend then remove me">
+  <article>
+    <header>
+      <link to="#"
+            aria-label="Close"
+            class="close"
+            _="on click trigger close_dialog" />
+      <strong>{% trans "Check in" %} - {{ item.display_title }}</strong>
+    </header>
+    <div>
+      <form action="{% if checkin %}{% url 'journal:checkin' item.uuid checkin.uuid %}{% else %}{% url 'journal:checkin' item.uuid %}{% endif %}"
+            method="post"
+            enctype="multipart/form-data"
+            data-submit-once>
+        {% csrf_token %}
+        {% for error in form.non_field_errors %}<small class="error">{{ error }}</small>{% endfor %}
+        {{ form.content }}
+        <label for="{{ form.visit_time.id_for_label }}">
+          {{ form.visit_time.label }}
+          {{ form.visit_time }}
+        </label>
+        {% for error in form.visit_time.errors %}<small class="error">{{ error }}</small>{% endfor %}
+        {% if photos %}
+          <div class="attachments">
+            {% for photo in photos %}
+              <label>
+                <img src="{{ photo.preview_url }}"
+                     alt="{{ photo.description }}"
+                     class="preview">
+                <input type="checkbox" name="remove_photos" value="{{ photo.uuid }}">
+                {% trans "Remove" %}
+              </label>
+            {% endfor %}
+          </div>
+        {% endif %}
+        <label for="id_photos">
+          {% trans "Photos" %}
+          <input type="file" name="photos" id="id_photos" accept="image/*" multiple>
+          <small>
+            {% blocktranslate count counter=max_photos %}Up to {{ counter }} photo.{% plural %}Up to {{ counter }} photos.{% endblocktranslate %}
+          </small>
+        </label>
+        <div class="post-options">
+          <div role="group">
+            {{ form.visibility }}
+            {{ form.language }}
+          </div>
+          <label for="{{ form.share_to_mastodon.id_for_label }}"
+                 title="{{ form.share_to_mastodon.help_text }}">
+            {{ form.share_to_mastodon }}
+            {{ form.share_to_mastodon.label }}
+          </label>
+        </div>
+        <div class="note-edit-buttons">
+          <input type="submit" value="{% trans "Save" %}">
+          {% if checkin %}
+            <a hx-post="{% url 'journal:checkin_delete' checkin.uuid %}?return_url={{ item.url }}"
+               hx-confirm="{% trans 'Are you sure to delete this check-in?' %}"
+               class="button secondary outline"
+               role="button"
+               title="{% trans 'Delete' %}"><i class="fa-regular fa-trash-can"></i></a>
+          {% endif %}
+        </div>
+      </form>
+    </div>
+  </article>
+</dialog>

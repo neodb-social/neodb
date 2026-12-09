@@ -6,6 +6,7 @@ from django.utils.translation import gettext_lazy as _
 
 from typing import Any
 
+from catalog.models import Item, Place
 from common.forms import PreviewImageInput
 from common.models.lang import LOCALE_CHOICES
 from users.models import User
@@ -229,6 +230,148 @@ class ArticleForm(forms.ModelForm):
         widget=forms.Select(attrs=VISIBILITY_WIDGET_ATTRS),
     )
     language = PostLanguageField()
+
+
+def _time_zone_choices() -> list[tuple[str, str]]:
+    return [(z, z) for z in sorted(time_zone_names())]
+
+
+class EventForm(forms.Form):
+    """An event, with its times entered as dates and clock times in the zone
+    of the organizer."""
+
+    title = SingleLineTitleField(
+        label=_("Title"),
+        max_length=500,
+        widget=forms.TextInput(attrs={"placeholder": _("Title")}),
+    )
+    start_date = forms.DateField(
+        label=_("Start date"), widget=forms.DateInput(attrs={"type": "date"})
+    )
+    start_clock = forms.TimeField(
+        label=_("Start time"),
+        required=False,
+        widget=forms.TimeInput(format="%H:%M", attrs={"type": "time"}),
+    )
+    end_date = forms.DateField(
+        label=_("End date"),
+        required=False,
+        widget=forms.DateInput(attrs={"type": "date"}),
+    )
+    end_clock = forms.TimeField(
+        label=_("End time"),
+        required=False,
+        widget=forms.TimeInput(format="%H:%M", attrs={"type": "time"}),
+    )
+    all_day = forms.BooleanField(label=_("All day"), required=False)
+    timezone = forms.ChoiceField(label=_("Time zone"), choices=_time_zone_choices)
+    status = forms.ChoiceField(
+        label=_("Status"), choices=EventStatus.choices, initial=EventStatus.CONFIRMED
+    )
+    location_name = forms.CharField(
+        label=_("Venue"),
+        required=False,
+        max_length=500,
+        help_text=_("For a venue that is not in the catalog"),
+    )
+    address = forms.CharField(label=_("Address"), required=False, max_length=1000)
+    online_url = forms.URLField(
+        label=_("Online link"), required=False, max_length=1000, assume_scheme="https"
+    )
+    related_item = forms.CharField(
+        label=_("About an item"),
+        required=False,
+        max_length=1000,
+        help_text=_("Link to an item in the catalog, such as the book to discuss"),
+    )
+    body = forms.CharField(
+        label=_("Description (Markdown)"),
+        required=False,
+        strip=False,
+        widget=forms.Textarea(attrs={"class": "easymde-editor"}),
+    )
+    cover = forms.ImageField(
+        label=_("Cover image (optional)"), required=False, widget=PreviewImageInput()
+    )
+    remove_cover = forms.BooleanField(label=_("Remove cover image"), required=False)
+    tags = forms.CharField(
+        label=_("Tags (comma separated)"), required=False, max_length=2000
+    )
+    visibility = forms.TypedChoiceField(
+        label=_("Visibility"),
+        initial=0,
+        coerce=int,
+        choices=VisibilityType.choices,
+        widget=forms.Select(attrs=VISIBILITY_WIDGET_ATTRS),
+    )
+    language = PostLanguageField()
+    rsvp_enabled = forms.BooleanField(
+        label=_("Allow people to RSVP"),
+        help_text=_("Members here and on other servers can say they are going"),
+        initial=True,
+        required=False,
+    )
+    share_to_mastodon = forms.BooleanField(
+        label=_("Crosspost"),
+        help_text=_("Crosspost to your connected social networks"),
+        initial=False,
+        required=False,
+    )
+
+    def clean_related_item(self) -> Item | None:
+        value = self.cleaned_data.get("related_item", "").strip()
+        if not value:
+            return None
+        item = Item.get_by_url(value, resolve_merge=True)
+        if item is None or item.is_deleted:
+            raise forms.ValidationError(_("No item found at this link."))
+        if isinstance(item, Place):
+            raise forms.ValidationError(_("Give a place as the place of the event."))
+        return item
+
+    def clean_place(self) -> Place | None:
+        value = (self.data.get("place") or "").strip()
+        if not value:
+            return None
+        place = Item.get_by_url(value, resolve_merge=True)
+        if not isinstance(place, Place) or place.is_deleted:
+            raise forms.ValidationError(_("Invalid parameter"))
+        return place
+
+    def clean(self) -> dict[str, Any]:
+        super().clean()
+        data = self.cleaned_data
+        try:
+            data["place"] = self.clean_place()
+        except forms.ValidationError as e:
+            self.add_error(None, e)
+            return data
+        zone = zone_of(data.get("timezone"))
+        start_date = data.get("start_date")
+        if zone is None or start_date is None:
+            return data
+        try:
+            start, end = local_times(
+                start_date,
+                data.get("start_clock"),
+                data.get("end_date"),
+                data.get("end_clock"),
+                zone,
+                bool(data.get("all_day")),
+            )
+            Event.check_fields(
+                data.get("title") or "",
+                start,
+                end,
+                data["timezone"],
+                data.get("related_item"),
+                data.get("online_url") or "",
+            )
+        except forms.ValidationError as e:
+            self.add_error(None, e)
+            return data
+        data["start_time"], data["end_time"] = start, end
+        return data
 
 
 COLLABORATIVE_CHOICES = [
