@@ -1,4 +1,5 @@
 import datetime
+import time
 from typing import Any
 
 import httpx
@@ -11,10 +12,13 @@ from journal.importers import AnchorImporter
 from journal.importers import anchor as anchor_import
 from journal.importers import checkin as checkin_import
 from journal.importers.anchor import (
+    ReadBudget,
     get_json,
     list_records,
     parse_record,
     resolve_pds,
+    slim_address,
+    slim_checkin,
 )
 from journal.importers.checkin import IMPORT_REF_KEY, CheckinSourceError
 from journal.models import Checkin
@@ -42,7 +46,9 @@ class FakeRepo:
         self.page = page
         self.requests: list[tuple[str, dict[str, Any]]] = []
 
-    def __call__(self, url: str, params: dict[str, Any]) -> dict[str, Any]:
+    def __call__(
+        self, url: str, params: dict[str, Any], budget: object = None
+    ) -> dict[str, Any]:
         self.requests.append((url, dict(params)))
         assert url == f"{PDS}/xrpc/com.atproto.repo.listRecords"
         assert params["repo"] == DID
@@ -102,7 +108,9 @@ def _run(user, visibility: int = 2) -> Task:
 def test_paging(monkeypatch):
     records = [anchor_record(rkey=f"r{i}") for i in range(5)]
     repo = _repo(monkeypatch, {"app.dropanchor.checkin": records})
-    assert list_records(PDS, DID, "app.dropanchor.checkin") == records
+    assert list_records(PDS, DID, "app.dropanchor.checkin") == [
+        slim_checkin(r) for r in records
+    ]
     assert [p.get("cursor") for _u, p in repo.requests] == [None, "2", "4"]
     assert all(p["limit"] == anchor_import.PAGE_SIZE for _u, p in repo.requests)
 
@@ -136,7 +144,7 @@ def test_page_bound(monkeypatch):
 def test_repeated_cursor_stops(monkeypatch):
     calls: list[dict] = []
 
-    def get_json(url, params):
+    def get_json(url, params, budget=None):
         calls.append(params)
         return {"records": [anchor_record(rkey=f"r{len(calls)}")], "cursor": "same"}
 
@@ -148,7 +156,7 @@ def test_repeated_cursor_stops(monkeypatch):
 def test_empty_page_stops(monkeypatch):
     calls: list[dict] = []
 
-    def get_json(url, params):
+    def get_json(url, params, budget=None):
         calls.append(params)
         return {"records": [], "cursor": "more"}
 
@@ -206,7 +214,9 @@ def test_get_json_follows_no_redirect(monkeypatch):
 
 
 def test_unexpected_answer(monkeypatch):
-    monkeypatch.setattr(anchor_import, "get_json", lambda url, params: {"records": "x"})
+    monkeypatch.setattr(
+        anchor_import, "get_json", lambda url, params, budget=None: {"records": "x"}
+    )
     with pytest.raises(ValueError):
         list_records(PDS, DID, "app.dropanchor.checkin")
 
@@ -404,7 +414,7 @@ def test_other_account_linked_since(user, monkeypatch):
 
 
 def test_network_failure(user, monkeypatch):
-    def get_json(url, params):
+    def get_json(url, params, budget=None):
         raise httpx.ConnectError("down")
 
     monkeypatch.setattr(anchor_import, "get_json", get_json)
@@ -444,3 +454,74 @@ def test_resolve_pds_falls_back_to_the_stored_one(monkeypatch):
     monkeypatch.setattr(anchor_import, "DidResolver", Resolver)
     monkeypatch.setattr(anchor_import, "is_valid_url", lambda url: True)
     assert resolve_pds(DID, PDS + "/") == PDS
+
+
+def _pages(records: list[dict], page: int = 2):
+    """A PDS that serves ``records`` in pages, for get_json."""
+
+    def handler(request):
+        start = int(request.url.params.get("cursor") or 0)
+        data: dict[str, Any] = {"records": records[start : start + page]}
+        if start + page < len(records):
+            data["cursor"] = str(start + page)
+        return httpx.Response(200, json=data)
+
+    return handler
+
+
+def test_read_budget_bytes_for_all_pages(monkeypatch):
+    records = [anchor_record(rkey=f"r{i}") for i in range(6)]
+    _serve(monkeypatch, _pages(records))
+    one_page = len(httpx.Response(200, json={"records": records[:2]}).content)
+    budget = ReadBudget(bytes_left=one_page * 2)
+    with pytest.raises(CheckinSourceError, match="more than 64 MB"):
+        list_records(PDS, DID, "app.dropanchor.checkin", budget)
+
+
+def test_read_budget_time_for_all_pages(monkeypatch):
+    _serve(monkeypatch, _pages([anchor_record()]))
+    budget = ReadBudget(deadline=time.monotonic() - 1)
+    with pytest.raises(CheckinSourceError, match="more than 10 minutes"):
+        list_records(PDS, DID, "app.dropanchor.checkin", budget)
+
+
+def test_import_reads_addresses_within_the_same_budget(user, place, monkeypatch):
+    legacy = anchor_legacy_record()
+    big_address = anchor_address()
+    big_address["value"]["note"] = "x" * 5000
+    served = {
+        "app.dropanchor.checkin": [legacy],
+        "community.lexicon.location.address": [big_address],
+    }
+
+    def handler(request):
+        collection = request.url.params["collection"]
+        return httpx.Response(200, json={"records": served[collection]})
+
+    _serve(monkeypatch, handler)
+    checkins = len(httpx.Response(200, json={"records": [legacy]}).content)
+    monkeypatch.setattr(anchor_import, "READ_BYTES", checkins + 1000)
+    task = _run(user)
+    assert task.state == Task.States.failed
+    assert "records to read" in task.message
+    assert not Checkin.objects.filter(owner=user.identity).exists()
+
+
+def test_records_keep_only_what_is_read():
+    record = anchor_record(text="t" * 10_000)
+    record["value"]["image"] = {"ref": {"$link": "bafy"}, "size": 123}
+    record["value"]["extra"] = "x" * 5000
+    record["value"]["geo"]["note"] = "y" * 5000
+    slim = slim_checkin(record)
+    assert slim is not None
+    assert set(slim["value"]) == {"createdAt", "text", "geo", "address"}
+    assert set(slim["value"]["geo"]) == {"latitude", "longitude"}
+    assert len(slim["value"]["text"]) == 5000
+    # what is kept still makes the same visit
+    assert parse_record(slim, DID, {}).venue == parse_record(record, DID, {}).venue
+    address = slim_address(anchor_address())
+    assert address == {
+        "uri": anchor_address()["uri"],
+        "value": {"name": "Synthetic Bakery"},
+    }
+    assert slim_address({"uri": "x", "value": "nope"}) is None

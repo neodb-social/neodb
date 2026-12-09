@@ -3,17 +3,21 @@ import json
 import os
 
 import pytest
+from auditlog.context import set_actor
+from auditlog.models import LogEntry
 from django.db import connections
 from django.db.backends.base.base import BaseDatabaseWrapper
+from django.test import Client
 from django.utils import timezone
 
+from catalog.common import ResourceContent, SiteManager
 from catalog.models import ExternalResource, IdType, Place
 from catalog.sites.osm import OpenStreetMap, PhotonPlace
 from common.models import SiteConfig
 from journal.importers import SwarmImporter
 from journal.importers import checkin as checkin_import
 from journal.importers.checkin import IMPORT_REF_KEY, CheckinImportCancelled
-from journal.models import Checkin, Mark, ShelfType
+from journal.models import Checkin, Mark, ShelfMember, ShelfType
 from takahe.models import FanOut, Post
 from users.models import Task, User
 from tests.journal.checkin_import_data import swarm_checkin, swarm_file, swarm_zip
@@ -470,3 +474,96 @@ def test_edit_reads_mentions_in_text_of_this_site(user, place, photon, tmp_path)
     checkin.edit("hi @friend", 0)
     post = Post.objects.get(pk=checkin.latest_post_id)
     assert list(post.mentions.values_list("pk", flat=True)) == [other.identity.pk]
+
+
+def test_place_added_by_an_import_names_no_member(user, tmp_path, monkeypatch):
+    def search(name, latitude, longitude, size=10, decimals=2):
+        return [
+            PhotonPlace(
+                "https://www.openstreetmap.org/node/77",
+                "Café Synthétique",
+                LAT,
+                LON,
+                checkin_import.PlaceKind.VENUE,
+            )
+        ]
+
+    def scrape(self):
+        return ResourceContent(
+            metadata={
+                "title": "Café Synthétique",
+                "kind": "venue",
+                "place_type": "cafe",
+                "latitude": LAT,
+                "longitude": LON,
+                "address": {},
+            }
+        )
+
+    monkeypatch.setattr(OpenStreetMap, "venue_search", staticmethod(search))
+    monkeypatch.setattr(OpenStreetMap, "scrape", scrape)
+    path = tmp_path / "export.zip"
+    path.write_bytes(swarm_zip({"checkins1.json": swarm_file([swarm_checkin()])}))
+    task = SwarmImporter.create(user, visibility=2, file=str(path))
+    # as a worker runs it: in the context of the member as actor
+    SwarmImporter._execute(task.pk)
+    (checkin,) = _checkins(user)
+    place = Place.objects.get(pk=checkin.item_id)
+    assert place.history.exists()
+    assert set(place.history.values_list("actor_id", flat=True)) == {None}
+    assert not LogEntry.objects.filter(actor=user).exists()
+    other = User.register(email="visitor@example.com", username="visitor")
+    client = Client()
+    client.force_login(other, backend="mastodon.auth.OAuth2Backend")
+    page = client.get(place.url).content.decode()
+    assert "Last edited" not in page
+    assert user.identity.url not in page
+
+
+def test_actor_check_sees_a_member_as_editor(user, monkeypatch):
+    """The check of the test above: a place fetched as the member would
+    name the member."""
+
+    def scrape(self):
+        return ResourceContent(
+            metadata={"title": "Other Café", "kind": "venue", "address": {}}
+        )
+
+    monkeypatch.setattr(OpenStreetMap, "scrape", scrape)
+    with set_actor(user):
+        site = SiteManager.get_site_by_url("https://www.openstreetmap.org/node/78")
+        assert site is not None
+        site.get_resource_ready()
+    item = site.get_item()
+    assert item is not None and item.last_editor == user
+
+
+def test_mark_of_an_import_is_quiet(user, place, photon, tmp_path, monkeypatch):
+    calls: dict[str, list] = {"records": [], "webhooks": [], "index": []}
+    monkeypatch.setattr(
+        ShelfMember,
+        "sync_bluesky_records",
+        lambda self: calls["records"].append(self.pk),
+    )
+    monkeypatch.setattr(
+        ShelfMember,
+        "sync_to_webhooks",
+        lambda self, action: calls["webhooks"].append(action),
+    )
+    monkeypatch.setattr(
+        ShelfMember, "update_index", lambda self: calls["index"].append(self.pk)
+    )
+    _run(user, tmp_path, [swarm_checkin()], visibility=0)
+    mark = Mark(user.identity, place)
+    assert mark.shelf_type == ShelfType.COMPLETE
+    assert mark.shelfmember is not None
+    assert calls["index"] == [mark.shelfmember.pk]
+    assert calls["records"] == [] and calls["webhooks"] == []
+    # a mark made on the site the same way still writes and sends them
+    other = Place.objects.create(
+        localized_title=[{"lang": "en", "text": "Other Place"}],
+        latitude=LAT + 1,
+        longitude=LON,
+    )
+    Mark(user.identity, other).update(ShelfType.COMPLETE, publish=False)
+    assert len(calls["records"]) == 1 and calls["webhooks"] == ["create"]

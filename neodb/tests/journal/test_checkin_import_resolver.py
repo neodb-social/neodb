@@ -503,3 +503,17 @@ def test_group_venues_uses_medians_in_memory():
     assert visits[0].venue.catalog_radius_m == 200
     # a visit without a point gets the point of its venue
     assert visits[3].venue is visits[0].venue
+
+
+def test_none_found_under_a_false_name_keeps_the_true_one(owner, photon):
+    photon["answer"] = [_candidate(name="Other")]
+    false = _venue("Made Up Name", cache_key="swarm:abc")
+    assert PlaceResolver(owner).resolve(false).found == Found.NOT_FOUND
+    assert len(photon["calls"]) == 1
+    # the venue under its true name is still looked up
+    true = _venue(key="v2", cache_key="swarm:abc")
+    assert PlaceResolver(owner).resolve(true).found == Found.NOT_FOUND
+    assert len(photon["calls"]) == 2
+    # and under the false name, not again for a day
+    assert PlaceResolver(owner).resolve(false).found == Found.NOT_FOUND
+    assert len(photon["calls"]) == 2

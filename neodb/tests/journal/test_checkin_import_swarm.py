@@ -363,3 +363,21 @@ def test_validate_file():
         zf.writestr("checkins1.json", swarm_file([]))
         zf.writestr("../x", b"")
     assert not SwarmImporter.validate_file(SimpleUploadedFile("a.zip", buf.getvalue()))
+
+
+def test_file_of_empty_objects_refused_before_parsing(tmp_path, monkeypatch):
+    def no_parse(*args, **kwargs):
+        raise AssertionError("parsed")
+
+    monkeypatch.setattr(swarm.json, "loads", no_parse)
+    bomb = b"[" + b"{}," * (swarm.MAX_OBJECTS_PER_FILE + 1) + b"{}]"
+    assert len(bomb) < swarm.MAX_CHECKIN_FILE_SIZE
+    with pytest.raises(CheckinSourceError, match="too many objects"):
+        read_export(_write(tmp_path, bomb, "checkins.json"))
+    with pytest.raises(CheckinSourceError, match="too many objects"):
+        read_export(_write(tmp_path, swarm_zip({"checkins1.json": bomb})))
+
+
+def test_file_limits():
+    assert swarm.MAX_CHECKIN_FILE_SIZE == 8 * 1024 * 1024
+    assert swarm.MAX_OBJECTS_PER_FILE == 400_000

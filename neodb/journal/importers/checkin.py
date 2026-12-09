@@ -26,6 +26,7 @@ message, and common.sentry drops the variables of the frames of these
 modules.
 """
 
+import contextvars
 import datetime
 import hashlib
 import logging
@@ -40,6 +41,7 @@ from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, NoReturn
 
+from auditlog.context import set_actor
 from django.core.cache import cache
 from django.db import connection, transaction
 from django.utils.translation import gettext as _
@@ -454,21 +456,24 @@ class PlaceResolver:
             return None
         return place
 
-    def _none_lately(self, venue: Venue) -> bool:
-        return (
-            bool(venue.cache_key) and cache.get(_venue_cache_key(venue.cache_key)) == 0
-        )
-
     @staticmethod
-    def _remember(venue: Venue, place: Place | None) -> None:
+    def _none_key(venue: Venue) -> str:
+        # by the name too: a member who names a venue falsely keeps Photon
+        # from that venue under that name only, not under its true one
+        assert venue.cache_key
+        return _venue_cache_key(f"{venue.cache_key}|none|{full_key(venue.name)}")
+
+    def _none_lately(self, venue: Venue) -> bool:
+        return bool(venue.cache_key) and cache.get(self._none_key(venue)) is not None
+
+    @classmethod
+    def _remember(cls, venue: Venue, place: Place | None) -> None:
         if not venue.cache_key:
             return
-        key = _venue_cache_key(venue.cache_key)
         if place:
-            cache.set(key, place.pk, FOUND_TTL)
+            cache.set(_venue_cache_key(venue.cache_key), place.pk, FOUND_TTL)
         else:
-            # "none found" never hides a place found before
-            cache.add(key, 0, NOT_FOUND_TTL)
+            cache.set(cls._none_key(venue), 0, NOT_FOUND_TTL)
 
     # ---- the catalog -----------------------------------------------------
 
@@ -649,13 +654,16 @@ class CheckinImportMixin(_ImporterBase):
     """The run of an import of check-ins; the importer reads the visits.
 
     Each visit becomes a check-in with a post, as one made on this site, but
-    the post is never delivered: it is made in the state after fan-out, as
-    the Twitter importer does, so no follower or other server gets it, and
-    it mentions nobody. A visit already imported, with its ref in the
-    metadata of a check-in, is skipped, as is one at the same place and time
-    as another check-in of the member. A visit the member deleted is
-    imported again. One import of check-ins of a member runs at a time
-    (member_lock).
+    the import sends nothing: the post is made in the state after fan-out,
+    as the Twitter importer does, so no follower or other server gets it,
+    and it mentions nobody; the mark of a place visited first writes no
+    ATProto record and sends no webhook. A later edit or delete of the
+    check-in is sent as any other is, within its visibility. A place the
+    import adds to the catalog names no member as its editor. A visit
+    already imported, with its ref in the metadata of a check-in, is
+    skipped, as is one at the same place and time as another check-in of the
+    member. A visit the member deleted is imported again. One import of
+    check-ins of a member runs at a time (member_lock).
     """
 
     DefaultMetadata = {
@@ -782,9 +790,15 @@ class CheckinImportMixin(_ImporterBase):
 
     def _create_checkin(self, visit: Visit, place: Place, visibility: int) -> Checkin:
         """A check-in as Checkin.check_in makes it, with a post that is
-        never delivered and mentions nobody."""
+        never delivered and mentions nobody.
+
+        The transaction of this database is inside that of takahe, so it
+        commits first: when it fails, no post is left without its check-in.
+        When the commit of takahe fails after it, a check-in is left with no
+        post, which a later edit of it makes.
+        """
         owner = self.user.identity
-        with transaction.atomic():
+        with transaction.atomic(using="takahe"), transaction.atomic():
             checkin = Checkin(
                 owner=owner,
                 item=place,
@@ -794,19 +808,18 @@ class CheckinImportMixin(_ImporterBase):
                 metadata={IMPORT_REF_KEY: visit.ref},
             )
             checkin.save(post_when_save=False, index_when_save=False)
-            checkin.mark_been_there()
+            checkin.mark_been_there(announce=False)
             # the text came from elsewhere: no @ in it, however written,
             # makes the post mention anyone, or look anyone up
             checkin.mentions_when_save = []
-            with transaction.atomic(using="takahe"):
-                post = checkin.sync_to_timeline()
-                if post:
-                    post.mentions.clear()
-                # no FanOut row is made for a post past its fan-out, so no
-                # follower or other server is told about it
-                if post and post.state != "fanned_out":
-                    Post.objects.filter(pk=post.pk).update(state="fanned_out")
-                    post.state = "fanned_out"
+            post = checkin.sync_to_timeline()
+            if post:
+                post.mentions.clear()
+            # no FanOut row is made for a post past its fan-out, so no
+            # follower or other server is told about it
+            if post and post.state != "fanned_out":
+                Post.objects.filter(pk=post.pk).update(state="fanned_out")
+                post.state = "fanned_out"
         # fan-out is what registers hashtags
         for tag in (post.hashtags if post else None) or []:
             Hashtag.ensure_hashtag(tag, update=True)
@@ -874,17 +887,27 @@ class CheckinImportMixin(_ImporterBase):
         self.metadata["file"] = None
 
     def run(self) -> None:
-        try:
-            with member_lock(self.user_id) as locked:
-                if not locked:
-                    self._fail(
-                        _(
-                            "Another import of check-ins is running for you. Import again when it has ended."
+        # in a copy of the context, as set_actor does not give the actor of
+        # the task back when it ends
+        contextvars.copy_context().run(self._run_without_actor)
+
+    def _run_without_actor(self) -> None:
+        # the history of a place that the import adds to the catalog would
+        # name the member as its editor on the page of the place, which
+        # would tell where the member was; the import writes nothing else
+        # that the history keeps
+        with set_actor(None):
+            try:
+                with member_lock(self.user_id) as locked:
+                    if not locked:
+                        self._fail(
+                            _(
+                                "Another import of check-ins is running for you. Import again when it has ended."
+                            )
                         )
-                    )
-                self._run_import()
-        finally:
-            self._forget_upload()
+                    self._run_import()
+            finally:
+                self._forget_upload()
 
     def _run_import(self) -> None:
         self.metadata.update(

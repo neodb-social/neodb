@@ -624,11 +624,13 @@ class Checkin(PostMediaMixin, Content):
             "content": [self.content],
         }
 
-    def mark_been_there(self) -> None:
+    def mark_been_there(self, announce: bool = True) -> None:
         """Put the place on the complete shelf at the first check-in there.
 
         The check-in post tells about the visit, so the mark gets no post of
-        its own. A mark on another shelf than wishlist is left alone.
+        its own. A mark on another shelf than wishlist is left alone. Without
+        ``announce``, as for an import, the mark also writes no ATProto record
+        and sends no webhook (Mark.update).
 
         The mark takes the more private of the wish and the check-in, with its
         comment and rating: a wish is never widened, and a private visit never
@@ -663,6 +665,7 @@ class Checkin(PostMediaMixin, Content):
             },
             created_time=self.created_time,
             publish=False,
+            announce=announce,
         )
 
     def narrow_made_mark(self) -> None:

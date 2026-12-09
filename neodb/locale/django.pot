@@ -13512,155 +13512,170 @@ msgstr ""
 msgid "Hide map"
 msgstr ""
 
-#: journal/importers/anchor.py:92
+#: journal/importers/anchor.py:130
 msgid "Unable to find the server of your ATProto account."
 msgstr ""
 
-#: journal/importers/anchor.py:160
+#: journal/importers/anchor.py:147
+#, python-brace-format
+msgid "Your ATProto repository holds more than {size} MB of records to read; one import reads at most that."
+msgstr ""
+
+#: journal/importers/anchor.py:155
+#, python-brace-format
+msgid "Reading your ATProto repository took more than {minutes} minutes. Try again later."
+msgstr ""
+
+#: journal/importers/anchor.py:295
 #, python-brace-format
 msgid "Your repository has more than {count} records of Anchor."
 msgstr ""
 
-#: journal/importers/anchor.py:279
+#: journal/importers/anchor.py:414
 msgid "The ATProto account of this import is no longer linked."
 msgstr ""
 
-#: journal/importers/anchor.py:296
+#: journal/importers/anchor.py:432
 msgid "Unable to read your ATProto repository. Try again later."
 msgstr ""
 
-#: journal/importers/anchor.py:310
+#: journal/importers/anchor.py:446
 #, python-brace-format
 msgid "{count} record of Anchor could not be read."
 msgid_plural "{count} records of Anchor could not be read."
 msgstr[0] ""
 msgstr[1] ""
 
-#: journal/importers/anchor.py:317
+#: journal/importers/anchor.py:453
 msgid "No check-ins of Anchor were found in your ATProto repository."
 msgstr ""
 
-#: journal/importers/checkin.py:697
+#: journal/importers/checkin.py:705
 #, python-brace-format
 msgid "{imported} imported, {skipped} skipped, {unresolved} not found, {failed} failed."
 msgstr ""
 
-#: journal/importers/checkin.py:749
+#: journal/importers/checkin.py:757
 msgid "place not found"
 msgstr ""
 
-#: journal/importers/checkin.py:750
+#: journal/importers/checkin.py:758
 msgid "no position, so matched only by name"
 msgstr ""
 
-#: journal/importers/checkin.py:751
+#: journal/importers/checkin.py:759
 msgid "no place name"
 msgstr ""
 
-#: journal/importers/checkin.py:752
+#: journal/importers/checkin.py:760
 msgid "place search failed, import again later"
 msgstr ""
 
-#: journal/importers/checkin.py:753
+#: journal/importers/checkin.py:761
 msgid "not looked up yet; import again to continue"
 msgstr ""
 
-#: journal/importers/checkin.py:764
+#: journal/importers/checkin.py:772
 #, python-brace-format
 msgid "{first} to {last}, {count} visit"
 msgid_plural "{first} to {last}, {count} visits"
 msgstr[0] ""
 msgstr[1] ""
 
-#: journal/importers/checkin.py:770
+#: journal/importers/checkin.py:778
 msgid "no name"
 msgstr ""
 
-#: journal/importers/checkin.py:776
+#: journal/importers/checkin.py:784
 #, python-brace-format
 msgid "and {count} more place"
 msgid_plural "and {count} more places"
 msgstr[0] ""
 msgstr[1] ""
 
-#: journal/importers/checkin.py:849
+#: journal/importers/checkin.py:862
 #, python-brace-format
 msgid "{date}: unable to save the check-in"
 msgstr ""
 
-#: journal/importers/checkin.py:882
+#: journal/importers/checkin.py:905
 msgid "Another import of check-ins is running for you. Import again when it has ended."
 msgstr ""
 
-#: journal/importers/checkin.py:936
+#: journal/importers/checkin.py:959
 msgid "This server does not search OpenStreetMap, so only places already in the catalog were found."
 msgstr ""
 
-#: journal/importers/checkin.py:942
+#: journal/importers/checkin.py:965
 #, python-brace-format
 msgid "Some places were not looked up yet, as one import looks up at most {count}: import again to continue."
 msgstr ""
 
-#: journal/importers/checkin.py:948
+#: journal/importers/checkin.py:971
 msgid "Check-ins without a position were matched only by the place found for their venue before, or by their full name among the places you checked in at or marked."
 msgstr ""
 
-#: journal/importers/swarm.py:114
+#: journal/importers/swarm.py:120
 msgid "The zip file has too many files."
 msgstr ""
 
-#: journal/importers/swarm.py:119
+#: journal/importers/swarm.py:125
 msgid "The zip file names a file outside of it."
 msgstr ""
 
-#: journal/importers/swarm.py:124 journal/importers/swarm.py:301
+#: journal/importers/swarm.py:130 journal/importers/swarm.py:313
 #, python-brace-format
 msgid "{name} is too large."
 msgstr ""
 
-#: journal/importers/swarm.py:129
+#: journal/importers/swarm.py:135
 msgid "The zip file has too many check-in files."
 msgstr ""
 
-#: journal/importers/swarm.py:131 journal/importers/swarm.py:305
+#: journal/importers/swarm.py:137 journal/importers/swarm.py:317
 msgid "The check-in files in the zip file are too large."
-msgstr ""
-
-#: journal/importers/swarm.py:144
-#, python-brace-format
-msgid "{name} is not valid JSON."
 msgstr ""
 
 #: journal/importers/swarm.py:149
 #, python-brace-format
+msgid "{name} holds too many objects to be a check-in file."
+msgstr ""
+
+#: journal/importers/swarm.py:156
+#, python-brace-format
+msgid "{name} is not valid JSON."
+msgstr ""
+
+#: journal/importers/swarm.py:161
+#, python-brace-format
 msgid "{name} is not a list of check-ins."
 msgstr ""
 
-#: journal/importers/swarm.py:272
+#: journal/importers/swarm.py:284
 #, python-brace-format
 msgid "The export has more than {count} check-ins."
 msgstr ""
 
-#: journal/importers/swarm.py:293
+#: journal/importers/swarm.py:305
 msgid "The zip file has no check-in files."
 msgstr ""
 
-#: journal/importers/swarm.py:324
+#: journal/importers/swarm.py:336
 msgid "The file cannot be read."
 msgstr ""
 
-#: journal/importers/swarm.py:326
+#: journal/importers/swarm.py:338
 msgid "The file is too large."
 msgstr ""
 
-#: journal/importers/swarm.py:366
+#: journal/importers/swarm.py:378
 #, python-brace-format
 msgid "{count} check-in in the file has no id or time."
 msgid_plural "{count} check-ins in the file have no id or time."
 msgstr[0] ""
 msgstr[1] ""
 
-#: journal/importers/swarm.py:374
+#: journal/importers/swarm.py:386
 #, python-brace-format
 msgid "{count} check-in has no venue and was skipped."
 msgid_plural "{count} check-ins have no venue and were skipped."
@@ -13686,7 +13701,7 @@ msgid "An import of check-ins is running. Import again when it has ended."
 msgstr ""
 
 #: users/templates/users/import/_checkin_form.html:28
-msgid "Mentioned only is chosen first, as it is the safest. Each imported check-in gets a post with its original time, which is never sent to your followers or to other servers, and mentions nobody."
+msgid "Mentioned only is chosen first, as it is the safest. Each imported check-in gets a post with its original time, which mentions nobody and is not sent to your followers or to other servers when it is imported. A later edit or delete of it is sent like any other, within the visibility of the check-in."
 msgstr ""
 
 #: users/templates/users/import/anchor.html:4 users/views/data.py:230

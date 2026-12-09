@@ -29,7 +29,9 @@ its DID, never one named by a handle that a member types, so nobody imports
 the visits of another person. It is read with an unauthenticated
 ``com.atproto.repo.listRecords`` on its PDS, page by page; a page is read as
 a stream of at most PAGE_BYTES in at most REQUEST_SECONDS, and no redirect
-is followed.
+is followed. All the pages of one import, the addresses too, may hold at
+most READ_BYTES and take at most READ_SECONDS, and only the keys that the
+import reads are kept of each record.
 """
 
 import datetime
@@ -37,6 +39,8 @@ import json
 import logging
 import re
 import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from typing import Any
 
 import httpx
@@ -50,6 +54,8 @@ from common.validators import is_valid_url
 
 from .base import BaseImporter
 from .checkin import (
+    MAX_NAME,
+    MAX_TEXT,
     MAX_VISITS,
     CheckinImportMixin,
     CheckinSourceError,
@@ -72,6 +78,38 @@ MAX_PAGES = MAX_VISITS // PAGE_SIZE
 PAGE_BYTES = 8 * 1024 * 1024
 REQUEST_SECONDS = 60
 REQUEST_TIMEOUT = 15
+# bytes, and seconds, of all that one import reads from the repository, the
+# addresses too, so that a large or slow PDS holds no worker and no memory
+# for long
+READ_BYTES = 64 * 1024 * 1024
+READ_SECONDS = 10 * 60
+# keys kept of a record and of the places in it; the rest is dropped as each
+# page is read
+_CHECKIN_KEYS = (
+    "createdAt",
+    "text",
+    "geo",
+    "coordinates",
+    "address",
+    "addressRef",
+    "fsq",
+    "locations",
+)
+_PLACE_KEYS = (
+    "$type",
+    "name",
+    "latitude",
+    "longitude",
+    "uri",
+    "fsqPlaceId",
+    "street",
+    "locality",
+    "region",
+    "postalCode",
+    "country",
+)
+_MAX_LOCATIONS = 10
+_MAX_URI = 2048
 _ADDRESS_KEYS = ("street", "locality", "region", "postalCode", "country")
 # the characters of an ATProto record key; the URI is kept as the ref of a
 # check-in, so nothing else may be in it
@@ -94,10 +132,39 @@ def resolve_pds(did: str, fallback: str | None = None) -> str:
     return pds
 
 
-def get_json(url: str, params: dict[str, Any]) -> dict[str, Any]:
+@dataclass
+class ReadBudget:
+    """What is left of READ_BYTES and READ_SECONDS for one import."""
+
+    bytes_left: int = field(default_factory=lambda: READ_BYTES)
+    deadline: float = field(default_factory=lambda: time.monotonic() + READ_SECONDS)
+
+    def spend(self, size: int) -> None:
+        self.bytes_left -= size
+        if self.bytes_left < 0:
+            raise CheckinSourceError(
+                _(
+                    "Your ATProto repository holds more than {size} MB of records to read; one import reads at most that."
+                ).format(size=READ_BYTES // (1024 * 1024))
+            )
+
+    def check_time(self) -> None:
+        if time.monotonic() > self.deadline:
+            raise CheckinSourceError(
+                _(
+                    "Reading your ATProto repository took more than {minutes} minutes. Try again later."
+                ).format(minutes=READ_SECONDS // 60)
+            )
+
+
+def get_json(
+    url: str, params: dict[str, Any], budget: ReadBudget | None = None
+) -> dict[str, Any]:
     """The JSON object a GET of ``url`` answers, read as a stream of at most
-    PAGE_BYTES in at most REQUEST_SECONDS."""
-    deadline = time.monotonic() + REQUEST_SECONDS
+    PAGE_BYTES in at most REQUEST_SECONDS, and within ``budget``."""
+    budget = budget or ReadBudget()
+    budget.check_time()
+    deadline = min(time.monotonic() + REQUEST_SECONDS, budget.deadline)
     chunks: list[bytes] = []
     size = 0
     with httpx.Client(timeout=REQUEST_TIMEOUT, follow_redirects=False) as client:
@@ -118,7 +185,9 @@ def get_json(url: str, params: dict[str, Any]) -> dict[str, Any]:
                 size += len(chunk)
                 if size > PAGE_BYTES:
                     raise ValueError("answer too large")
+                budget.spend(len(chunk))
                 if time.monotonic() > deadline:
+                    budget.check_time()
                     raise TimeoutError("answer too slow")
                 chunks.append(chunk)
     data = json.loads(b"".join(chunks))
@@ -127,13 +196,77 @@ def get_json(url: str, params: dict[str, Any]) -> dict[str, Any]:
     return data
 
 
-def list_records(pds: str, did: str, collection: str) -> list[dict[str, Any]]:
-    """The records of a collection in a repository, at most MAX_VISITS.
+def _scalar(value: Any, limit: int = MAX_NAME) -> Any:
+    if isinstance(value, str):
+        return value[:limit]
+    return value if isinstance(value, (int, float)) else None
+
+
+def _uri(value: Any) -> str | None:
+    # a URI is matched whole, so a long one is dropped, never cut
+    return value if isinstance(value, str) and len(value) <= _MAX_URI else None
+
+
+def _slim_place(value: Any) -> Any:
+    if not isinstance(value, dict):
+        return None
+    return {
+        k: _uri(value[k]) if k == "uri" else _scalar(value[k])
+        for k in _PLACE_KEYS
+        if k in value
+    }
+
+
+def slim_checkin(record: Any) -> dict[str, Any] | None:
+    """Of a check-in record, only what parse_record reads."""
+    if not isinstance(record, dict):
+        return None
+    value = record.get("value")
+    if isinstance(value, dict):
+        kept: dict[str, Any] = {}
+        for key in _CHECKIN_KEYS:
+            if key not in value:
+                continue
+            item = value[key]
+            if key == "text":
+                kept[key] = item[:MAX_TEXT] if isinstance(item, str) else None
+            elif key == "createdAt":
+                kept[key] = _scalar(item)
+            elif key == "locations":
+                kept[key] = [
+                    _slim_place(loc)
+                    for loc in (item if isinstance(item, list) else [])[:_MAX_LOCATIONS]
+                ]
+            else:
+                kept[key] = _slim_place(item)
+        value = kept
+    return {"uri": _uri(record.get("uri")), "value": value}
+
+
+def slim_address(record: Any) -> dict[str, Any] | None:
+    """Of an address record, its URI and name only."""
+    if not isinstance(record, dict) or not isinstance(record.get("value"), dict):
+        return None
+    name = _scalar(record["value"].get("name"))
+    return {"uri": _uri(record.get("uri")), "value": {"name": name}}
+
+
+def list_records(
+    pds: str,
+    did: str,
+    collection: str,
+    budget: ReadBudget | None = None,
+    keep: Callable[[Any], dict[str, Any] | None] = slim_checkin,
+) -> list[dict[str, Any]]:
+    """The records of a collection in a repository, at most MAX_VISITS,
+    each as ``keep`` slims it.
 
     A repository without the collection has none. Paging stops at a page
     with no records or no cursor. Raises CheckinSourceError for more records
-    than MAX_VISITS, and the error of the request for a failed one.
+    than MAX_VISITS or beyond ``budget``, and the error of the request for a
+    failed one.
     """
+    budget = budget or ReadBudget()
     records: list[dict[str, Any]] = []
     cursor: str | None = None
     seen: set[str] = set()
@@ -145,11 +278,11 @@ def list_records(pds: str, did: str, collection: str) -> list[dict[str, Any]]:
         }
         if cursor:
             params["cursor"] = cursor
-        data = get_json(f"{pds}/xrpc/com.atproto.repo.listRecords", params)
+        data = get_json(f"{pds}/xrpc/com.atproto.repo.listRecords", params, budget)
         page = data.get("records")
         if not isinstance(page, list):
             raise ValueError("unexpected answer")
-        records += [r for r in page if isinstance(r, dict)]
+        records += [kept for r in page if (kept := keep(r)) is not None]
         if len(records) > MAX_VISITS:
             break
         cursor = data.get("cursor")
@@ -279,14 +412,15 @@ class AnchorImporter(CheckinImportMixin, BaseImporter):
                 _("The ATProto account of this import is no longer linked.")
             )
         pds = resolve_pds(did, account.base_url)
+        budget = ReadBudget()
         try:
-            records = list_records(pds, did, CHECKIN_COLLECTION)
+            records = list_records(pds, did, CHECKIN_COLLECTION, budget)
             addresses: dict[str, dict[str, Any]] = {}
             if _needs_addresses(records):
-                for r in list_records(pds, did, ADDRESS_COLLECTION):
-                    if isinstance(r.get("uri"), str) and isinstance(
-                        r.get("value"), dict
-                    ):
+                for r in list_records(
+                    pds, did, ADDRESS_COLLECTION, budget, slim_address
+                ):
+                    if isinstance(r.get("uri"), str):
                         addresses[r["uri"]] = r["value"]
         except CheckinSourceError:
             raise

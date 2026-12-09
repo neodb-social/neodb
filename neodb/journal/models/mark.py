@@ -565,6 +565,7 @@ class Mark:
         created: bool,
         language: str | None = None,
         publish: bool = True,
+        announce: bool = True,
     ):
         # publish a new or updated ActivityPub post
         shelfmember = self.shelfmember
@@ -574,10 +575,11 @@ class Mark:
         post = shelfmember.sync_to_timeline(update_mode) if publish else None
         if share_to_mastodon and publish:
             shelfmember.sync_to_social_accounts(update_mode)
-        else:
+        elif announce:
             shelfmember.sync_bluesky_records()
         shelfmember.update_index()
-        shelfmember.sync_to_webhooks("create" if created else "update")
+        if announce:
+            shelfmember.sync_to_webhooks("create" if created else "update")
         # auto add bookmark
         if (
             post
@@ -702,6 +704,7 @@ class Mark:
         again: bool = False,
         publish: bool = True,
         place: PlaceChange = UNCHANGED,
+        announce: bool = True,
         place_private: bool | None = None,
     ):
         """change shelf, comment or rating
@@ -712,7 +715,9 @@ class Mark:
         is added to the history only, and the rest is saved as an edit.
 
         Without ``publish`` the mark gets no post and no crosspost, for a mark
-        that another piece's post already tells about.
+        that another piece's post already tells about. Without ``announce``
+        it also writes no ATProto record and sends no webhook, for a mark
+        that an import of check-ins makes, which tells nobody.
 
         ``place`` is where the owner saw the item, as a check-in told in the
         mark post: UNCHANGED keeps it, None removes it. One more finish with a
@@ -826,6 +831,7 @@ class Mark:
             created=last_shelf_type is None,
             language=language,
             publish=publish,
+            announce=announce,
         )
 
     def delete(self, keep_tags=False):

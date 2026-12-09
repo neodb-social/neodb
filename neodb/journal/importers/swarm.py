@@ -57,8 +57,14 @@ _CHECKIN_FILE = re.compile(r"^checkins\d*\.json$", re.IGNORECASE)
 MAX_ZIP_MEMBERS = 100_000
 MAX_CHECKIN_FILES = 100
 # uncompressed size of one check-in file, and of all of them
-MAX_CHECKIN_FILE_SIZE = 64 * 1024 * 1024
+MAX_CHECKIN_FILE_SIZE = 8 * 1024 * 1024
 MAX_CHECKIN_TOTAL_SIZE = 256 * 1024 * 1024
+# JSON objects of one check-in file, counted as "{" before it is parsed. A
+# check-in takes hundreds of bytes and a few objects (it, its venue, its
+# comments), so a file of 8 MiB holds some tens of thousands of objects;
+# "[{},{},...]" would hold millions, each a Python dict of some hundred
+# bytes in memory.
+MAX_OBJECTS_PER_FILE = 400_000
 # a zone offset beyond this is not one
 _MAX_OFFSET_MINUTES = 18 * 60
 _NO_VENUE_TYPES = frozenset({"venueless", "shout"})
@@ -138,6 +144,10 @@ def checkin_members(zf: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
 
 
 def _items(raw: bytes, name: str) -> list[Any]:
+    if raw.count(b"{") > MAX_OBJECTS_PER_FILE:
+        raise CheckinSourceError(
+            _("{name} holds too many objects to be a check-in file.").format(name=name)
+        )
     try:
         data = json.loads(raw.decode("utf-8-sig"))
     except ValueError:
