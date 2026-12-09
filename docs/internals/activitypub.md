@@ -377,7 +377,9 @@ To an event from another server, a member here answers as the event asks:
   taking it back or changing to maybe or not going sends `Leave`. Maybe and not
   going stay on this site. For `restricted` and `invite` the member waits
   until the organizer sends `Accept` or `Reject` of the `Join`: the author of
-  the event, or an actor it names as `organizer`, as in a group event.
+  the event, or an actor it names as `organizer`. A Mobilizon group event is
+  approved by a moderator of the group, whom the event does not name, so
+  NeoDB does not take that answer yet.
 - No `joinMode`: `Accept`, `TentativeAccept` or `Reject` of the event; a
   change or taking it back first sends `Undo` of the answer before.
 - `joinMode` `external`, `none` or another value: nothing is sent, and the

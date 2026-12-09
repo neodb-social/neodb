@@ -203,8 +203,11 @@ class TestEventRsvp:
         assert event.make_private()[0]
         assert self._answer(self.member, post_id, "maybe").status_code == 403
         assert self._live(post_id, self.member) is not None
+        # one with no answer to take back gets nothing
+        assert self._answer(self.other, post_id, "").status_code == 403
         assert self._answer(self.member, post_id, "").status_code == 200
         assert self._live(post_id, self.member) is None
+        assert self._answer(self.member, post_id, "").status_code == 403
 
     def test_deleted_member_is_not_counted(self):
         event = self._event()
@@ -428,9 +431,13 @@ class TestEventRsvpApi:
             "post", f"/api/event/{uuid}/rsvp", self.member, {"answer": "maybe"}
         )
         assert r.status_code == 403
+        r = self._call("delete", f"/api/event/{uuid}/rsvp", self.organizer)
+        assert r.status_code == 200
         r = self._call("delete", f"/api/event/{uuid}/rsvp", self.member)
         assert r.status_code == 200
         assert r.json()["answer"] is None
+        r = self._call("delete", f"/api/event/{uuid}/rsvp", self.member)
+        assert r.status_code == 403
 
     def test_create_with_rsvp_off(self):
         body = {

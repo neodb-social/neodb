@@ -451,14 +451,19 @@ def _rsvp_result(event: Event, identity_pk: int) -> dict[str, Any]:
 
 
 def _answerable(
-    request, event_uuid: str, check_visibility: bool = True
+    request, event_uuid: str, take_back: bool = False
 ) -> tuple[Event, Any] | Status:
     e = Event.get_by_url(event_uuid)
     if not e:
         return Status(404, {"message": "Event not found"})
-    if check_visibility and not e.is_visible_to(request.user):
-        return Status(403, {"message": "Permission denied"})
     post = e.latest_post
+    if not e.is_visible_to(request.user) and not (
+        # one who can no longer see the event may still take back an answer
+        take_back
+        and post is not None
+        and Takahe.has_rsvp(post.pk, request.user.identity.pk)
+    ):
+        return Status(403, {"message": "Permission denied"})
     if post is None:
         return Status(400, {"message": "This event takes no answers"})
     return e, post
@@ -500,7 +505,7 @@ def unrsvp_event(request, event_uuid: str):
     Take back the answer of the current user to an event, also one the user
     can no longer see.
     """
-    r = _answerable(request, event_uuid, check_visibility=False)
+    r = _answerable(request, event_uuid, take_back=True)
     if isinstance(r, Status):
         return r
     event, post = r

@@ -1199,6 +1199,16 @@ class Takahe:
             return row
 
     @staticmethod
+    def has_rsvp(post_pk: int, identity_pk: int) -> bool:
+        """Whether ``identity_pk`` has an answer standing on the event post."""
+        return PostInteraction.objects.filter(
+            post_id=post_pk,
+            identity_id=identity_pk,
+            type="rsvp",
+            state__in=Takahe._LIVE_INTERACTION,
+        ).exists()
+
+    @staticmethod
     def _counted_rsvp() -> Q:
         # an answer waiting for the organizer of a peer's event, or declined
         # by it, is not counted
@@ -2050,6 +2060,8 @@ class Takahe:
                 flat.append(node)
                 stack.extend(node.thread_replies or [])
             Takahe.prefetch_interaction_flags(flat, identity_pk)
+        else:
+            Takahe.prefetch_rsvp(replies, None)
         return replies
 
     @staticmethod

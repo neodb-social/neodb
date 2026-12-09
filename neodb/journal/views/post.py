@@ -314,17 +314,18 @@ def post_rsvp(request: AuthedHttpRequest, post_id: int):
     """Give, change or, with an empty answer, take back an answer to an
     event post; renders the answers of the card again."""
     answer = request.POST.get("answer") or None
-    if answer is None:
-        # an answer is taken back also by one who can no longer see the event
-        post = Takahe.get_post(post_id)
-        if post is None:
-            raise BadRequest(_("Invalid parameter"))
-    else:
+    identity_pk = request.user.identity.pk
+    try:
         post = _get_viewable_post(request, post_id)
-    refusal = rsvp_refusal(post, request.user.identity.pk, answer)
+    except PermissionDenied:
+        # one who can no longer see the event may still take back an answer
+        post = Takahe.get_post(post_id)
+        if answer or post is None or not Takahe.has_rsvp(post.pk, identity_pk):
+            raise
+    refusal = rsvp_refusal(post, identity_pk, answer)
     if refusal:
         raise BadRequest(refusal)
-    Takahe.set_rsvp(post.pk, request.user.identity.pk, answer)
+    Takahe.set_rsvp(post.pk, identity_pk, answer)
     record_activity("event_rsvp", "web")
     return render(request, "_event_rsvp.html", {"post": Takahe.get_post(post_id)})
 

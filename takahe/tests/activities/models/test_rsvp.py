@@ -976,7 +976,8 @@ def test_repeated_and_late_answers(identity, remote_identity, config_system):
         )
 
     assert answer("Accept", 1, "2026-12-01T10:00:00Z") == "processed"
-    assert answer("Accept", 2, "2026-12-01T11:00:00Z") == "processed"
+    # 13:00 at UTC+02:00 is after 10:00 UTC
+    assert answer("Accept", 2, "2026-12-01T13:00:00+02:00") == "processed"
     row = _live(post, remote_identity)
     assert row.value == "going"
     assert row.object_uri == "https://remote.test/answers/2"
@@ -1040,6 +1041,41 @@ def test_join_answered_by_the_organizer_of_a_group_event(
     }
     assert _receive(accept) == "processed"
     assert PostInteraction.objects.get(pk=row.pk).metadata["approval"] == RSVP_ACCEPTED
+
+
+@pytest.mark.django_db
+def test_join_not_answered_by_one_only_listed_with_the_author(
+    identity, remote_identity, remote_identity2, config_system
+):
+    obj = {
+        "id": "https://remote.test/events/1",
+        "type": "Event",
+        "attributedTo": [remote_identity.actor_uri, remote_identity2.actor_uri],
+        "name": "Concert",
+        "content": "<p>Music</p>",
+        "published": "2026-01-01T00:00:00Z",
+        "startTime": _soon(),
+        "joinMode": "restricted",
+    }
+    create = {
+        "type": "Create",
+        "id": "https://remote.test/events/1/activity",
+        "actor": remote_identity.actor_uri,
+        "object": obj,
+    }
+    assert _receive(create) == "processed"
+    post = Post.objects.get(object_uri=obj["id"])
+    # takahe keeps the signer alone as attributedTo
+    assert post.type_data["object"]["attributedTo"] == remote_identity.actor_uri
+    row = _set(identity, post, "going")
+    accept = {
+        "type": "Accept",
+        "id": "https://remote2.test/accept/1",
+        "actor": remote_identity2.actor_uri,
+        "object": {"type": "Join", "id": row.object_uri},
+    }
+    assert _receive(accept) == "errored"
+    assert PostInteraction.objects.get(pk=row.pk).metadata["approval"] == RSVP_PENDING
 
 
 @pytest.mark.django_db

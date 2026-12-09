@@ -1078,6 +1078,10 @@ class PostInteraction(StatorModel):
                 .first()
             )
             published = parse_ld_date(data.get("published"))
+            if published is not None:
+                if published.tzinfo is None:
+                    published = published.replace(tzinfo=datetime.UTC)
+                published = published.astimezone(datetime.UTC)
             told = row.rsvp_metadata.get("published") if row is not None else None
             if published and told and published < parse_ld_date(told):
                 # a late copy of an answer since replaced
@@ -1175,8 +1179,8 @@ class PostInteraction(StatorModel):
 
     def is_organizer(self, actor_uri: str | None) -> bool:
         """Whether an actor answers Joins of the peer's event answered: its
-        author, or one the event names in attributedTo or organizer, as a
-        Mobilizon group event names the group and its organizer."""
+        author, or one the event names in attributedTo or organizer. The
+        moderator of a Mobilizon group event, named in neither, is not."""
         if not actor_uri:
             return False
         if self.post.author.is_actor_uri(actor_uri):

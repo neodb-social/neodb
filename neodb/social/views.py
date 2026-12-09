@@ -455,6 +455,10 @@ def events(request):
         if last_dt:
             es = es.filter(created__lt=last_dt)
     nes = [NotificationEvent(e) for e in es[:PAGE_SIZE]]
+    Takahe.prefetch_rsvp(
+        [p for e in nes for p in (e.post, getattr(e, "reply", None)) if p],
+        request.user.identity.pk,
+    )
     return render(
         request,
         "events.html",
