@@ -370,6 +370,26 @@ def test_place_found_is_kept_for_all_imports(owner, photon):
     assert r.found == Found.NO_POINT
 
 
+def test_place_kept_for_a_venue_is_checked(owner, photon):
+    """An export may name any venue id: a place kept for it is used only
+    when it has the name of the venue and is near its point."""
+    other = _place("Other Place", LAT, LON)
+    far = _place("Café Synthétique", LAT + 0.01, LON)
+    for kept in (other, far):
+        cache.set(checkin_import._venue_cache_key("swarm:abc"), kept.pk, 60)
+        r = PlaceResolver(owner).resolve(_venue(cache_key="swarm:abc"))
+        assert r.place != kept
+        r = PlaceResolver(owner).resolve(
+            _venue(point=False, key="v2", cache_key="swarm:abc")
+        )
+        assert r.place != other
+    # without a point, the name decides
+    r = PlaceResolver(owner).resolve(
+        _venue(point=False, key="v3", cache_key="swarm:abc")
+    )
+    assert r.place == far
+
+
 def test_lookup_cap(owner, photon):
     photon["answer"] = []
     resolver = PlaceResolver(owner, max_lookups=2)

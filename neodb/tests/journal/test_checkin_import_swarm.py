@@ -311,6 +311,21 @@ def test_shout_is_plain_text_without_mentions():
     assert visit and visit.text == "<b>Hi</b> with ＠friend and mail@example.com"
 
 
+@pytest.mark.parametrize(
+    "shout,text",
+    [
+        ("@@friend", "＠＠friend"),
+        ("&#64;friend &#x40;b &#0064c &commat;d", "＠friend ＠b ＠c ＠d"),
+        ("<span>@</span>friend", "<span>＠</span>friend"),
+        ("x<i></i>@friend", "x<i></i>＠friend"),
+        ("https://example.social/@friend", "https://example.social/@friend"),
+    ],
+)
+def test_shout_has_no_at_the_mention_parser_reads(shout, text):
+    visit = parse_checkin(swarm_checkin(shout=shout))
+    assert visit and visit.text == text
+
+
 def test_canonical_url_is_not_kept():
     visit = parse_checkin(
         swarm_checkin(canonicalUrl="https://www.swarmapp.com/c/secret")

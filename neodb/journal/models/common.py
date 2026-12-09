@@ -180,8 +180,9 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
     application_id_when_save: int | None = None
     # None keeps the language of the existing post; "" means unknown
     language_when_save: str | None = None
-    # None finds the mentions in the text; a list names all that the post
-    # mentions, so [] mentions nobody, whatever the text has
+    # None finds the mentions in the text; a list names all that a new post
+    # mentions, so [] mentions nobody, whatever the text has. An edit of the
+    # post finds them in the text again.
     mentions_when_save: list | None = None
     # event type sent to user webhooks; None disables webhook dispatch
     webhook_event: str | None = None

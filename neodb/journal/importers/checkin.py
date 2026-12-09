@@ -119,8 +119,11 @@ _LEGAL_SUFFIXES = frozenset(
 )
 _LEADING_WORDS = frozenset({"the"})
 _MIN_KEY = 2
-# an @ that the mention parser would read as a mention
-_HANDLE = re.compile(r"(?<![\w/@])@(?=\w)")
+# an @, or a character reference to one, that the mention parser could read
+# as the start of a mention once it drops tags and decodes references; an @
+# after a letter, as in an email address, or after "/", as in a link, starts
+# none
+_HANDLE = re.compile(r"(?<![\w/])@|&(?:#0*64|#[xX]0*40|commat);?")
 # control characters other than tab and newline, and lone surrogates of
 # JSON, which a database cannot store
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\ud800-\udfff]")
@@ -248,9 +251,11 @@ def source_name(value: Any) -> str:
 def plain_text(text: Any) -> str:
     """The text of a visit as plain text for a check-in.
 
-    It is escaped where it is shown. An ``@`` before a word becomes a full
-    width one, so that an edit of the check-in later mentions nobody either
-    (the import itself makes posts that mention nobody).
+    It is escaped where it is shown, but the mention parser reads it as
+    HTML. Each ``@`` that could start a mention there becomes a full width
+    one, so that an edit of the check-in later, which reads the text for
+    mentions again, mentions nobody either; the import itself makes posts
+    that mention nobody (``mentions_when_save``).
     """
     return _HANDLE.sub("＠", source_text(text, MAX_TEXT))
 
@@ -396,12 +401,29 @@ class PlaceResolver:
     # ---- the places found before, for all imports -----------------------
 
     def _remembered(self, venue: Venue) -> Place | None:
+        """The place an import found for the venue before, if it has the
+        name of the venue and is near its point: any member may upload an
+        export that names a venue, so this is not trusted alone."""
         if not venue.cache_key:
             return None
         pk = cache.get(_venue_cache_key(venue.cache_key))
         if not pk:
             return None
-        return _live_place(Item.objects.filter(pk=pk).first())
+        place = _live_place(Item.objects.filter(pk=pk).first())
+        if place is None or not names_match(venue.name, _place_names(place)):
+            return None
+        if (
+            venue.latitude is not None
+            and venue.longitude is not None
+            and place.latitude is not None
+            and place.longitude is not None
+            and distance_m(
+                venue.latitude, venue.longitude, place.latitude, place.longitude
+            )
+            > venue.search_radius_m
+        ):
+            return None
+        return place
 
     def _none_lately(self, venue: Venue) -> bool:
         return (
@@ -416,7 +438,8 @@ class PlaceResolver:
         if place:
             cache.set(key, place.pk, FOUND_TTL)
         else:
-            cache.set(key, 0, NOT_FOUND_TTL)
+            # "none found" never hides a place found before
+            cache.add(key, 0, NOT_FOUND_TTL)
 
     # ---- the catalog -----------------------------------------------------
 

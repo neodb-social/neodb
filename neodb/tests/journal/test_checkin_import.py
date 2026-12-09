@@ -437,3 +437,35 @@ def test_imported_text_mentions_nobody(
     assert not post.mentions.exists()
     assert other.identity.pk not in list(post.mentions.values_list("pk", flat=True))
     assert "friend" in post.content
+
+
+@pytest.mark.parametrize(
+    "shout",
+    [
+        "hi @friend",
+        "hi @@friend",
+        "hi &#64;friend",
+        "hi &#x40;friend",
+        "hi <span>@</span>friend",
+        "hi x<i></i>@friend",
+    ],
+)
+def test_edit_of_imported_text_mentions_nobody(user, place, photon, tmp_path, shout):
+    """An edit reads the text for mentions again, as it does for any post."""
+    other = User.register(email="friend@example.com", username="friend")
+    _run(user, tmp_path, [swarm_checkin(shout=shout)], visibility=1)
+    (checkin,) = _checkins(user)
+    checkin.edit(checkin.content, 0)
+    post = Post.objects.get(pk=checkin.latest_post_id)
+    assert other.identity.pk not in list(post.mentions.values_list("pk", flat=True))
+    assert not post.mentions.exists()
+
+
+def test_edit_reads_mentions_in_text_of_this_site(user, place, photon, tmp_path):
+    """The check of the test above: an @ the member types later mentions."""
+    other = User.register(email="friend@example.com", username="friend")
+    _run(user, tmp_path, [swarm_checkin(shout="hi")], visibility=1)
+    (checkin,) = _checkins(user)
+    checkin.edit("hi @friend", 0)
+    post = Post.objects.get(pk=checkin.latest_post_id)
+    assert list(post.mentions.values_list("pk", flat=True)) == [other.identity.pk]
