@@ -1,0 +1,77 @@
+{% load i18n %}
+<section class="note">
+  <span class="action">
+    {% if request.user.is_authenticated and checkin.owner_id == request.user.identity.pk and not checkin.past_visit %}
+      <span>
+        {% if checkin.source_id %}
+          {% with source=checkin.source_piece %}
+            {% if source.classname == "review" %}
+              <a href="{{ source.edit_url }}" title="{% trans 'Edit' %}"><i class="fa-regular fa-pen-to-square"></i></a>
+            {% elif source %}
+              <a href="#"
+                 hx-get="{% url 'journal:mark' source.item.uuid %}"
+                 hx-target="body"
+                 hx-swap="beforeend"
+                 title="{% trans 'Edit' %}"><i class="fa-regular fa-pen-to-square"></i></a>
+            {% endif %}
+          {% endwith %}
+        {% else %}
+          <a href="#"
+             hx-get="{% url 'journal:checkin' item.uuid checkin.uuid %}"
+             hx-target="body"
+             hx-swap="beforeend"
+             title="{% trans 'Edit' %}"><i class="fa-regular fa-pen-to-square"></i></a>
+        {% endif %}
+      </span>
+    {% endif %}
+    {% if checkin.latest_post %}
+      {% include "action_reply_piece.html" with post=checkin.latest_post piece=checkin %}
+      {% include "action_like_post.html" with post=checkin.latest_post %}
+      {% include "action_boost_post.html" with post=checkin.latest_post %}
+      {% include "action_open_post.html" with post=checkin.latest_post %}
+    {% endif %}
+  </span>
+  <span>
+    <a href="{{ checkin.owner.url }}"
+       class="nickname"
+       title="@{{ checkin.owner.handle }}">{{ checkin.owner.display_name }}</a>
+  </span>
+  <span class="action inline">
+    <a class="timestamp" href="{{ checkin.url }}">{{ checkin.created_time|date:"SHORT_DATETIME_FORMAT" }}</a>
+  </span>
+  {% if show_place %}
+    <a href="{{ item.url }}"><i class="fa-solid fa-location-dot"></i> {{ item.display_title }}</a>
+  {% endif %}
+  {% with related=checkin.shown_related_item %}
+    {% if related %}
+      <a href="{{ related.url }}"><i class="fa-solid fa-ticket"></i> {{ related.display_title }}</a>
+    {% endif %}
+  {% endwith %}
+  {% if checkin.content or checkin.attachment_list %}
+    <div class="note-card">
+      <div class="note-card-content">
+        {{ checkin.html|safe }}
+        <div class="attachments">
+          {% for attachment in checkin.attachment_list %}
+            {% if attachment.type == "image" %}
+              <a class="attachment-thumb"
+                 href="#img_{{ checkin.uuid }}_{{ forloop.counter }}"
+                 _="on click halt the event then add .open to the next .lightbox">
+                <img src="{{ attachment.preview_url }}"
+                     alt="{{ attachment.description|default:'image attachment' }}"
+                     class="preview">
+              </a>
+              <a href="#"
+                 class="lightbox"
+                 id="img_{{ checkin.uuid }}_{{ forloop.counter }}"
+                 _="on click halt the event then remove .open from me">
+                <span style="background-image: url('{{ attachment.url }}')"></span>
+              </a>
+            {% endif %}
+          {% endfor %}
+        </div>
+      </div>
+    </div>
+  {% endif %}
+  {% if checkin.latest_post %}<div id="replies_{{ checkin.latest_post.pk }}"></div>{% endif %}
+</section>

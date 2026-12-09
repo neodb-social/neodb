@@ -11,6 +11,7 @@ from users.models import APIdentity, User
 
 from .article import Article
 from .attachment import Attachment
+from .checkin import Checkin
 from .collection import Collection, CollectionMember, FeaturedCollection
 from .comment import Comment
 from .common import Content, Debris, Piece, narrow_posts
@@ -34,10 +35,14 @@ def cleanup_deleted_post(post_pk: int) -> None:
     takahe.ap_handlers.post_deleted queue callback.
     """
     for piece in Piece.objects.filter(posts__id=post_pk):
-        if piece.local and piece.__class__ not in (Note, Article):
-            # Marks/Reviews/Comments are NeoDB-managed; keep the piece even
-            # if the user nukes the timeline post (legacy behavior), but
-            # refresh its index doc, which may reference the deleted post
+        if piece.local and (
+            piece.__class__ not in (Note, Article, Checkin)
+            or (isinstance(piece, Checkin) and piece.source_id)
+        ):
+            # Marks/Reviews/Comments, and the visits of marks and reviews,
+            # are NeoDB-managed; keep the piece even if the user nukes the
+            # timeline post (legacy behavior), but refresh its index doc,
+            # which may reference the deleted post
             piece.update_index()
             continue
         # delete piece if the deleted post is the most recent one for the piece
@@ -74,6 +79,13 @@ def reset_journal_visibility_for_user(owner: APIdentity, visibility: int):
     Comment.objects.filter(owner=owner).update(visibility=visibility)
     Rating.objects.filter(owner=owner).update(visibility=visibility)
     Review.objects.filter(owner=owner).update(visibility=visibility)
+    # a visit of a mark or review is never wider than it
+    Checkin.objects.filter(
+        owner=owner, source__isnull=False, visibility__lt=visibility
+    ).update(visibility=visibility)
+    # and the mark of a place is never wider than the check-in that made it
+    for checkin in Checkin.objects.filter(owner=owner, visibility__gt=visibility):
+        checkin.narrow_made_mark()
 
 
 def remove_uploaded_files_by_identity(owner: APIdentity) -> int:
@@ -142,6 +154,7 @@ def remove_data_by_identity(owner: APIdentity):
     TagMember.objects.filter(owner=owner).delete()
     Tag.objects.filter(owner=owner).delete()
     Note.objects.filter(owner=owner).delete()
+    Checkin.objects.filter(owner=owner).delete()
     CollectionMember.objects.filter(owner=owner).delete()
     Collection.objects.filter(owner=owner).delete()
     FeaturedCollection.objects.filter(owner=owner).delete()
@@ -204,6 +217,9 @@ def update_journal_for_merged_item(
         if isinstance(p, (Content, ListMember)):
             Debris.create_from_piece(p)
         p.delete()
+    for c in Checkin.objects.filter(related_item=legacy_item):
+        c.related_item = new_item
+        c.save(update_fields=["related_item"])
 
 
 def journal_exists_for_item(item: Item) -> bool:

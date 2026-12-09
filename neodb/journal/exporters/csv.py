@@ -7,7 +7,15 @@ from django.conf import settings
 
 from catalog.models import Edition, Item, ItemCategory
 from common.storage import generate_media_key, media_file_writer
-from journal.models import Note, Review, ShelfMember, q_item_in_category
+from journal.models import (
+    Checkin,
+    Note,
+    PiecePost,
+    Review,
+    ShelfMember,
+    q_item_in_category,
+)
+from journal.models.checkin import MADE_BY_CHECKIN_KEY
 from users.models import Task
 
 #
@@ -21,6 +29,7 @@ _mark_heading = [
     "rating",
     "comment",
     "tags",
+    "made_by_checkin",
 ]
 
 _review_heading = [
@@ -40,6 +49,16 @@ _note_heading = [
     "progress",
     "title",
     "content",
+]
+
+_checkin_heading = [
+    "title",
+    "info",
+    "links",
+    "timestamp",
+    "content",
+    "related_links",
+    "source",
 ]
 
 
@@ -83,12 +102,64 @@ class CsvExporter(Task):
             links.append(ext.url)
         return " ".join(links)
 
+    @staticmethod
+    def get_checkin_source(checkin: Checkin) -> str:
+        """Which piece on the related item tells where it was seen: "mark" or
+        "review", then "past" for the visit of an earlier finish, and
+        "private" when only the owner sees the place."""
+        source = checkin.source_piece
+        if isinstance(source, Review):
+            words = ["review"]
+        elif isinstance(source, ShelfMember):
+            words = ["mark"] + (["past"] if checkin.past_visit else [])
+        else:
+            return ""
+        if checkin.place_private_for(source.visibility):
+            words.append("private")
+        return " ".join(words)
+
+    def write_checkins(self, path: str) -> int:
+        checkins = (
+            Checkin.objects.filter(owner=self.user.identity)
+            .prefetch_related("item", "related_item")
+            .order_by("created_time")
+        )
+        count = 0
+        with open(path, "w") as csvfile:
+            writer = csv.writer(csvfile)
+            writer.writerow(_checkin_heading)
+            for checkin in checkins:
+                count += 1
+                item = checkin.item
+                related = checkin.related_item
+                writer.writerow(
+                    [
+                        item.display_title,
+                        self.get_item_info(item),
+                        self.get_item_links(item),
+                        checkin.created_time.isoformat(),
+                        checkin.content,
+                        self.get_item_links(related) if related else "",
+                        self.get_checkin_source(checkin),
+                    ]
+                )
+        return count
+
     def run(self):
         user = self.user
         temp_dir = tempfile.mkdtemp()
         temp_folder_path = os.path.join(temp_dir, self.filename)
         os.makedirs(temp_folder_path)
         total = 0
+        posted = set(
+            PiecePost.objects.filter(
+                piece__in=ShelfMember.objects.filter(owner=user.identity)
+            ).values_list("piece_id", flat=True)
+        )
+        visit_times = {
+            c.uuid: c.created_time.isoformat()
+            for c in Checkin.objects.filter(owner=user.identity)
+        }
         for category in [
             ItemCategory.Movie,
             ItemCategory.TV,
@@ -97,6 +168,8 @@ class CsvExporter(Task):
             ItemCategory.Game,
             ItemCategory.Podcast,
             ItemCategory.Performance,
+            ItemCategory.Exhibition,
+            ItemCategory.Place,
         ]:
             q = q_item_in_category(category)
             csv_file_path = os.path.join(temp_folder_path, f"{category}")
@@ -120,6 +193,13 @@ class CsvExporter(Task):
                         mark.rating_grade,
                         mark.comment_text,
                         "|".join(mark.tags),
+                        # the visit time of the check-in that made the mark,
+                        # while the mark has no post of its own
+                        ""
+                        if mark.pk in posted
+                        else visit_times.get(
+                            mark.metadata.get(MADE_BY_CHECKIN_KEY) or "", ""
+                        ),
                     ]
                     writer.writerow(line)
             reviews = (
@@ -163,6 +243,8 @@ class CsvExporter(Task):
                         note.content,
                     ]
                     writer.writerow(line)
+            if category == ItemCategory.Place:
+                total += self.write_checkins(csv_file_path + "_checkin.csv")
 
         key = generate_media_key(settings.EXPORT_FILE_PATH_ROOT, f"{self.filename}.zip")
         with media_file_writer(key) as filename:

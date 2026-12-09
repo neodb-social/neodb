@@ -25,6 +25,8 @@ from catalog.models import (
     Game,
     IdType,
     Movie,
+    Place,
+    PlaceType,
     Podcast,
     PodcastEpisode,
     TVEpisode,
@@ -1038,6 +1040,10 @@ class TestNdjsonExportImport:
         Article.update_local_article(
             owner=self.user1.identity, title="A", body="b", visibility=0
         )
+        place = Place.objects.create(
+            localized_title=[{"lang": "en", "text": "P"}], place_type=PlaceType.CAFE
+        )
+        Checkin.check_in(self.user1.identity, place, "c")
 
         exporter = NdjsonExporter.create(user=self.user1)
         exporter.run()
@@ -1056,6 +1062,7 @@ class TestNdjsonExportImport:
             "Comment",
             "Review",
             "Note",
+            "Checkin",
             "Article",
             "Collection",
             "Tag",

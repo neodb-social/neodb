@@ -5,8 +5,9 @@ from django.test import Client
 from django.urls import reverse
 from lxml import html
 
-from catalog.models import Edition
+from catalog.models import Edition, Place
 from journal.models import (
+    Checkin,
     Collection,
     Comment,
     Mark,
@@ -312,6 +313,40 @@ def test_menu_offers_make_private_on_own_shared_posts(user, clients):
     assert reverse("journal:post_make_private", args=[hidden.pk]) not in links
     links = _menu_links(other_client.get(url).content)
     assert reverse("journal:post_make_private", args=[shared.pk]) not in links
+
+
+def test_checkin_post_menu_order(user, clients):
+    author_client, other_client = clients
+    place = Place.objects.create(localized_title=[{"lang": "en", "text": "Menu Cafe"}])
+    checkin = Checkin.check_in(user.identity, place, "menu")
+    settle_posts(user.identity.pk)
+    url = reverse(
+        "journal:post_view", args=[user.identity.handle, checkin.latest_post_id]
+    )
+
+    def labels(client: Client) -> list[str]:
+        menu = html.fromstring(client.get(url).content).xpath(
+            '//span[@class="post-action-menu"]'
+        )[0]
+        return [" ".join(li.text_content().split()) for li in menu.xpath(".//ul/li")]
+
+    assert labels(author_client) == ["Pin", "Edit", "Make private", "Delete"]
+    assert "Make private" not in labels(other_client)
+
+
+def test_a_checkin_post_makes_the_checkin_private(user):
+    place = Place.objects.create(localized_title=[{"lang": "en", "text": "Cafe"}])
+    checkin = Checkin.check_in(user.identity, place, "coffee")
+    settle_posts(user.identity.pk)
+    post = latest_post(checkin)
+
+    assert make_post_private(post) == [post.pk]
+
+    post.refresh_from_db()
+    assert post.visibility == Takahe.Visibilities.mentioned
+    assert Checkin.objects.get(pk=checkin.pk).visibility == 2
+    # the been-there mark that this check-in made would still tell the visit
+    assert Mark(user.identity, place).visibility == 2
 
 
 def test_make_private_view(user, clients):

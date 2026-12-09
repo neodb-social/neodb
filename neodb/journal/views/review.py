@@ -1,5 +1,6 @@
 import mimetypes
 from datetime import datetime, time
+from typing import Any
 
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
@@ -28,6 +29,7 @@ from ..models.renderers import (
     render_md,
     sanitize_md_images,
 )
+from .checkin import place_from_post, place_picker_context
 from .common import (
     conditional_get_for_anonymous,
     piece_handle_matches,
@@ -127,6 +129,7 @@ def review_edit(request: AuthedHttpRequest, item_uuid, review_uuid=None):
                 "form": form,
                 "item": item,
                 "review": review,
+                **place_picker_context(review, item),
             },
         )
     else:
@@ -135,6 +138,7 @@ def review_edit(request: AuthedHttpRequest, item_uuid, review_uuid=None):
             if review
             else ReviewForm(request.POST)
         )
+        place, place_private = place_from_post(request.POST)
         if form.is_valid():
             mark_date = None
             if form.cleaned_data.get("mark_anotherday"):
@@ -156,18 +160,20 @@ def review_edit(request: AuthedHttpRequest, item_uuid, review_uuid=None):
                 mark_date,
                 form.cleaned_data["share_to_mastodon"],
                 language=form.cleaned_data["language"],
+                place=place,
+                place_private=place_private,
             )
             if not review:
                 raise BadRequest(_("Invalid parameter"))
             record_activity("review", "web")
             return redirect(reverse("journal:review_retrieve", args=[review.uuid]))
         else:
-            return render(
-                request,
-                "review_edit.html",
-                {"form": form, "item": item, "review": review},
-                status=400,
-            )
+            context: dict[str, Any] = {"form": form, "item": item, "review": review}
+            context.update(place_picker_context(review, item))
+            if isinstance(place, Place) and context["place_picker"]:
+                # what the user chose, not what was saved
+                context.update(place=place, place_private=place_private)
+            return render(request, "review_edit.html", context, status=400)
 
 
 def user_review_list(request, user_name, item_category):

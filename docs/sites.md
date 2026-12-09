@@ -29,6 +29,7 @@ The following external sites are supported for importing catalog items.
 | MusicBrainz | Music (Album) | |
 | MyAnimeList | Movie · TV (Season) · Book (Edition) | |
 | OpenLibrary | Book (Edition, Work) | |
+| OpenStreetMap | Place | |
 | Qidian 起点 | Book (Edition) | |
 | RateYourMusic | Music (Album) | Yes — upload CSV export |
 | Readmoo 讀墨 | Book (Edition) | |
@@ -38,7 +39,7 @@ The following external sites are supported for importing catalog items.
 | StoryGraph | Book (Edition) | Yes — upload exported archive |
 | The Movie Database | Movie · TV (Show, Season, Episode) | |
 | TheTVDB | Movie · TV (Show, Season, Episode) | |
-| Wikidata | Book · Music · Movie · TV · Game · Performance | |
+| Wikidata | Book · Music · Movie · TV · Game · Performance · Exhibition · Place | |
 | WorldCat | Book (Edition) | |
 | YouTube Music | Music (Album) | |
 | ypshuo 阅评说 | Book (Edition) | |

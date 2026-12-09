@@ -56,6 +56,10 @@
               <div>
                 <a href="{{ mark.owner.url }}" title="@{{ mark.owner.handle }}">{{ mark.owner.display_name }}</a>
                 <span>{{ mark.action_label }}</span>
+                {% shown_place member as visit %}
+                {% if visit %}
+                  {% place_phrase visit %}
+                {% endif %}
                 {% if mark.comment.item != item %}
                   <a href="{{ mark.comment.item_url }}">{{ mark.comment.item.display_title }}</a>
                 {% endif %}

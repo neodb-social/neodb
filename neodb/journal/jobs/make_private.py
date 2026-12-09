@@ -12,6 +12,7 @@ from rq.job import Job
 
 from journal.models import (
     Article,
+    Checkin,
     Collection,
     Comment,
     Note,
@@ -64,7 +65,17 @@ class MakePostsPrivate(Task):
         "index_tries": 0,
     }
     SCOPES = {"3m": timedelta(days=90), "1y": timedelta(days=365), "all": None}
-    ROOT_MODELS = (ShelfMember, Review, Collection, Note, Article, Comment, Rating)
+    # a running task keeps its place as an index here, so add only at the end
+    ROOT_MODELS = (
+        ShelfMember,
+        Review,
+        Collection,
+        Note,
+        Article,
+        Comment,
+        Rating,
+        Checkin,
+    )
     PIECES_PER_STEP = 25
     # comments and ratings of marks are fetched, then left to their mark
     ROWS_PER_STEP = 500

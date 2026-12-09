@@ -15,6 +15,7 @@ from common.sentry import url_domain
 from common.utils import discord_send
 from journal.models import (
     Article,
+    Checkin,
     Collection,
     Comment,
     Note,
@@ -47,6 +48,8 @@ _supported_ap_catalog_item_types = [
     "PodcastEpisode",
     "Performance",
     "PerformanceProduction",
+    "Exhibition",
+    "Place",
 ]
 
 
@@ -71,6 +74,7 @@ _supported_ap_journal_types = {
     "Comment": Comment,
     "Review": Review,
     "Note": Note,
+    "Checkin": Checkin,
     "Shelf": _ShelfDispatcher,
 }
 
@@ -403,6 +407,8 @@ def _post_fetched(pk, local, post_data, create: bool | None = None):
         pc = cls.update_by_ap_object(owner, item, p, post)
         if pc and cls in [ShelfMember] and not local:
             remote_marks.append(pc)
+    if not local and not any(p["type"] == "Checkin" for p in pieces):
+        Checkin.forget_untold(post)
     for mark in remote_marks:
         mark.update_index()
 

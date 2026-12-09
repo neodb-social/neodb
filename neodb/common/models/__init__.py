@@ -49,8 +49,11 @@ from .music_format import (
     normalize_media_formats,
 )
 from .partial_date import (
+    date_range,
     earliest_partial_date,
+    full_date,
     parse_partial_date,
+    partial_date_span,
     partial_date_to_int,
     year_of_partial_date,
 )
@@ -82,7 +85,9 @@ __all__ = [
     "country_display_name",
     "detect_language",
     "duration_to_seconds",
+    "date_range",
     "earliest_partial_date",
+    "full_date",
     "format_duration",
     "genre_choices_for",
     "get_current_locales",
@@ -100,6 +105,7 @@ __all__ = [
     "refresh_language_caches",
     "register_language_cache_refresh",
     "parse_partial_date",
+    "partial_date_span",
     "partial_date_to_int",
     "uniq",
     "int_",

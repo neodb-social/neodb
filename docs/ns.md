@@ -36,6 +36,7 @@ The context also maps `sensitive` to the ActivityStreams extension
 | `Review`{#Review} | A long review of a catalog item. The title is in `name` and the Markdown body is in `content`, with `mediaType` `text/markdown`. |
 | `Shelf`{#Shelf} | The envelope of a list: a collection that a user curates, or a shelf that holds the items with one status. `first` and `last` link to the first and last `OrderedCollectionPage` of its members. A shelf has `shelfType`. A dynamic collection has `query`. |
 | `ShelfItem`{#ShelfItem} | One member of a list. Properties: `withRegardTo`, `collection`, `post`, `commentText`. |
+| `Checkin`{#Checkin} | A visit of a user to a place. `withRegardTo` is the place, `published` is the time of the visit, and the optional text is in `content`. Optional property: `relatedItem`. The post also has the place as an ActivityStreams `Place` in `location`. When a mark or a review tells where the item was seen, its post carries the `Checkin` next to the `Status` or `Review`, with the item as `relatedItem`. |
 
 A reading note has the ActivityStreams type `Note`, with `withRegardTo` and
 `progress`.
@@ -46,6 +47,7 @@ A reading note has the ActivityStreams type `Note`, with `withRegardTo` and
 |---|---|
 | `relatedWith`{#relatedWith} | On a `Note` or `Article` post: the NeoDB objects that the post carries, for example a `Status`, a `Comment` and a `Rating` for the same item. Always a set. |
 | `withRegardTo`{#withRegardTo} | The IRI of the catalog item that the object is about. |
+| `relatedItem`{#relatedItem} | On a `Checkin`: the IRI of the catalog item that the user saw at the place, for example a performance or an exhibition. |
 | `status`{#status} | On a `Status`: `wishlist`, `progress`, `complete` or `dropped`. |
 | `value`{#value} | On a `Rating`: the grade, an integer from 1 to 10. On a `progress` object: the position, as a string. |
 | `best`{#best} | On a `Rating`: the highest grade, always 10. |
@@ -95,7 +97,12 @@ to as `tag` entries of these types, with `href`, `name` and `image`.
 | `PodcastEpisode`{#PodcastEpisode} | An episode of a podcast |
 | `Performance`{#Performance} | A performance, for example a play |
 | `PerformanceProduction`{#PerformanceProduction} | A production of a performance |
+| `Exhibition`{#Exhibition} | An exhibition, convention, festival or fair, held at a place for a time |
 | `People`{#People} | A person or an organization |
+
+A place item uses the ActivityStreams core type
+[`Place`](https://www.w3.org/TR/activitystreams-vocabulary/#dfn-place), not a
+term of this vocabulary, both as a `tag` entry and in its item document.
 
 ## Catalog item fields
 
@@ -103,6 +110,6 @@ A catalog item URL serves JSON-LD for `application/activity+json` and for the
 ActivityStreams profile of `application/ld+json`. Its context sets `@vocab` to
 `https://neodb.net/ns#`, so each field of the item expands under this
 namespace. Only `id`, `type`, `url` and `name` keep their ActivityStreams
-meaning. The fields follow the item schema of the [NeoDB API](api.md), and this
+meaning, and so do `latitude` and `longitude`, which only a place has. The fields follow the item schema of the [NeoDB API](api.md), and this
 page does not list them. For example, the `actor` of a movie is a credit name,
 not an ActivityStreams actor.

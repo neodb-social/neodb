@@ -18,6 +18,7 @@ from common.search.catchup import (
 )
 from journal.models import (
     Article,
+    Checkin,
     Collection,
     Comment,
     Note,
@@ -38,6 +39,7 @@ INDEXABLE_PIECE_CLASSES: list[type[Piece]] = [
     Collection,
     Note,
     Article,
+    Checkin,
 ]
 
 

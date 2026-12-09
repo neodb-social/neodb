@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import quote_plus
 
 from django.core.cache import cache
+from django.utils.translation import get_language
 
 from catalog.models import ItemCategory, SiteName
 
@@ -103,6 +104,9 @@ class ExternalSources:
         # the page goes before the query, which ends the key, so no page
         # key can equal another query's key
         results_key = f"ext_p{page}_{cache_key}"
+        if category == ItemCategory.Place:
+            # Photon labels follow the UI language
+            results_key = f"ext_p{page}_{get_language()}_{cache_key}"
         results = cache.get(results_key, None)
         if results is None:
             tasks = FediverseInstance.search_tasks(query, page, category, page_size)
