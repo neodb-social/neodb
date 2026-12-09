@@ -239,6 +239,14 @@ class InboxMessageStates(StateGraph):
                         case unknown:
                             if unknown in Post.Types.names:
                                 Post.handle_update_ap(instance.message)
+                case "invite":
+                    # Hubzilla and Friendica publish their own events as an
+                    # Invite of the Event; any other Invite waits for
+                    # invitations to be supported
+                    if instance.message_object_type == "event":
+                        Post.handle_create_ap(instance.message)
+                    else:
+                        return cls.errored
                 case "join" | "tentativeaccept" | "tentativereject":
                     # answers to a local event
                     PostInteraction.handle_rsvp_ap(instance.message)

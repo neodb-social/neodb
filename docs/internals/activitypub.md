@@ -363,14 +363,21 @@ with an `Accept` that embeds the `Join`, to the joiner only. It drops an
 answer from someone the organizer blocks, an answer to a followers-only event
 from someone who does not follow the organizer, to a mentioned-only event from
 someone not mentioned, and a new going or maybe to a cancelled or ended event.
-An `Undo` takes back only the answer that stands.
+An `Undo` takes back only the answer that stands, and an answer older (by
+`published`) than the one kept changes nothing. A new `Join` with another id
+is accepted again.
+
+Hubzilla and Friendica publish an event as an `Invite` of the `Event`. NeoDB
+takes an `Invite` from the event's own author as a `Create` of the event, and
+refuses any other `Invite` for now.
 
 To an event from another server, a member here answers as the event asks:
 
 - `joinMode` `free`, `restricted` or `invite`: going sends `Join`, and
   taking it back or changing to maybe or not going sends `Leave`. Maybe and not
   going stay on this site. For `restricted` and `invite` the member waits
-  until the organizer sends `Accept` or `Reject` of the `Join`.
+  until the organizer sends `Accept` or `Reject` of the `Join`: the author of
+  the event, or an actor it names as `organizer`, as in a group event.
 - No `joinMode`: `Accept`, `TentativeAccept` or `Reject` of the event; a
   change or taking it back first sends `Undo` of the answer before.
 - `joinMode` `external`, `none` or another value: nothing is sent, and the
