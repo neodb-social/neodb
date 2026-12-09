@@ -8,7 +8,7 @@ from pytest_httpx import HTTPXMock
 
 from core.ld import canonicalise
 
-from activities.models import Post
+from activities.models import Emoji, Post
 from activities.models.post_types import QuestionData
 from users.models import Identity, InboxMessage
 from users.models.inbox_message import InboxMessageStates
@@ -1085,6 +1085,39 @@ def test_event_wire_meets_gancio_schema(identity: Identity, config_system, visib
         # stays the description, as event software reads it
         assert event["summary"] == _EVENT_AP["summary"]
         assert event["content"] == _EVENT_AP["content"]
+
+
+@pytest.mark.django_db
+def test_event_carries_no_emoji_tag(identity: Identity, config_system):
+    """Gancio drops an Event with a tag other than a Mention or a Hashtag, so
+    an Event post leaves out the Emoji tags that a Note carries."""
+    emoji = Emoji.by_ap_tag(
+        identity.domain,
+        {
+            "icon": {
+                "type": "Image",
+                "url": "https://example.com/emoji/custom/party.png",
+                "mediaType": "image/png",
+            },
+            "id": "https://example.com/emoji/custom/party.png",
+            "name": ":party:",
+            "type": "Emoji",
+            "updated": "1970-01-01T00:00:00Z",
+        },
+        create=True,
+    )
+    post = Post.create_local(author=identity, content="<p>Book club :party:</p>")
+    post.emojis.add(emoji)
+    assert "Emoji" in {t["type"] for t in post.to_ap()["tag"]}
+    post.type = Post.Types.event
+    post.type_data = {"object": {"type": "Event", "name": "Book club"}}
+    post.hashtags = ["books"]
+    post.save()
+    tags = post.to_ap()["tag"]
+    assert {t["type"] for t in tags} == {"Hashtag"}
+    for document in (post.to_create_ap(), post.to_update_ap()):
+        event = canonicalise(copy.deepcopy(document), include_security=True)["object"]
+        assert {t["type"] for t in event["tag"]} == {"Hashtag"}
 
 
 @pytest.mark.django_db
