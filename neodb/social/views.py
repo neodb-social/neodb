@@ -22,6 +22,7 @@ from journal.models import (
     attach_reading_progress,
 )
 from journal.models.common import (
+    pieces_by_post_id,
     prefetch_pieces_for_posts,
     q_owned_piece_visible_to_user,
 )
@@ -35,6 +36,8 @@ from users.models import APIdentity
 from users.notices import notice_closed
 
 PAGE_SIZE = 10
+# notifications about an event that one must still see to be shown it
+_SEEN_EVENT_TYPES = ("event_updated", "event_reminder")
 MAX_UNREAD_DISPLAY = 99
 _all_notification_types = [
     "liked",
@@ -42,7 +45,16 @@ _all_notification_types = [
     "mentioned",
     "followed",
     "follow_requested",
+    *Takahe.EVENT_NOTIFICATION_TYPES,
 ]
+# what event_updated tells, by the keys of common.event_time.event_changes
+_EVENT_CHANGE_TEXT = {
+    "cancelled": _("It is cancelled."),
+    "uncancelled": _("It is no longer cancelled."),
+    "time": _("The time changed."),
+    "place": _("The place changed."),
+    "online": _("The online link changed."),
+}
 _urgent_notification_types = [
     "mentioned",
     "follow_requested",
@@ -372,15 +384,48 @@ def dismiss_notification(request):
 
 
 class NotificationEvent:
-    def __init__(self, tle) -> None:
+    def __init__(
+        self,
+        tle: TimelineEvent,
+        identities: dict[int, APIdentity] | None = None,
+        pieces: dict[int, Piece] | None = None,
+    ) -> None:
+        """``identities`` and ``pieces`` are those of a page, by pk and by
+        post pk, loaded at once; without them each is read here."""
         self.event = tle
         self.type = tle.type
         self.template = tle.type
         self.created = tle.created
-        self.identity = APIdentity.from_takahe(tle.subject_identity)
+        known = (identities or {}).get(tle.subject_identity_id or 0)
+        self.identity = known or APIdentity.from_takahe(tle.subject_identity)
         self.post = tle.subject_post
         self.seen = tle.seen
         self.conversation_id = None
+        self.changes: list[str] = []
+        if (
+            self.type == "mentioned"
+            and self.post
+            and self.post.type == "Event"
+            and not self.post.in_reply_to
+        ):
+            # an event that mentions one is an invitation to it
+            self.template = "invited"
+            self.piece = self._piece(pieces)
+            self.item = None
+            return
+        if self.type in Takahe.EVENT_NOTIFICATION_TYPES:
+            meta = tle.metadata if isinstance(tle.metadata, dict) else {}
+            changes = meta.get("changes")
+            self.changes = [
+                str(_EVENT_CHANGE_TEXT[c])
+                for c in (changes if isinstance(changes, list) else [])
+                if c in _EVENT_CHANGE_TEXT
+            ]
+            interaction = tle.subject_post_interaction
+            self.answer = interaction.value if interaction else None
+            self.piece = self._piece(pieces)
+            self.item = None
+            return
         if self.type == "mentioned":
             # for reply, self.post is the original post
             self.reply = self.post
@@ -401,11 +446,18 @@ class NotificationEvent:
                 )
             ):
                 self.post = None
-        self.piece = Piece.get_by_post_id(self.post.id) if self.post else None
+        self.piece = self._piece(pieces)
         self.item = self.piece.item if hasattr(self.piece, "item") else None
         if self.piece and self.template in ["liked", "boosted", "mentioned"]:
             cls = self.piece.__class__.__name__.lower()
             self.template += "_" + cls
+
+    def _piece(self, pieces: dict[int, Piece] | None) -> Piece | None:
+        if not self.post:
+            return None
+        if pieces is not None:
+            return pieces.get(self.post.pk)
+        return Piece.get_by_post_id(self.post.pk)
 
 
 class PostEvent:
@@ -454,11 +506,36 @@ def events(request):
             last_dt = None
         if last_dt:
             es = es.filter(created__lt=last_dt)
-    nes = [NotificationEvent(e) for e in es[:PAGE_SIZE]]
-    Takahe.prefetch_rsvp(
-        [p for e in nes for p in (e.post, getattr(e, "reply", None)) if p],
-        request.user.identity.pk,
-    )
+    viewer_pk = request.user.identity.pk
+    tles = list(es[:PAGE_SIZE])
+    identities = {
+        i.pk: i
+        for i in APIdentity.objects.filter(
+            pk__in={t.subject_identity_id for t in tles if t.subject_identity_id}
+        )
+    }
+    pieces = pieces_by_post_id([t.subject_post_id for t in tles if t.subject_post_id])
+    nes = [NotificationEvent(e, identities, pieces) for e in tles]
+    # an event that one can no longer see is not shown
+    events_shown = {
+        e.post.pk
+        for e in nes
+        if e.post and (e.template == "invited" or e.type in _SEEN_EVENT_TYPES)
+    }
+    if events_shown:
+        visible = set(
+            Takahe.filter_posts_visible_to(
+                Post.objects.filter(pk__in=events_shown), viewer_pk
+            ).values_list("pk", flat=True)
+        )
+        nes = [
+            e
+            for e in nes
+            if not (e.post and e.post.pk in events_shown and e.post.pk not in visible)
+        ]
+    posts = [p for e in nes for p in (e.post, getattr(e, "reply", None)) if p]
+    prefetch_pieces_for_posts(posts, request.user.identity)
+    Takahe.prefetch_interaction_flags(posts, viewer_pk)
     return render(
         request,
         "events.html",

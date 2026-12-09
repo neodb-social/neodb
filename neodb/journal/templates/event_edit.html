@@ -95,6 +95,10 @@
           </div>
           <label for="{{ form.rsvp_enabled.id_for_label }}"
                  title="{{ form.rsvp_enabled.help_text }}">{{ form.rsvp_enabled }}{{ form.rsvp_enabled.label }}</label>
+          <label for="{{ form.invitees.id_for_label }}">{{ form.invitees.label }}</label>
+          {{ form.invitees }}
+          <small>{{ form.invitees.help_text }}</small>
+          {{ form.invitees.errors }}
           <label for="{{ form.share_to_mastodon.id_for_label }}"
                  title="{{ form.share_to_mastodon.help_text }}">{{ form.share_to_mastodon }}{{ form.share_to_mastodon.label }}</label>
           <input class="button"

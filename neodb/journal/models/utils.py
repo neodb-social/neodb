@@ -162,6 +162,8 @@ def remove_data_by_identity(owner: APIdentity):
     FeaturedCollection.objects.filter(owner=owner).delete()
     Article.objects.filter(owner=owner).delete()
     Event.objects.filter(owner=owner).delete()
+    # the invitations to events of others
+    Event.invitees.through.objects.filter(apidentity=owner).delete()
     Like.objects.filter(owner=owner).delete()
     # Debris holds the ap_object of pieces this identity already deleted, so
     # it outlives every row above and must go with them.

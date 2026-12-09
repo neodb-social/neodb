@@ -435,6 +435,10 @@ class APIdentity(models.Model):
         from journal.models import remove_data_by_identity
 
         remove_data_by_identity(self)
+        if self.user_id:
+            # the link of the private calendar feed stops working
+            Preference.objects.filter(user_id=self.user_id).update(calendar_token=None)
+        Takahe.clear_event_notifications(self.pk)
         self.deleted = timezone.now()
         self.save()
         logger.warning(f"Identity {self} cleared.")

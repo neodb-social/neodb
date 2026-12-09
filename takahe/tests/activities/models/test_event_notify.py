@@ -1,0 +1,392 @@
+"""Invitations to events, and the notifications about events: who is going,
+what changed, and what the Mastodon API keeps out."""
+
+import datetime
+
+import pytest
+from django.utils import timezone
+
+from activities.models import (
+    FanOut,
+    FanOutStates,
+    Post,
+    PostInteraction,
+    PostInteractionStates,
+    TimelineEvent,
+)
+from core.event_time import event_changes
+from users.models import Block, Follow, FollowStates, Identity, InboxMessage
+from users.models.inbox_message import InboxMessageStates
+
+RSVP = PostInteraction.Types.rsvp
+
+
+@pytest.fixture(autouse=True)
+def _quiet_neodb(monkeypatch):
+    monkeypatch.setattr(
+        "django.conf.settings.NEODB_MQ",
+        type("Queue", (), {"enqueue": lambda self, *a, **kw: None})(),
+    )
+
+
+@pytest.fixture(autouse=True)
+def _enable_federation(settings):
+    original = settings.SETUP.NO_FEDERATION
+    settings.SETUP.NO_FEDERATION = False
+    yield
+    settings.SETUP.NO_FEDERATION = original
+
+
+def _soon(days: int = 3) -> str:
+    return (timezone.now() + datetime.timedelta(days=days)).isoformat()
+
+
+def _local_event(
+    identity: Identity, visibility: int = 0, mentions: list[Identity] | None = None
+) -> Post:
+    post = Post.create_local(
+        author=identity,
+        content="<p>Book club</p>",
+        visibility=visibility,
+    )
+    post.type = Post.Types.event
+    post.type_data = {
+        "object": {
+            "type": "Event",
+            "name": "Book club",
+            "startTime": _soon(),
+            "joinMode": "free",
+        }
+    }
+    post.save()
+    if mentions:
+        post.mentions.set(mentions)
+    return Post.objects.get(pk=post.pk)
+
+
+def _remote_event(remote: Identity, **extra) -> dict:
+    return {
+        "id": "https://remote.test/events/1",
+        "type": "Event",
+        "attributedTo": remote.actor_uri,
+        "name": "Concert",
+        "content": "<p>Music</p>",
+        "published": "2026-01-01T00:00:00Z",
+        "updated": "2026-01-01T00:00:00Z",
+        "startTime": "2030-06-01T19:00:00+02:00",
+        "endTime": "2030-06-01T22:00:00+02:00",
+        "location": {"type": "Place", "name": "Hall", "address": "1 Main St"},
+        "to": ["as:Public"],
+        **extra,
+    }
+
+
+def _receive(message: dict) -> str:
+    return str(InboxMessageStates.handle_received(InboxMessage(message=message)))
+
+
+def _run(row: PostInteraction) -> PostInteraction:
+    row = PostInteraction.objects.get(pk=row.pk)
+    if row.state == "new":
+        assert PostInteractionStates.handle_new(row) is None
+    elif row.state == "undone":
+        assert PostInteractionStates.handle_undone(row) is None
+    return PostInteraction.objects.get(pk=row.pk)
+
+
+def _set(identity: Identity, post: Post, value: str | None) -> PostInteraction:
+    """Gives or takes back an answer of a member here, as NeoDB does."""
+    row = PostInteraction.objects.filter(
+        type=RSVP, identity=identity, post=post
+    ).first()
+    if row is None:
+        row = PostInteraction.objects.create(
+            type=RSVP, identity=identity, post=post, value=value
+        )
+    elif value is None:
+        row.transition_perform(PostInteractionStates.undone)
+    else:
+        row.value = value
+        row.save()
+        row.transition_perform(PostInteractionStates.new)
+    return _run(row)
+
+
+def _notes(identity: Identity, kind: str) -> list[TimelineEvent]:
+    return list(TimelineEvent.objects.filter(identity=identity, type=kind))
+
+
+@pytest.mark.django_db
+def test_invitees_are_mentioned_and_reached(
+    identity, other_identity, remote_identity, config_system
+):
+    post = _local_event(
+        identity,
+        visibility=Post.Visibilities.followers,
+        mentions=[other_identity, remote_identity],
+    )
+    document = post.to_ap()
+    mentions = [t for t in document["tag"] if t["type"] == "Mention"]
+    assert {m["href"] for m in mentions} == {
+        other_identity.actor_uri,
+        remote_identity.actor_uri,
+    }
+    assert remote_identity.actor_uri in document["cc"]
+    assert document["to"] == [post.author.followers_uri]
+    targets = set(post.get_targets())
+    # neither follows the organizer
+    assert {other_identity, remote_identity} <= targets
+    # a member here gets a mention, which NeoDB shows as an invitation
+    fan_out = FanOut.objects.create(
+        type=FanOut.Types.post, identity=other_identity, subject_post=post
+    )
+    FanOutStates.handle_new(fan_out)
+    assert _notes(other_identity, "mentioned")
+    # one who blocks the organizer gets nothing
+    Block.objects.create(source=other_identity, target=identity, mute=False)
+    TimelineEvent.objects.filter(identity=other_identity).delete()
+    fan_out = FanOut.objects.create(
+        type=FanOut.Types.post_edited, identity=other_identity, subject_post=post
+    )
+    assert FanOutStates.handle_new(fan_out) == FanOutStates.skipped
+    assert not _notes(other_identity, "mentioned")
+
+
+@pytest.mark.django_db
+def test_peer_invitee_answers_followers_only_event(
+    identity, remote_identity, config_system
+):
+    post = _local_event(identity, visibility=Post.Visibilities.followers)
+
+    def join(n: int) -> None:
+        _receive(
+            {
+                "type": "Join",
+                "id": f"https://remote.test/answers/{n}",
+                "actor": remote_identity.actor_uri,
+                "object": post.object_uri,
+            }
+        )
+
+    join(1)
+    assert not PostInteraction.objects.filter(post=post, type=RSVP).exists()
+    post.mentions.add(remote_identity)
+    join(2)
+    row = PostInteraction.objects.get(post=post, type=RSVP)
+    assert row.value == "going"
+    assert not Follow.objects.filter(
+        source=remote_identity, target=identity, state=FollowStates.accepted
+    ).exists()
+
+
+@pytest.mark.django_db
+def test_organizer_told_of_answers_once(
+    identity, other_identity, remote_identity, config_system
+):
+    post = _local_event(identity)
+    row = _set(other_identity, post, "going")
+    [note] = _notes(identity, "rsvp")
+    assert note.subject_identity == other_identity
+    assert note.subject_post == post
+    assert note.subject_post_interaction == row
+    # back and forth changes it in place
+    _set(other_identity, post, "maybe")
+    _set(other_identity, post, "going")
+    assert [n.pk for n in _notes(identity, "rsvp")] == [note.pk]
+    # not going, and taken back, tell nothing
+    _set(other_identity, post, "declined")
+    assert not _notes(identity, "rsvp")
+    _set(other_identity, post, "maybe")
+    assert len(_notes(identity, "rsvp")) == 1
+    _set(other_identity, post, None)
+    assert not _notes(identity, "rsvp")
+    # an answer of a peer, and its Leave
+    _receive(
+        {
+            "type": "Join",
+            "id": "https://remote.test/answers/1",
+            "actor": remote_identity.actor_uri,
+            "object": post.object_uri,
+        }
+    )
+    _run(PostInteraction.objects.get(post=post, identity=remote_identity))
+    [note] = _notes(identity, "rsvp")
+    assert note.subject_identity == remote_identity
+    _receive(
+        {
+            "type": "Leave",
+            "id": "https://remote.test/answers/2",
+            "actor": remote_identity.actor_uri,
+            "object": post.object_uri,
+        }
+    )
+    assert not _notes(identity, "rsvp")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("mute", [True, False])
+def test_no_answer_notification_from_one_muted_or_blocked(
+    identity, other_identity, config_system, mute
+):
+    Block.objects.create(source=identity, target=other_identity, mute=mute)
+    post = _local_event(identity)
+    _set(other_identity, post, "going")
+    assert not _notes(identity, "rsvp")
+
+
+@pytest.mark.django_db
+def test_answer_notification_failure_does_not_hold_the_answer(
+    identity, other_identity, config_system, monkeypatch
+):
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(TimelineEvent, "sync_rsvp", classmethod(boom))
+    post = _local_event(identity)
+    row = _set(other_identity, post, "going")
+    assert row.state == PostInteractionStates.fanned_out
+
+
+def _update(remote: Identity, n: int, **changes) -> str:
+    obj = _remote_event(remote, updated=f"2026-01-0{n + 1}T00:00:00Z", **changes)
+    return _receive(
+        {
+            "type": "Update",
+            "id": f"https://remote.test/updates/{n}",
+            "actor": remote.actor_uri,
+            "object": obj,
+        }
+    )
+
+
+@pytest.mark.django_db
+def test_update_of_a_peer_event_tells_what_changed(
+    identity, other_identity, remote_identity, config_system
+):
+    post = Post.by_ap(_remote_event(remote_identity), create=True)
+    _set(identity, post, "going")
+    _set(other_identity, post, "declined")
+    # the text alone, and the same time with another offset, tell nothing
+    assert _update(remote_identity, 1, name="Concert!", content="<p>More</p>") == (
+        "processed"
+    )
+    assert _update(
+        remote_identity,
+        2,
+        startTime="2030-06-01T17:00:00Z",
+        endTime="2030-06-01T20:00:00.000Z",
+    ) == ("processed")
+    assert not _notes(identity, "event_updated")
+    _update(remote_identity, 3, startTime="2030-06-01T20:00:00+02:00")
+    _update(
+        remote_identity,
+        4,
+        startTime="2030-06-01T20:00:00+02:00",
+        location={"type": "Place", "name": "Big hall"},
+    )
+    _update(
+        remote_identity,
+        5,
+        startTime="2030-06-01T20:00:00+02:00",
+        location={"type": "Place", "name": "Big hall"},
+        eventStatus="EventCancelled",
+    )
+    notes = sorted(_notes(identity, "event_updated"), key=lambda n: n.pk)
+    assert [n.metadata["changes"] for n in notes] == [
+        ["time"],
+        ["place"],
+        ["cancelled"],
+    ]
+    assert all(n.subject_identity == remote_identity for n in notes)
+    assert not _notes(other_identity, "event_updated")
+    # a late copy of an older version changes nothing
+    _update(remote_identity, 2, startTime="2030-06-02T20:00:00+02:00")
+    assert len(_notes(identity, "event_updated")) == 3
+
+
+@pytest.mark.django_db
+def test_update_never_fails_on_the_notification(
+    identity, remote_identity, config_system, monkeypatch
+):
+    post = Post.by_ap(_remote_event(remote_identity), create=True)
+    _set(identity, post, "going")
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(TimelineEvent, "add_event_updated", classmethod(boom))
+    assert _update(remote_identity, 1, startTime="2030-06-02T19:00:00+02:00") == (
+        "processed"
+    )
+    post.refresh_from_db()
+    assert post.type_data["object"]["startTime"] == "2030-06-02T19:00:00+02:00"
+
+
+def test_event_changes():
+    base = {
+        "startTime": "2030-06-01T19:00:00+02:00",
+        "location": [
+            {"type": "Place", "id": "https://a.test/p/1", "name": "Hall"},
+            {"type": "VirtualLocation", "url": "https://meet.test/a"},
+        ],
+    }
+    assert event_changes(base, dict(base, name="Other")) == []
+    assert event_changes(base, dict(base, startTime="2030-06-01T17:00:00Z")) == []
+    assert event_changes(base, dict(base, endTime="2030-06-01T22:00:00+02:00")) == [
+        "time"
+    ]
+    assert (
+        event_changes(
+            base, dict(base, endTime="2030-06-01T22:00:00+02:00", displayEndTime=False)
+        )
+        == []
+    )
+    assert event_changes(base, dict(base, isAllDayEvent=True)) == ["time"]
+    moved = [dict(base["location"][0], id="https://a.test/p/2"), base["location"][1]]
+    assert event_changes(base, dict(base, location=moved)) == ["place"]
+    online = [base["location"][0], {"type": "VirtualLocation", "url": "https://x"}]
+    assert event_changes(base, dict(base, location=online)) == ["online"]
+    assert event_changes(base, dict(base, **{"ical:status": "CANCELLED"})) == [
+        "cancelled"
+    ]
+    assert event_changes(dict(base, eventStatus="EventCancelled"), base) == [
+        "uncancelled"
+    ]
+    # nothing a peer sends makes it fail
+    for odd in ({"startTime": 5}, {"location": "x"}, {"location": [None, 3]}, {}):
+        assert isinstance(event_changes(base, odd), list)
+
+
+@pytest.mark.django_db
+def test_mastodon_api_keeps_event_notifications_out(
+    api_client, identity, other_identity, remote_identity, config_system
+):
+    post = _local_event(identity)
+    row = _set(other_identity, post, "going")
+    assert _notes(identity, "rsvp")
+    for kind in ("event_updated", "event_reminder"):
+        TimelineEvent.objects.create(
+            identity=identity,
+            type=kind,
+            subject_post=post,
+            subject_identity=remote_identity,
+            metadata={"changes": ["time"]},
+        )
+    follow = TimelineEvent.objects.create(
+        identity=identity,
+        type=TimelineEvent.Types.followed,
+        subject_identity=remote_identity,
+    )
+    data = api_client.get("/api/v1/notifications").json()
+    assert [n["id"] for n in data] == [str(follow.pk)]
+    for note in TimelineEvent.objects.filter(
+        identity=identity, type__in=["rsvp", "event_updated", "event_reminder"]
+    ):
+        assert api_client.get(f"/api/v1/notifications/{note.pk}").status_code == 404
+    assert api_client.get("/api/v1/notifications/unread_count").json() == {"count": 1}
+    api_client.post("/api/v1/notifications/clear", {})
+    # clearing for Mastodon clients leaves the event notifications to NeoDB
+    assert TimelineEvent.objects.filter(
+        identity=identity, type="rsvp", dismissed=False
+    ).exists()
+    assert row.state == PostInteractionStates.fanned_out

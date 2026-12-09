@@ -86,6 +86,31 @@
           </p>
         {% endif %}
         {% include "_event_attendees.html" %}
+        {% if invited %}
+          <section class="event-attendees event-invited">
+            <h6>
+              {% trans "Invited" %} <small>{{ invited.count }}</small>
+            </h6>
+            {% if invited.identities %}
+              <ul>
+                {% for identity in invited.identities %}
+                  <li>
+                    <a href="{{ identity.url }}"
+                       class="nickname"
+                       title="@{{ identity.full_handle }}">
+                      <img class="avatar"
+                           src="{{ identity.avatar|relative_uri }}"
+                           alt=""
+                           width="24"
+                           height="24">
+                      {{ identity.display_name }}
+                    </a>
+                  </li>
+                {% endfor %}
+              </ul>
+            {% endif %}
+          </section>
+        {% endif %}
         <footer>
           <span class="action inline">
             {% if event.latest_post %}

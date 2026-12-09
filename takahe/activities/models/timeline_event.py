@@ -5,7 +5,7 @@ from api.models.push import PushType
 from api.streaming_events import publish, streaming_enabled
 from core.ld import format_ld_date
 from stator.exceptions import TryAgainLater
-from users.models import Bookmark, Identity
+from users.models import Block, Bookmark, Identity
 
 
 class TimelineEvent(models.Model):
@@ -305,6 +305,115 @@ class TimelineEvent(models.Model):
                         f"user:{identity.pk}",
                         {"kind": "delete", "id": str(interaction.pk)},
                     )
+
+    @classmethod
+    def sync_rsvp(cls, interaction, active: bool) -> None:
+        """
+        Keeps one notification for the organizer of a local event about each
+        one going or maybe to it: made, or changed in place for a change
+        between the two, so that changes back and forth do not add more; and
+        deleted for not going and for an answer taken back. No push
+        notification is sent, as Mastodon clients do not know the type.
+        """
+        post = interaction.post
+        answerer = interaction.identity
+        if not post.local or answerer.pk == post.author_id:
+            return
+        events = cls.objects.filter(
+            identity_id=post.author_id,
+            type=cls.Types.rsvp,
+            subject_post_id=post.pk,
+            subject_identity_id=answerer.pk,
+        )
+        wanted = (
+            active
+            and interaction.value in ("going", "maybe")
+            and post.type == "Event"
+            and post.state not in ("deleted", "deleted_fanned_out")
+            and not answerer.deleted
+            # not from one the organizer blocks or mutes
+            and not Block.objects.active()
+            .filter(source_id=post.author_id, target_id=answerer.pk)
+            .exists()
+        )
+        if not wanted:
+            events.delete()
+            return
+        event = events.first()
+        if event is None:
+            cls.objects.create(
+                identity_id=post.author_id,
+                type=cls.Types.rsvp,
+                subject_post_id=post.pk,
+                subject_identity_id=answerer.pk,
+                subject_post_interaction=interaction,
+                published=interaction.published,
+            )
+        elif event.subject_post_interaction_id != interaction.pk:
+            event.subject_post_interaction = interaction
+            event.save(update_fields=["subject_post_interaction"])
+
+    @classmethod
+    def add_event_updated(cls, post, changes: list[str]) -> int:
+        """
+        Tells the members here going or maybe to an event of a peer what
+        changed of it, one notification for each change; not those whose
+        Join was declined, who block or mute the organizer, whom it blocks,
+        or who no longer see the post. Returns how many were told.
+        """
+        from activities.models.post_interaction import PostInteraction
+
+        if not changes or post.local:
+            return 0
+        rows = PostInteraction.objects.filter(
+            post=post,
+            type=PostInteraction.Types.rsvp,
+            state__in=["new", "fanned_out"],
+            value__in=["going", "maybe"],
+            identity__local=True,
+            identity__deleted__isnull=True,
+        ).values_list("identity_id", "metadata")
+        ids = {
+            identity_id
+            for identity_id, metadata in rows
+            if not (
+                isinstance(metadata, dict) and metadata.get("approval") == "rejected"
+            )
+        }
+        if not ids:
+            return 0
+        author_id = post.author_id
+        for source_id, target_id in (
+            Block.objects.active()
+            .filter(
+                models.Q(source_id__in=ids, target_id=author_id)
+                | models.Q(source_id=author_id, target_id__in=ids, mute=False)
+            )
+            .values_list("source_id", "target_id")
+        ):
+            ids.discard(source_id if source_id != author_id else target_id)
+        mentioned = set(post.mentions.values_list("pk", flat=True))
+        if post.visibility == post.Visibilities.mentioned:
+            ids &= mentioned
+        elif post.visibility == post.Visibilities.followers and ids:
+            ids &= mentioned | set(
+                post.author.inbound_follows.active()
+                .filter(source_id__in=ids)
+                .values_list("source_id", flat=True)
+            )
+        cls.objects.bulk_create(
+            [
+                cls(
+                    identity_id=identity_id,
+                    type=cls.Types.event_updated,
+                    subject_post=post,
+                    subject_identity_id=author_id,
+                    metadata={"changes": list(changes)},
+                )
+                for identity_id in sorted(ids)
+            ]
+        )
+        return len(ids)
 
     @classmethod
     def delete_follow(cls, target, source):

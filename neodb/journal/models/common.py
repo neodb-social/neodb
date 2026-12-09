@@ -1523,6 +1523,26 @@ def prefetch_latest_posts(pieces: Sequence["Piece"]) -> None:
         piece.__dict__["latest_post"] = posts_by_id.get(post_id) if post_id else None
 
 
+def pieces_by_post_id(post_ids: list[int]) -> dict[int, "Piece"]:
+    """The piece of each post as Piece.get_by_post_id gives it, the first
+    linked, for many posts in two queries."""
+    first: dict[int, int] = {}
+    for post_id, piece_id in (
+        PiecePost.objects.filter(post_id__in=post_ids)
+        .order_by("pk")
+        .values_list("post_id", "piece_id")
+    ):
+        first.setdefault(post_id, piece_id)
+    if not first:
+        return {}
+    pieces = {p.pk: p for p in Piece.objects.filter(pk__in=set(first.values()))}
+    return {
+        post_id: pieces[piece_id]
+        for post_id, piece_id in first.items()
+        if piece_id in pieces
+    }
+
+
 def pick_post_piece(pieces: list["Piece"]) -> "Piece | None":
     """The piece a post stands for when several are linked to it: a mark post
     also carries the mark's comment and rating, a BookWyrm review post its

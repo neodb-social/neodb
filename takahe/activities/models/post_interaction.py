@@ -237,6 +237,7 @@ class PostInteractionStates(StateGraph):
                 return None
             active = row.state == cls.new
             row.fan_out_rsvp(active)
+            row.notify_organizer(active)
             row.transition_perform(cls.fanned_out if active else cls.undone_fanned_out)
         return None
 
@@ -603,6 +604,16 @@ class PostInteraction(StatorModel):
             },
             "to": [self.identity.actor_uri],
         }
+
+    def notify_organizer(self, active: bool) -> None:
+        """Keeps the organizer's notification of this answer in line with it.
+        A failure is logged and dropped: raised, it would hold the answer
+        back and be tried again without end."""
+        try:
+            with transaction.atomic():
+                TimelineEvent.sync_rsvp(self, active)
+        except Exception:
+            logger.exception("Unable to notify the organizer of answer %s", self.pk)
 
     def fan_out_rsvp(self, active: bool) -> None:
         """Queues what this answer owes a peer, and saves it."""
@@ -1050,11 +1061,15 @@ class PostInteraction(StatorModel):
             return False
         visibility = post.visibility
         if visibility == Post.Visibilities.followers:
-            if not Follow.objects.filter(
-                source=identity,
-                target=post.author,
-                state__in=FollowStates.group_accepted(),
-            ).exists():
+            # the event reaches a follower, and one it mentions, as an invitee
+            if (
+                not Follow.objects.filter(
+                    source=identity,
+                    target=post.author,
+                    state__in=FollowStates.group_accepted(),
+                ).exists()
+                and not post.mentions.filter(pk=identity.pk).exists()
+            ):
                 return False
         elif visibility == Post.Visibilities.mentioned:
             if not post.mentions.filter(pk=identity.pk).exists():
@@ -1222,6 +1237,7 @@ class PostInteraction(StatorModel):
                     FanOutStates.skipped,
                 )
                 row.transition_perform(PostInteractionStates.undone_fanned_out)
+                row.notify_organizer(False)
 
     @classmethod
     def handle_rsvp_leave_ap(cls, data: dict) -> None:

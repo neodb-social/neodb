@@ -2,6 +2,7 @@
 way by Takahē and NeoDB (neodb/common/event_time.py links to this file)."""
 
 import datetime
+import json
 import re
 from dataclasses import dataclass
 from functools import lru_cache
@@ -204,6 +205,91 @@ def rsvp_dialect(obj: dict[str, Any]) -> str | None:
 def needs_approval(obj: dict[str, Any]) -> bool:
     """Whether the organizer accepts or declines each Join."""
     return join_mode(obj) in ("restricted", "invite")
+
+
+def online_link(obj: dict[str, Any]) -> str | None:
+    """The online link of an event: the url of a VirtualLocation, else the
+    Link that Mobilizon and NeoDB name Website; None without one."""
+    locations = obj.get("location")
+    links = [
+        loc.get("url")
+        for loc in (locations if isinstance(locations, list) else [locations])
+        if isinstance(loc, dict) and loc.get("type") == "VirtualLocation"
+    ]
+    attachments = obj.get("attachment")
+    links += [
+        a.get("href") or a.get("url")
+        for a in (attachments if isinstance(attachments, list) else [attachments])
+        if isinstance(a, dict)
+        and a.get("type") == "Link"
+        and a.get("name") == "Website"
+    ]
+    for link in links:
+        link = first_str(link)
+        if link and link.startswith(("https://", "http://")):
+            return link
+    return None
+
+
+# how many places of an event are compared
+_COMPARED_PLACES = 5
+
+
+def _places(obj: dict[str, Any]) -> list[str]:
+    """What tells the places of an event apart: the id or url, the name and
+    the address of each, as JSON text."""
+    locations = obj.get("location")
+    places = []
+    for loc in (locations if isinstance(locations, list) else [locations])[
+        :_COMPARED_PLACES
+    ]:
+        if isinstance(loc, str):
+            places.append(json.dumps([loc]))
+        elif isinstance(loc, dict) and loc.get("type") != "VirtualLocation":
+            ref = first_str(loc.get("id")) or first_str(loc.get("url")) or ""
+            places.append(
+                json.dumps(
+                    [ref, loc.get("name"), loc.get("address")],
+                    sort_keys=True,
+                    default=str,
+                )
+            )
+    return places
+
+
+def _times(obj: dict[str, Any]) -> tuple[Any, ...] | None:
+    times = read_event_times(obj)
+    if times is None:
+        return None
+    return (
+        times.start,
+        times.end if times.end_shown or times.all_day else None,
+        times.all_day,
+    )
+
+
+# what event_changes tells, in the order it tells it
+EVENT_CHANGES = ("cancelled", "uncancelled", "time", "place", "online")
+
+
+def event_changes(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
+    """What changed between two versions of an AS Event that those going to
+    it need to know: "cancelled" or "uncancelled", "time" (start, shown end
+    or all day), "place" (id, url, name or address of a place) and "online"
+    (the online link). Times compare as instants, so another offset of the
+    same time is no change; a change of the text alone gives none."""
+    changes = []
+    was = ap_event_status(old) == "EventCancelled"
+    now = ap_event_status(new) == "EventCancelled"
+    if was != now:
+        changes.append("cancelled" if now else "uncancelled")
+    if _times(old) != _times(new):
+        changes.append("time")
+    if _places(old) != _places(new):
+        changes.append("place")
+    if online_link(old) != online_link(new):
+        changes.append("online")
+    return changes
 
 
 def takes_attendees(obj: dict[str, Any], now: datetime.datetime) -> bool:

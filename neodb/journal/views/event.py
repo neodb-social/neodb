@@ -75,6 +75,9 @@ def _initial(request: AuthedHttpRequest, event: Event | None) -> dict[str, Any]:
         "language": post_language_initial(user, event),
         "share_to_mastodon": False,
         "rsvp_enabled": event.rsvp_enabled,
+        "invitees": " ".join(
+            f"@{i.handle}" for i in event.invitees.order_by("username", "domain_name")
+        ),
         "_place": event.shown_place,
     }
     return initial
@@ -93,13 +96,15 @@ def event_edit(
     initial = _initial(request, event)
     place = initial.pop("_place")
     if request.method == "GET":
-        form = EventForm(initial=initial)
+        form = EventForm(initial=initial, owner=request.user.identity)
         return render(
             request,
             "event_edit.html",
             {"form": form, "event": event, "place": place},
         )
-    form = EventForm(request.POST, request.FILES, initial=initial)
+    form = EventForm(
+        request.POST, request.FILES, initial=initial, owner=request.user.identity
+    )
     if not form.is_valid():
         return render(
             request,
@@ -139,6 +144,7 @@ def event_edit(
             event=event,
             share_to_mastodon=data["share_to_mastodon"],
             rsvp_enabled=data["rsvp_enabled"],
+            invitees=data.get("invitees"),
         )
     except ValidationError as e:
         form.add_error(None, e)
@@ -170,13 +176,15 @@ def event_retrieve(request: HttpRequest, event_uuid: str) -> HttpResponse:
         if getattr(request, "timezone_active", False)
         else None
     )
+    identity = viewer.identity if viewer else None
     return render(
         request,
         "event.html",
         {
             "event": event,
             "when": event.when_text(zone),
-            "attendees": event.attendees(viewer.identity if viewer else None),
+            "attendees": event.attendees(identity),
+            "invited": event.invited(identity),
         },
     )
 

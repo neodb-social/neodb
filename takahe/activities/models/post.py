@@ -14,7 +14,7 @@ from urllib.parse import quote, urlparse
 import httpx
 import urlman
 from api.streaming_events import publish_post
-from core.event_time import event_over_at
+from core.event_time import event_changes, event_over_at
 from core.exceptions import ActivityPubFormatError, ActorMismatchError
 from core.html import ContentRenderer, FediverseHtmlParser
 from core.json import json_from_response
@@ -2143,6 +2143,15 @@ class Post(StatorModel):
             stored = post.edited or post.published
             if incoming and stored and incoming < stored:
                 return post
+        # an event as stored before the update, to tell those going what changed
+        old_event = (
+            post.type_data.get("object")
+            if update
+            and not created
+            and post.type == cls.Types.event
+            and isinstance(post.type_data, dict)
+            else None
+        )
         if update or created:
             post.type = data["type"]
             url, _ = get_ap_link(data.get("url"), preferred_media_type="text/html")
@@ -2356,6 +2365,8 @@ class Post(StatorModel):
 
             if post.type in cls.CONVERTED_TYPES:
                 post._sync_converted_preview_card(data)
+            if isinstance(old_event, dict) and post.type == cls.Types.event:
+                post._notify_event_changed(old_event, data)
 
             # Assign to conversation if this is a direct message
             if post.visibility == Post.Visibilities.mentioned:
@@ -2709,6 +2720,20 @@ class Post(StatorModel):
                 False,
                 self.type_data["object"] if self.type_data else {},
             )
+
+    def _notify_event_changed(self, old: dict, new: dict) -> None:
+        """Tells the members here going to a peer's event what an update
+        changed of its time, place, link or status. A failure is logged and
+        dropped, never raised into the inbox."""
+        from activities.models.timeline_event import TimelineEvent
+
+        try:
+            changes = event_changes(old, new)
+            if changes:
+                with transaction.atomic():
+                    TimelineEvent.add_event_updated(self, changes)
+        except Exception:
+            logger.exception("Unable to tell what changed of event %s", self.pk)
 
     def is_over_event(self, now: datetime.datetime | None = None) -> bool:
         """False for an Event that is not over, as NeoDB reads it (see

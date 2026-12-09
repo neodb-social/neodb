@@ -1654,7 +1654,10 @@ class Post(models.Model):
         post_type: str = "Note",
         mentions: Iterable[Identity] | None = None,
         content_is_html: bool = False,
+        extra_mentions: Iterable[Identity] | None = None,
     ) -> "Post":
+        """``extra_mentions`` are mentioned besides those in the content, as
+        the invitees of an event; ``mentions`` replaces both."""
         with transaction.atomic():
             if mentions is not None:
                 # Exactly the chosen recipients: an @handle typed in a message
@@ -1662,6 +1665,7 @@ class Post(models.Model):
                 mentioned = {m for m in mentions if m.pk != author.pk}
             else:
                 mentioned = cls.mentions_from_content(content, author)
+                mentioned |= {m for m in extra_mentions or [] if m.pk != author.pk}
                 if reply_to:
                     mentioned.add(reply_to.author)
             # Maintain local-only for replies
@@ -1756,6 +1760,7 @@ class Post(models.Model):
         language: str | None = None,
         post_type: str | None = None,
         content_is_html: bool = False,
+        extra_mentions: Iterable[Identity] | None = None,
     ):
         with transaction.atomic(using="takahe"):
             # a narrowing committed since this post was loaded must survive
@@ -1789,6 +1794,7 @@ class Post(models.Model):
             # not appear in the text, and the edit must still reach them
             if self.visibility != self.Visibilities.mentioned:
                 mentioned = self.mentions_from_content(content, self.author)
+                mentioned |= {m for m in extra_mentions or [] if m.pk != self.author_id}
                 # create_local names the parent's author on every reply
                 reply_to = self.in_reply_to_post()
                 if reply_to:
@@ -1992,6 +1998,14 @@ class Post(models.Model):
                     details["community"] = f"{name}@{community_host}"
                     details["community_url"] = community_url
         return details or None
+
+    @property
+    def event_name(self) -> str:
+        """The name of the event of an Event post, as plain text."""
+        if self.type != self.Types.event or not isinstance(self.type_data, dict):
+            return ""
+        obj = self.type_data.get("object")
+        return _as_text(obj.get("name"))[:500] if isinstance(obj, dict) else ""
 
     @property
     def converted_text(self) -> str:

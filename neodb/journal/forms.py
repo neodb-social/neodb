@@ -3,15 +3,20 @@ from django.utils import timezone
 from django.utils.datastructures import MultiValueDict
 from django.utils.dateparse import parse_datetime
 from django.utils.translation import gettext_lazy as _
+from django.utils.translation import ngettext
 
 from typing import Any
+
+import re
 
 from catalog.models import Item, Place
 from common.forms import PreviewImageInput
 from common.models.lang import LOCALE_CHOICES
-from users.models import User
+from takahe.utils import Takahe
+from users.models import APIdentity, User
 
 from .models import *
+from .models.event import INVITEE_LIMIT
 
 
 COMMENT_TIPS = _(
@@ -236,6 +241,9 @@ def _time_zone_choices() -> list[tuple[str, str]]:
     return [(z, z) for z in sorted(time_zone_names())]
 
 
+_HANDLE = re.compile(r"@?[\w.-]+(@[\w.-]+\.[A-Za-z0-9-]+)?")
+
+
 class EventForm(forms.Form):
     """An event, with its times entered as dates and clock times in the zone
     of the organizer."""
@@ -311,12 +319,60 @@ class EventForm(forms.Form):
         initial=True,
         required=False,
     )
+    invitees = forms.CharField(
+        label=_("Invite people"),
+        required=False,
+        max_length=5000,
+        widget=forms.Textarea(
+            attrs={"rows": 2, "placeholder": "@name @name@example.org"}
+        ),
+        help_text=_(
+            "The event is sent to them and they are notified, unless the event is private"
+        ),
+    )
     share_to_mastodon = forms.BooleanField(
         label=_("Crosspost"),
         help_text=_("Crosspost to your connected social networks"),
         initial=False,
         required=False,
     )
+
+    def __init__(self, *args: Any, owner: APIdentity | None = None, **kwargs: Any):
+        super().__init__(*args, **kwargs)
+        self.owner = owner
+
+    def clean_invitees(self) -> list[APIdentity] | None:
+        """The people a handle names, @name here or @name@host elsewhere, as
+        a mention names them; None when the form has no such field."""
+        if "invitees" not in self.data or self.owner is None:
+            return None
+        handles: list[str] = []
+        for handle in re.split(r"[\s,;]+", self.cleaned_data.get("invitees") or ""):
+            handle = handle.strip()
+            if not handle:
+                continue
+            if not _HANDLE.fullmatch(handle):
+                raise forms.ValidationError(
+                    _("Not a handle: %(handle)s"), params={"handle": handle}
+                )
+            if handle.lower() not in (h.lower() for h in handles):
+                handles.append(handle)
+        if len(handles) > INVITEE_LIMIT:
+            raise forms.ValidationError(
+                ngettext(
+                    "You can invite at most %(limit)d person.",
+                    "You can invite at most %(limit)d people.",
+                    INVITEE_LIMIT,
+                ),
+                params={"limit": INVITEE_LIMIT},
+            )
+        identities, unknown = Takahe.resolve_handles(handles, self.owner.pk)
+        if unknown:
+            raise forms.ValidationError(
+                _("No one found for %(handles)s"),
+                params={"handles": ", ".join(unknown)},
+            )
+        return [Takahe.get_or_create_remote_apidentity(i) for i in identities]
 
     def clean_related_item(self) -> Item | None:
         value = self.cleaned_data.get("related_item", "").strip()

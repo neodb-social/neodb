@@ -163,6 +163,39 @@ class Takahe:
         ).first()
 
     @staticmethod
+    def resolve_handles(
+        handles: Iterable[str], author_pk: int
+    ) -> tuple[list[Identity], list[str]]:
+        """The identities that handles name, as the post composer reads a
+        mention: ``name`` here, ``name@host`` here or elsewhere, a remote one
+        looked up by WebFinger when unknown; and the handles that name no
+        one. Deleted identities name no one."""
+        author = Identity.objects.get(pk=author_pk)
+        found: list[Identity] = []
+        unknown: list[str] = []
+        for handle in handles:
+            name = handle.strip().lstrip("@").lower()
+            username, _, domain = name.partition("@")
+            local = (
+                not domain or Domain.objects.filter(domain=domain, local=True).exists()
+            )
+            try:
+                identity = Identity.by_username_and_domain(
+                    username=username,
+                    domain=domain or author.domain_id,
+                    fetch=not local,
+                    local=local,
+                )
+            except Exception as e:
+                logger.info(f"unable to resolve {handle}: {e}")
+                identity = None
+            if identity is None or identity.deleted:
+                unknown.append(handle)
+            elif identity not in found:
+                found.append(identity)
+        return found, unknown
+
+    @staticmethod
     def request_delete_identity(identity_pk: int):
         i = Identity.objects.filter(pk=identity_pk).first()
         if i:
@@ -847,9 +880,12 @@ class Takahe:
         post_type: str | None = None,
         mentions: Iterable[Identity] | None = None,
         content_is_html: bool = False,
+        extra_mentions: Iterable[Identity] | None = None,
     ) -> Post | None:
         """``content`` is plain text and gets escaped unless ``content_is_html``
-        is set; ``prepend_content`` and ``append_content`` are raw HTML."""
+        is set; ``prepend_content`` and ``append_content`` are raw HTML.
+        ``extra_mentions`` are mentioned besides those in the content, on a
+        new post and on each edit."""
         identity = Identity.objects.get(pk=author_pk)
         post = (
             Post.objects.filter(author=identity, pk=post_pk).first()
@@ -877,6 +913,7 @@ class Takahe:
                 language=language,
                 post_type=post_type,
                 content_is_html=content_is_html,
+                extra_mentions=extra_mentions,
             )
         else:
             post = Post.create_local(
@@ -898,6 +935,7 @@ class Takahe:
                 post_type=post_type or "Note",
                 mentions=mentions,
                 content_is_html=content_is_html,
+                extra_mentions=extra_mentions,
             )
             TimelineEvent.objects.get_or_create(
                 identity=identity,
@@ -1324,6 +1362,98 @@ class Takahe:
         return summaries
 
     @staticmethod
+    def attendees_here(post: Post) -> list[int]:
+        """Members here going or maybe to an event post who are told about
+        it: not those whose Join the organizer declined, nor those who block
+        or mute the organizer or whom it blocks, nor those who can no longer
+        see the post."""
+        rows = PostInteraction.objects.filter(
+            post=post,
+            type="rsvp",
+            state__in=Takahe._LIVE_INTERACTION,
+            value__in=["going", "maybe"],
+            identity__local=True,
+            identity__deleted__isnull=True,
+        ).values_list("identity_id", "metadata")
+        # a filter on a JSON key would also drop the rows without metadata
+        ids = {
+            identity_id
+            for identity_id, metadata in rows
+            if not (
+                isinstance(metadata, dict) and metadata.get("approval") == "rejected"
+            )
+        }
+        if not ids:
+            return []
+        author_id = post.author_id
+        blocked = Block.objects.filter(
+            Q(source_id__in=ids, target_id=author_id)
+            | Q(source_id=author_id, target_id__in=ids, mute=False),
+            state__in=["new", "sent", "awaiting_expiry"],
+        ).values_list("source_id", "target_id")
+        for source_id, target_id in blocked:
+            ids.discard(source_id if source_id != author_id else target_id)
+        if post.visibility == Post.Visibilities.mentioned:
+            ids &= set(post.mentions.values_list("pk", flat=True))
+        elif post.visibility == Post.Visibilities.followers and ids:
+            ids &= set(post.mentions.values_list("pk", flat=True)) | set(
+                Follow.objects.filter(
+                    source_id__in=ids, target_id=author_id, state="accepted"
+                ).values_list("source_id", flat=True)
+            )
+        return sorted(ids)
+
+    @staticmethod
+    def notify_event_updated(post_pk: int, changes: list[str]) -> int:
+        """Tells the members here going or maybe to an event post what
+        changed of it, one notification for each change. Returns how many
+        were told."""
+        post = (
+            Post.objects.filter(pk=post_pk, type="Event")
+            .exclude(state__in=["deleted", "deleted_fanned_out"])
+            .first()
+        )
+        if post is None or not changes:
+            return 0
+        ids = Takahe.attendees_here(post)
+        TimelineEvent.objects.bulk_create(
+            [
+                TimelineEvent(
+                    identity_id=identity_id,
+                    type=TimelineEvent.Types.event_updated,
+                    subject_post=post,
+                    subject_identity_id=post.author_id,
+                    metadata={"changes": list(changes)},
+                )
+                for identity_id in ids
+            ]
+        )
+        return len(ids)
+
+    EVENT_NOTIFICATION_TYPES = ["rsvp", "event_updated", "event_reminder"]
+
+    @staticmethod
+    def clear_event_notifications(identity_pk: int) -> None:
+        """Deletes the event notifications of a member who leaves, and those
+        that tell others about its answers; takahe deletes the rest of its
+        notifications when it deletes the identity."""
+        TimelineEvent.objects.filter(
+            Q(identity_id=identity_pk)
+            | Q(subject_identity_id=identity_pk, type="rsvp"),
+            type__in=Takahe.EVENT_NOTIFICATION_TYPES,
+        ).delete()
+
+    @staticmethod
+    def remove_mentioned_events(post_pk: int, identity_pks: Iterable[int]) -> None:
+        """Takes the mention of a post off the notifications of those it no
+        longer mentions, as an invitee taken off an event."""
+        TimelineEvent.objects.filter(
+            subject_post_id=post_pk,
+            type=TimelineEvent.Types.mentioned,
+            identity_id__in=list(identity_pks),
+        ).delete()
+
+    @staticmethod
     def prefetch_rsvp(posts: Iterable[Post], identity_pk: int | None) -> None:
         """Batch-set rsvp_summary on the event posts among ``posts``."""
         events = [p for p in posts if p.type == "Event"]
@@ -1688,6 +1818,8 @@ class Takahe:
             )
             .filter(identity=identity_id)
             .filter(type__in=types)
+            # gone with its post, which is deleted a day after its Delete
+            .exclude(subject_post__state__in=["deleted", "deleted_fanned_out"])
             .order_by("-created")
         )
         if excl_self:

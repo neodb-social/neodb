@@ -39,6 +39,7 @@ from catalog.sites.fedi import FediverseInstance
 from catalog.sites.osm import OpenStreetMap
 from catalog.models.utils import piece_cover_path
 from common.event_time import (
+    event_changes,
     first_str,
     parse_time,
     read_event_times,
@@ -51,6 +52,7 @@ from common.utils import (
     get_file_absolute_url,
     json_ld_dumps,
 )
+from takahe.models import Identity as TakaheIdentity
 from takahe.models import ap_event_status
 from takahe.utils import Takahe
 from users.models import APIdentity
@@ -354,6 +356,8 @@ class Event(Piece):
     index_when_save = True
     webhook_event = "event"
     _rsvp_summary: dict[str, Any] | None = None
+    # the invitees of an event being saved, for its post; None keeps them
+    _invitees_when_save: list[APIdentity] | None = None
 
     owner = models.ForeignKey(APIdentity, on_delete=models.PROTECT)
     visibility = models.PositiveSmallIntegerField(
@@ -700,9 +704,13 @@ class Event(Piece):
         share_to_mastodon: bool = False,
         application_id: int | None = None,
         rsvp_enabled: bool | None = None,
+        invitees: list[APIdentity] | None = None,
     ) -> "Event":
         """Create or change an event of a local organizer, and its post.
-        ``rsvp_enabled`` None keeps what the event has, on for a new one.
+        ``rsvp_enabled`` None keeps what the event has, on for a new one;
+        ``invitees`` None keeps those invited. An invitee who blocks the
+        organizer, or whom the organizer blocks, is left out without a word;
+        only the first INVITEE_LIMIT are kept.
 
         Raises ValidationError for a missing title or start, an end not after
         the start, an unknown zone, a place given as the related item, or an
@@ -713,10 +721,16 @@ class Event(Piece):
         )
         if status not in EventStatus.values:
             raise ValidationError(gettext_lazy("Unknown status."))
+        before: dict[str, Any] | None = None
+        invited_before: set[int] = set()
         if event is None:
             event = cls(owner=owner)
         else:
             event.sequence += 1
+            before = event.ap_object
+            invited_before = set(event.invitees.values_list("pk", flat=True))
+        if invitees is not None:
+            event._invitees_when_save = event._invitable(owner, invitees)
         event.title = title.strip()[:500]
         event.body = sanitize_md_images(body or "")
         event.start_time = start_time.astimezone(UTC)
@@ -739,9 +753,43 @@ class Event(Piece):
         event.crosspost_when_save = share_to_mastodon
         event.application_id_when_save = application_id
         event.save()
+        if event._invitees_when_save is not None:
+            event.invitees.set(event._invitees_when_save)
+            event._invitees_when_save = None
         event._delete_cover_file(old_cover)
         link_attachments_to_piece(event, event.body)
+        event._after_change(before, invited_before)
         return event
+
+    @staticmethod
+    def _invitable(owner: APIdentity, invitees: list[APIdentity]) -> list[APIdentity]:
+        rejecting = set(Takahe.get_rejecting_ids(owner.pk))
+        kept: list[APIdentity] = []
+        for identity in invitees:
+            if (
+                identity.pk == owner.pk
+                or identity.pk in rejecting
+                or identity.deleted
+                or any(i.pk == identity.pk for i in kept)
+            ):
+                continue
+            kept.append(identity)
+        return kept[:INVITEE_LIMIT]
+
+    def _after_change(
+        self, before: dict[str, Any] | None, invited_before: set[int]
+    ) -> None:
+        """Tell those going what changed, and take the invitation of one no
+        longer invited off their notifications."""
+        post_id = self.latest_post_id
+        if not post_id or before is None:
+            return
+        removed = invited_before - set(self.invitees.values_list("pk", flat=True))
+        if removed:
+            Takahe.remove_mentioned_events(post_id, removed)
+        changes = event_changes(before, self.ap_object)
+        if changes:
+            Takahe.notify_event_updated(post_id, changes)
 
     def _replace_cover(self, cover: File | None) -> str | None:
         """Set a new cover, or none; the name of the old file, to delete
@@ -779,11 +827,13 @@ class Event(Piece):
         """Cancel the event: it keeps its data, and peers get an Update."""
         if self.is_cancelled:
             return
+        before = self.ap_object
         self.status = EventStatus.CANCELLED
         self.sequence += 1
         self.edited_time = dj_timezone.now()
         self.crosspost_when_save = share_to_mastodon
         self.save()
+        self._after_change(before, set())
 
     def where_text(self) -> str:
         parts = [p for p in (self.venue_name, self.venue_address) if p]
@@ -1015,7 +1065,60 @@ class Event(Piece):
             "summary": None,
             "sensitive": False,
             "language": self.language or "",
+            "extra_mentions": self.mentioned_invitees(),
         }
+
+    def mentioned_invitees(self) -> list["TakaheIdentity"]:
+        """The invitees that the post mentions, so that it reaches them: none
+        while the event is private, as mentions would make its post a direct
+        message; not those who block the organizer or whom it blocks."""
+        if self.visibility not in (0, 1):
+            return []
+        if self._invitees_when_save is not None:
+            pks = [i.pk for i in self._invitees_when_save]
+        elif self.pk:
+            pks = list(self.invitees.values_list("pk", flat=True))
+        else:
+            pks = []
+        if not pks:
+            return []
+        rejecting = Takahe.get_rejecting_ids(self.owner_id)
+        return list(
+            TakaheIdentity.objects.filter(pk__in=pks, deleted__isnull=True).exclude(
+                pk__in=rejecting
+            )
+        )
+
+    def is_visible_to_identity(self, viewer: APIdentity | None) -> bool:
+        """As for any piece; and a followers-only event of a member here is
+        seen by those it invites, as its post reaches them."""
+        if super().is_visible_to_identity(viewer):
+            return True
+        owner = self.owner
+        return bool(
+            viewer is not None
+            and self.pk
+            and self.local
+            and self.visibility == 1
+            and owner.is_active
+            and not owner.restricted
+            and self.invitees.filter(pk=viewer.pk).exists()
+            and not viewer.is_rejecting(owner)
+        )
+
+    def invited(self, viewer: APIdentity | None) -> dict[str, Any] | None:
+        """How many are invited, for a signed-in viewer, and who, for the
+        organizer only; None when no one is."""
+        if viewer is None or not self.local or not self.pk:
+            return None
+        if viewer.pk != self.owner_id:
+            count = self.invitees.count()
+            return {"count": count, "identities": []} if count else None
+        identities = list(self.invitees.order_by("username", "domain_name"))
+        if not identities:
+            return None
+        Takahe.prefetch_takahe_identities(identities)
+        return {"count": len(identities), "identities": identities}
 
     def to_crosspost_params(self) -> dict[str, Any]:
         # ##obj## is the title, a link on Bluesky; the URL follows it on
