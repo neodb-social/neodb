@@ -1,0 +1,135 @@
+{% load static %}
+{% load i18n %}
+{% load mastodon %}
+{% load duration %}
+{% get_current_language as LANGUAGE_CODE %}
+<!DOCTYPE html>
+<html lang="{{ LANGUAGE_CODE }}" class="content-page event-page">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta property="og:title" content="{{ event.title }}">
+    <meta name="description"
+          property="og:description"
+          content="{{ event.brief_description }}">
+    <meta property="og:url" content="{{ event.absolute_url }}">
+    <meta property="og:site_name" content="{{ site_name }}">
+    <meta property="og:image" content="{{ event.display_cover_image_url }}">
+    <link rel="canonical" href="{{ event.absolute_url }}">
+    {% if event.latest_post %}
+      <link rel="alternate"
+            type="application/activity+json"
+            href="{{ event.latest_post.object_uri }}">
+    {% endif %}
+    {% if not event.owner.anonymous_viewable %}<meta name="robots" content="noindex">{% endif %}
+    <title>{{ site_name }} | {{ event.title }}</title>
+    {% include "common_libs.html" %}
+  </head>
+  <body>
+    {% include "_header.html" %}
+    <main class="container">
+      <article class="event-detail">
+        <header>
+          <h3>
+            {{ event.title }}
+            {% if event.status != "confirmed" %}<small class="event-status event-status-{{ event.status }}">{{ event.status_label }}</small>{% endif %}
+            {% if is_over and not event.is_cancelled %}
+              <small class="event-status">{% trans "Past" %}</small>
+            {% endif %}
+          </h3>
+          <div>
+            <a href="{{ event.owner.url }}" class="nickname">
+              <img class="avatar"
+                   src="{{ event.owner.avatar|relative_uri }}"
+                   alt=""
+                   width="24"
+                   height="24">
+              {{ event.owner.display_name }}
+            </a>
+            <small>{% trans "organizer" %}</small>
+          </div>
+        </header>
+        {% if event.cover_image_url %}
+          <img class="event-cover"
+               src="{{ event.display_cover_image_url }}"
+               alt="{{ event.title }}">
+        {% endif %}
+        <p class="event-when">
+          <i class="fa-regular fa-calendar" title="{% trans "Time" %}"></i>
+          <time datetime="{{ event.start_time|date:'c' }}">{{ when }}</time>
+          {% if event_when %}
+            <br>
+            <small>{% blocktrans %}Local time of the event: {{ event_when }}{% endblocktrans %}</small>
+          {% endif %}
+        </p>
+        {% with place=event.shown_place %}
+          {% if place %}
+            <p class="event-where">
+              <i class="fa-solid fa-location-dot" title="{% trans "Location" %}"></i>
+              <a href="{{ place.url }}">{{ place.display_title }}</a>
+              {% if place.display_address %}<small>{{ place.display_address }}</small>{% endif %}
+            </p>
+          {% elif event.location_name or event.address %}
+            <p class="event-where">
+              <i class="fa-solid fa-location-dot" title="{% trans "Location" %}"></i>
+              {{ event.location_name }}
+              {% if event.address %}<small>{{ event.address }}</small>{% endif %}
+            </p>
+          {% endif %}
+        {% endwith %}
+        {% if event.online_url %}
+          <p class="event-where">
+            <i class="fa-solid fa-video" title="{% trans "Location" %}"></i>
+            <a href="{{ event.online_url }}"
+               target="_blank"
+               rel="nofollow noopener noreferrer">{% trans "Online" %}</a>
+          </p>
+        {% endif %}
+        {% if request.user.is_authenticated or event.owner.anonymous_viewable %}
+          <div class="markdown-content">{{ event.html_content|safe }}</div>
+        {% else %}
+          <p class="empty">{% trans "The author has set it to be viewable only by logged-in users." %}</p>
+        {% endif %}
+        {% with item=event.shown_related_item %}
+          {% if item %}
+            <article class="item-embed">{% include "_item_card.html" with item=item allow_embed=1 %}</article>
+          {% endif %}
+        {% endwith %}
+        {% if event.normalized_tags %}
+          <p>
+            {% for tag in event.normalized_tags %}<span class="tag-list"><span>{{ tag }}</span></span>{% endfor %}
+          </p>
+        {% endif %}
+        <footer>
+          <span class="action inline">
+            {% if event.latest_post %}
+              {% include "action_reply_piece.html" with post=event.latest_post piece=event %}
+              {% include "action_like_post.html" with post=event.latest_post %}
+              {% include "action_boost_post.html" with post=event.latest_post %}
+              {% include "action_open_post.html" with post=event.latest_post %}
+            {% endif %}
+          </span>
+          {% if request.user.is_authenticated and event.local and event.owner_id == request.user.identity.pk %}
+            <div class="event-owner-actions">
+              <a href="{{ event.edit_url }}" role="button" class="outline secondary">{% trans "Edit" %}</a>
+              {% if not event.is_cancelled %}
+                {% trans "Cancel this event? It stays visible, marked as cancelled." as cancel_prompt %}
+                <form method="post"
+                      action="{{ event.cancel_url }}"
+                      _="on submit if not confirm('{{ cancel_prompt|escapejs }}') halt the event">
+                  {% csrf_token %}
+                  <button type="submit" class="outline secondary">{% trans "Cancel event" %}</button>
+                </form>
+              {% endif %}
+              <a href="{{ event.delete_url }}?return_url={{ event.owner.url|urlencode }}"
+                 role="button"
+                 class="outline secondary">{% trans "Delete" %}</a>
+            </div>
+          {% endif %}
+        </footer>
+        {% if event.latest_post %}<div id="replies_{{ event.latest_post.pk }}"></div>{% endif %}
+      </article>
+    </main>
+    {% include "_footer.html" %}
+  </body>
+</html>

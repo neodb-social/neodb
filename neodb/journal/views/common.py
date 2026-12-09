@@ -30,6 +30,7 @@ from ..models import (
     Attachment,
     Checkin,
     Collection,
+    Event,
     Mark,
     Note,
     Piece,
@@ -310,8 +311,8 @@ def render_list(
 @require_http_methods(["GET", "POST"])
 def piece_delete(request, piece_uuid):
     piece = get_object_or_404(Piece, uid=get_uuid_or_404(piece_uuid))
-    if not isinstance(piece, (Article, Checkin, Collection, Note, Review)):
-        # the routes name these five; a shelf, mark or list member has its
+    if not isinstance(piece, (Article, Checkin, Collection, Event, Note, Review)):
+        # the routes name these six; a shelf, mark or list member has its
         # own removal path that keeps logs and siblings consistent
         raise Http404()
     return_url = get_safe_redirect_url(request.GET.get("return_url"))

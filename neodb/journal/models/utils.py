@@ -1,9 +1,10 @@
 import logging
 from auditlog.context import set_actor
 from django.db import transaction
+from django.db.models import Q
 from django.db.utils import IntegrityError
 
-from catalog.models import Item, VerifiedCreator
+from catalog.models import Item, Place, VerifiedCreator
 from common.models.misc import MISSING_COVER, is_missing_cover
 from journal.search import JournalIndex
 from takahe.models import Post
@@ -15,6 +16,7 @@ from .checkin import Checkin
 from .collection import Collection, CollectionMember, FeaturedCollection
 from .comment import Comment
 from .common import Content, Debris, Piece, narrow_posts
+from .event import Event
 from .itemlist import ListMember
 from .note import Note
 from .rating import Rating
@@ -36,7 +38,7 @@ def cleanup_deleted_post(post_pk: int) -> None:
     """
     for piece in Piece.objects.filter(posts__id=post_pk):
         if piece.local and (
-            piece.__class__ not in (Note, Article, Checkin)
+            piece.__class__ not in (Note, Article, Checkin, Event)
             or (isinstance(piece, Checkin) and piece.source_id)
         ):
             # Marks/Reviews/Comments, and the visits of marks and reviews,
@@ -220,6 +222,15 @@ def update_journal_for_merged_item(
     for c in Checkin.objects.filter(related_item=legacy_item):
         c.related_item = new_item
         c.save(update_fields=["related_item"])
+    for e in Event.objects.filter(
+        Q(place_id=legacy_item.pk) | Q(related_item_id=legacy_item.pk)
+    ):
+        if e.place_id == legacy_item.pk:
+            e.place = new_item if isinstance(new_item, Place) else None
+        if e.related_item_id == legacy_item.pk:
+            e.related_item = None if isinstance(new_item, Place) else new_item
+        # the post keeps the old link until the organizer edits the event
+        e.save(update_fields=["place", "related_item"], post_when_save=False)
 
 
 def journal_exists_for_item(item: Item) -> bool:

@@ -25,6 +25,7 @@ from .collection import (
     user_liked_collection_list,
 )
 from .common import generate_upload_path, piece_delete, upload_image
+from .event import event_cancel, event_edit, event_retrieve
 from .mark import (
     book_progress,
     comment,
@@ -97,6 +98,9 @@ from .wrapped import (
 __all__ = [
     "ArticleFeed",
     "article_edit",
+    "event_cancel",
+    "event_edit",
+    "event_retrieve",
     "article_retrieve",
     "article_translate",
     "user_article_list",

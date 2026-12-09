@@ -29,6 +29,8 @@ from .item import (
 )
 
 if TYPE_CHECKING:
+    from journal.models import Event
+
     from .exhibition import Exhibition
     from .performance import Performance, PerformanceProduction
 
@@ -183,6 +185,7 @@ class Place(Item):
     if TYPE_CHECKING:
         contained_places: models.QuerySet["Place"]
         exhibitions: models.QuerySet["Exhibition"]
+        journal_events: models.QuerySet["Event"]
         performances: models.QuerySet["Performance"]
         productions: models.QuerySet["PerformanceProduction"]
         within_id: int | None
@@ -333,6 +336,16 @@ class Place(Item):
                     if event._set_location_name(name):
                         Item.objects.filter(pk=event.pk).update(metadata=event.metadata)
                 events.update(venue=None)
+            # and the events of members keep the place as text
+            address = self.display_address
+            for event in self.journal_events.all():
+                event.place = None
+                event.location_name = event.location_name or name[:500]
+                event.address = event.address or address[:1000]
+                event.save(
+                    update_fields=["place", "location_name", "address"],
+                    post_when_save=False,
+                )
             return super().recast_to(model)
 
     def _event_querysets(self) -> "list[EventQuerySet]":

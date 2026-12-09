@@ -1,0 +1,513 @@
+"""An event a member organizes: a time, a place or a link, and a text.
+
+An event belongs to its organizer, unlike the shows and exhibitions of the
+catalog, which are shared records. Its post is the event itself, as the post
+of an article is the article.
+"""
+
+import logging
+import mimetypes
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from functools import cache
+from typing import Any
+from zoneinfo import ZoneInfo, available_timezones
+
+from django.core.exceptions import ValidationError
+from django.core.files.base import File
+from django.db import models
+from django.urls import reverse
+from django.utils import timezone as dj_timezone
+from django.utils.formats import date_format, time_format
+from django.utils.html import escape, strip_tags
+from django.utils.translation import gettext as _
+from django.utils.translation import gettext_lazy
+
+from catalog.models import Item, Place
+from catalog.models.utils import piece_cover_path
+from common.models.misc import MISSING_COVER
+from common.utils import get_default_cover_image_url, get_file_absolute_url
+from users.models import APIdentity
+
+from .article import _normalize_tags
+from .attachment import link_attachments_to_piece
+from .common import Piece, VisibilityType
+from .renderers import cached_body_property, render_md, sanitize_md_images
+from .tag import Tag as TagModel
+
+logger = logging.getLogger(__name__)
+
+
+class EventStatus(models.TextChoices):
+    CONFIRMED = "confirmed", gettext_lazy("Confirmed")
+    TENTATIVE = "tentative", gettext_lazy("Tentative")
+    CANCELLED = "cancelled", gettext_lazy("Cancelled")
+
+
+@cache
+def time_zone_names() -> frozenset[str]:
+    return frozenset(available_timezones())
+
+
+def zone_of(name: str | None) -> ZoneInfo | None:
+    """The IANA zone of a name, or None for an unknown one."""
+    if not name or name not in time_zone_names():
+        return None
+    return ZoneInfo(name)
+
+
+def local_times(
+    start_date: date,
+    start_clock: time | None,
+    end_date: date | None,
+    end_clock: time | None,
+    zone: ZoneInfo,
+    all_day: bool,
+) -> tuple[datetime, datetime | None]:
+    """The start and end of an event entered as dates and clock times in
+    ``zone``, in UTC.
+
+    An all-day event starts at midnight of its first day and ends at midnight
+    after its last day, as DTEND of iCalendar. A clock time that does not
+    exist in the zone, in the gap of a daylight saving change, is read with
+    the offset before the change.
+    """
+    if all_day:
+        start = datetime.combine(start_date, time(0), zone)
+        last = end_date if end_date and end_date >= start_date else start_date
+        end = datetime.combine(last + timedelta(days=1), time(0), zone)
+        return start.astimezone(UTC), end.astimezone(UTC)
+    if start_clock is None:
+        raise ValidationError(gettext_lazy("An event needs a start time."))
+    start = datetime.combine(start_date, start_clock, zone)
+    if end_clock is None:
+        if end_date is not None:
+            raise ValidationError(gettext_lazy("An end date needs an end time."))
+        return start.astimezone(UTC), None
+    end = datetime.combine(end_date or start_date, end_clock, zone)
+    return start.astimezone(UTC), end.astimezone(UTC)
+
+
+class Event(Piece):
+    """A thing that happens at a time, at a place or online.
+
+    ``start_time`` and ``end_time`` are instants; ``timezone`` is the zone in
+    which the organizer entered them. ``end_time`` of an all-day event is
+    midnight after its last day in that zone.
+    """
+
+    url_path = "event"
+    post_when_save = True
+    index_when_save = True
+    webhook_event = "event"
+
+    owner = models.ForeignKey(APIdentity, on_delete=models.PROTECT)
+    visibility = models.PositiveSmallIntegerField(
+        choices=VisibilityType.choices, default=0, null=False
+    )
+    created_time = models.DateTimeField(default=dj_timezone.now)
+    # not auto_now: as for an article, a mirror keeps the time of its peer
+    edited_time = models.DateTimeField(default=dj_timezone.now)
+    metadata = models.JSONField(default=dict)
+    remote_id = models.CharField(max_length=200, null=True, default=None)
+
+    title = models.CharField(max_length=500)
+    body = models.TextField(blank=True, default="")
+    start_time = models.DateTimeField()
+    end_time = models.DateTimeField(null=True, blank=True)
+    timezone = models.CharField(max_length=64, default="UTC")
+    all_day = models.BooleanField(default=False)
+    status = models.CharField(
+        max_length=16, choices=EventStatus.choices, default=EventStatus.CONFIRMED
+    )
+    place = models.ForeignKey(
+        Place,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="journal_events",
+    )
+    # a venue with no place item
+    location_name = models.CharField(max_length=500, blank=True, default="")
+    address = models.CharField(max_length=1000, blank=True, default="")
+    online_url = models.URLField(max_length=1000, blank=True, default="")
+    # what the event is about, such as the book of a book club meeting
+    related_item = models.ForeignKey(
+        Item,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="related_events",
+    )
+    cover = models.ImageField(
+        upload_to=piece_cover_path, default=MISSING_COVER, blank=True
+    )
+    language = models.CharField(max_length=8, blank=True, default="")
+    tags = models.JSONField(default=list)
+    # SEQUENCE of iCalendar: one more at each change of the organizer
+    sequence = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["owner", "start_time"]),
+            models.Index(fields=["place", "start_time"], name="event_place_start_idx"),
+            models.Index(fields=["remote_id"], name="event_remote_id_idx"),
+            models.Index(fields=["edited_time"], name="event_edited_time_idx"),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(end_time__isnull=True)
+                | models.Q(end_time__gt=models.F("start_time")),
+                name="event_ends_after_start",
+            ),
+        ]
+
+    def __str__(self) -> str:
+        return f"Event:{self.uuid}"
+
+    @property
+    def display_title(self) -> str:
+        return self.title
+
+    @property
+    def default_cover_image_url(self) -> str:
+        return get_default_cover_image_url()
+
+    @property
+    def cover_image_url(self) -> str | None:
+        url = get_file_absolute_url(self.cover)
+        if url:
+            return url
+        return (self.metadata or {}).get("cover_url") or None
+
+    @property
+    def display_cover_image_url(self) -> str:
+        return self.cover_image_url or self.default_cover_image_url
+
+    @cached_body_property
+    def html_content(self) -> str:
+        return render_md(self.body)
+
+    @cached_body_property
+    def plain_content(self) -> str:
+        return strip_tags(self.html_content.replace("\n", " ")).strip()
+
+    @property
+    def brief_description(self) -> str:
+        when = self.when_text()
+        text = self.plain_content
+        return f"{when} {text}"[:155] if text else when
+
+    @property
+    def normalized_tags(self) -> list[str]:
+        return _normalize_tags(self.tags)
+
+    @property
+    def edit_url(self) -> str:
+        return reverse("journal:event_edit", args=[self.uuid])
+
+    @property
+    def delete_url(self) -> str:
+        return reverse("journal:event_delete", args=[self.uuid])
+
+    @property
+    def cancel_url(self) -> str:
+        return reverse("journal:event_cancel", args=[self.uuid])
+
+    @property
+    def is_cancelled(self) -> bool:
+        return self.status == EventStatus.CANCELLED
+
+    @property
+    def status_label(self) -> str:
+        return str(EventStatus(self.status).label)
+
+    @property
+    def zone(self) -> ZoneInfo:
+        return zone_of(self.timezone) or ZoneInfo("UTC")
+
+    @property
+    def local_start(self) -> datetime:
+        return self.start_time.astimezone(self.zone)
+
+    @property
+    def local_end(self) -> datetime | None:
+        return self.end_time.astimezone(self.zone) if self.end_time else None
+
+    @property
+    def first_date(self) -> date:
+        return self.local_start.date()
+
+    @property
+    def last_date(self) -> date:
+        """The last day of an all-day event; its end is the next midnight."""
+        end = self.local_end
+        if end is None:
+            return self.first_date
+        if self.all_day:
+            return max(self.first_date, (end - timedelta(days=1)).date())
+        return end.date()
+
+    @property
+    def ends_at(self) -> datetime:
+        return self.end_time or self.start_time
+
+    def is_over(self, now: datetime | None = None) -> bool:
+        return self.ends_at <= (now or dj_timezone.now())
+
+    @property
+    def shown_place(self) -> Place | None:
+        """The place, unless it was deleted or merged away from the catalog."""
+        place = self.place
+        if place is None or place.is_deleted or place.merged_to_item_id:
+            return None
+        return place
+
+    @property
+    def shown_related_item(self) -> Item | None:
+        item = self.related_item
+        return None if item is None or item.is_deleted else item
+
+    @property
+    def venue_name(self) -> str:
+        place = self.shown_place
+        return place.display_title if place else self.location_name
+
+    @property
+    def venue_address(self) -> str:
+        place = self.shown_place
+        return (place.display_address if place else self.address) or ""
+
+    def when_text(self, zone: tzinfo | None = None) -> str:
+        """The date and time in ``zone``, the event zone by default, with the
+        zone abbreviation; the dates of the event zone for an all-day event."""
+        if self.all_day:
+            first, last = self.first_date, self.last_date
+            text = f"{date_format(first, 'D')}, {date_format(first, 'DATE_FORMAT')}"
+            if last != first:
+                text += (
+                    f" – {date_format(last, 'D')}, {date_format(last, 'DATE_FORMAT')}"
+                )
+            return text
+        start = self.start_time.astimezone(zone or self.zone)
+        text = f"{date_format(start, 'D')}, {date_format(start, 'DATE_FORMAT')} {time_format(start, 'TIME_FORMAT')}"
+        if self.end_time:
+            end = self.end_time.astimezone(zone or self.zone)
+            if end.date() == start.date():
+                text += f" – {time_format(end, 'TIME_FORMAT')}"
+            else:
+                text += f" – {date_format(end, 'D')}, {date_format(end, 'DATE_FORMAT')} {time_format(end, 'TIME_FORMAT')}"
+        return f"{text} ({start.tzname()})"
+
+    def shows_other_zone(self, zone: tzinfo) -> bool:
+        """Whether ``zone`` tells another clock time than the event zone."""
+        if self.all_day:
+            return False
+        return (
+            self.start_time.astimezone(zone).utcoffset() != self.local_start.utcoffset()
+        )
+
+    @classmethod
+    def check_fields(
+        cls,
+        title: str,
+        start_time: datetime | None,
+        end_time: datetime | None,
+        timezone: str,
+        related_item: Item | None,
+    ) -> None:
+        if not title or not title.strip():
+            raise ValidationError(gettext_lazy("An event needs a title."))
+        if start_time is None:
+            raise ValidationError(gettext_lazy("An event needs a start time."))
+        if end_time is not None and end_time <= start_time:
+            raise ValidationError(gettext_lazy("The end must be after the start."))
+        if zone_of(timezone) is None:
+            raise ValidationError(gettext_lazy("Unknown time zone."))
+        if isinstance(related_item, Place):
+            raise ValidationError(
+                gettext_lazy("Give a place as the place of the event.")
+            )
+
+    @classmethod
+    def update_local_event(
+        cls,
+        owner: APIdentity,
+        *,
+        title: str,
+        start_time: datetime,
+        timezone: str,
+        body: str = "",
+        end_time: datetime | None = None,
+        all_day: bool = False,
+        status: str = EventStatus.CONFIRMED,
+        place: Place | None = None,
+        location_name: str = "",
+        address: str = "",
+        online_url: str = "",
+        related_item: Item | None = None,
+        visibility: int = 0,
+        language: str = "",
+        tags: list[str] | None = None,
+        cover: File | None = None,
+        event: "Event | None" = None,
+        share_to_mastodon: bool = False,
+        application_id: int | None = None,
+    ) -> "Event":
+        """Create or change an event of a local organizer, and its post.
+
+        Raises ValidationError for a missing title or start, an end not after
+        the start, an unknown zone, or a place given as the related item.
+        """
+        cls.check_fields(title, start_time, end_time, timezone, related_item)
+        if status not in EventStatus.values:
+            raise ValidationError(gettext_lazy("Unknown status."))
+        if event is None:
+            event = cls(owner=owner)
+        else:
+            event.sequence += 1
+        event.title = title.strip()[:500]
+        event.body = sanitize_md_images(body or "")
+        event.start_time = start_time
+        event.end_time = end_time
+        event.timezone = timezone
+        event.all_day = all_day
+        event.status = status
+        event.place = place
+        event.location_name = "" if place else (location_name or "").strip()[:500]
+        event.address = "" if place else (address or "").strip()[:1000]
+        event.online_url = online_url or ""
+        event.related_item = related_item
+        event.visibility = int(visibility)
+        event.language = language or ""
+        event.tags = _normalize_tags(tags or [])
+        if cover:
+            event.cover = cover
+        event.edited_time = dj_timezone.now()
+        event.crosspost_when_save = share_to_mastodon
+        event.application_id_when_save = application_id
+        event.save()
+        link_attachments_to_piece(event, event.body)
+        return event
+
+    def cancel(self, share_to_mastodon: bool = False) -> None:
+        """Cancel the event: it keeps its data, and peers get an Update."""
+        if self.is_cancelled:
+            return
+        self.status = EventStatus.CANCELLED
+        self.sequence += 1
+        self.edited_time = dj_timezone.now()
+        self.crosspost_when_save = share_to_mastodon
+        self.save()
+
+    def where_text(self) -> str:
+        parts = [p for p in (self.venue_name, self.venue_address) if p]
+        if self.online_url:
+            parts.append(_("Online"))
+        return ", ".join(parts)
+
+    def when_and_where_text(self) -> str:
+        """One plain line for a post or a crosspost: the status unless
+        confirmed, the time in the event zone, and the venue."""
+        parts = [self.when_text()]
+        where = self.where_text()
+        if where:
+            parts.append(where)
+        line = " · ".join(parts)
+        if self.status != EventStatus.CONFIRMED:
+            line = f"{self.status_label}: {line}"
+        return line
+
+    def _ap_image_object(self) -> dict[str, Any] | None:
+        url = self.cover_image_url
+        if not url:
+            return None
+        image: dict[str, Any] = {"type": "Image", "url": url, "name": self.title}
+        media_type = mimetypes.guess_type(url)[0]
+        if media_type:
+            image["mediaType"] = media_type
+        return image
+
+    @property
+    def ap_location(self) -> list[dict[str, Any]]:
+        locations: list[dict[str, Any]] = []
+        place = self.shown_place
+        if place is not None:
+            d: dict[str, Any] = {
+                "type": "Place",
+                "name": place.display_title,
+                "url": place.absolute_url,
+            }
+            if place.has_coordinates:
+                d["latitude"] = place.latitude
+                d["longitude"] = place.longitude
+            if place.display_address:
+                d["address"] = place.display_address
+            locations.append(d)
+        elif self.location_name or self.address:
+            d = {"type": "Place", "name": self.location_name or self.address}
+            if self.address:
+                d["address"] = self.address
+            locations.append(d)
+        return locations
+
+    @property
+    def ap_object(self) -> dict[str, Any]:
+        # no id: this is merged into the object of the post, as for an article
+        d: dict[str, Any] = {
+            "type": "Event",
+            "name": self.title,
+            "content": self.html_content,
+            "source": {"content": self.body, "mediaType": "text/markdown"},
+            "startTime": self.local_start.isoformat(),
+            "published": self.created_time.isoformat(),
+            "updated": self.edited_time.isoformat(),
+            "attributedTo": self.owner.actor_uri,
+            "href": self.absolute_url,
+            "tag": [{"type": "Hashtag", "name": f"#{t}"} for t in self.normalized_tags],
+        }
+        end = self.local_end
+        if end:
+            d["endTime"] = end.isoformat()
+        locations = self.ap_location
+        if locations:
+            d["location"] = locations[0] if len(locations) == 1 else locations
+        image = self._ap_image_object()
+        if image:
+            d["image"] = image
+            d["attachment"] = [dict(image)]
+        return d
+
+    def get_ap_data(self) -> dict[str, Any]:
+        return {"object": dict(self.ap_object)}
+
+    def to_post_params(self) -> dict[str, Any]:
+        line = escape(self.when_and_where_text())
+        link = escape(self.absolute_url)
+        content = (
+            f"<p>{escape(self.title)}</p><p>{line}</p>{self.html_content}"
+            f'<p><a href="{link}">{link}</a></p>'
+        )
+        return {
+            "post_type": "Event",
+            "content": content,
+            "content_is_html": True,
+            "summary": None,
+            "sensitive": False,
+            "language": self.language or "",
+        }
+
+    def to_indexable_doc(self) -> dict[str, Any]:
+        items = [i for i in (self.place, self.related_item) if i is not None]
+        doc: dict[str, Any] = {
+            "content": [t for t in (self.title, self.body, self.location_name) if t],
+            "tag": [
+                t
+                for t in (TagModel.deep_cleanup_title(s) for s in self.normalized_tags)
+                if t and t != "_"
+            ],
+        }
+        if items:
+            doc["item_id"] = [i.pk for i in items]
+            doc["item_class"] = [i.__class__.__name__ for i in items]
+            doc["item_title"] = [t for i in items for t in i.to_indexable_titles()]
+        return doc

@@ -25,12 +25,14 @@
          hx-target="next .place-results"
          hx-swap="innerHTML">
   <div class="place-results"></div>
-  <label class="place-private" {% if not place %}hidden{% endif %}>
-    <input type="checkbox"
-           name="place_private"
-           {% if place_private %}checked{% endif %}>
-    {% trans "Only me can see the place" %}
-  </label>
+  {% if not hide_place_private %}
+    <label class="place-private" {% if not place %}hidden{% endif %}>
+      <input type="checkbox"
+             name="place_private"
+             {% if place_private %}checked{% endif %}>
+      {% trans "Only me can see the place" %}
+    </label>
+  {% endif %}
 </div>
 <script>
   (function () {
@@ -54,7 +56,7 @@
       value.value = uuid;
       title.textContent = text;
       chip.hidden = !uuid;
-      private_label.hidden = !uuid;
+      if (private_label) private_label.hidden = !uuid;
       search.hidden = !!uuid;
       search.value = '';
       results.innerHTML = '';
