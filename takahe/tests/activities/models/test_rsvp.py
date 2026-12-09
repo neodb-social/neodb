@@ -1165,6 +1165,14 @@ def test_leave_in_order_of_publication(identity, remote_identity, config_system)
     _receive(_activity(remote_identity, "Leave", 8, ouri, "2026-12-01T11:00:00Z"))
     _receive(_activity(remote_identity, "Join", 7, ouri, "2026-12-01T10:00:00Z"))
     assert _live(other, remote_identity) is None
+    # Leave t4 comes before Leave t2: the Join t3 after them stays out
+    third = _local_event(identity)
+    turi = third.object_uri
+    _receive(_activity(remote_identity, "Join", 11, turi, "2026-12-01T01:00:00Z"))
+    _receive(_activity(remote_identity, "Leave", 12, turi, "2026-12-01T04:00:00Z"))
+    _receive(_activity(remote_identity, "Leave", 13, turi, "2026-12-01T02:00:00Z"))
+    _receive(_activity(remote_identity, "Join", 14, turi, "2026-12-01T03:00:00Z"))
+    assert _live(third, remote_identity) is None
     # without a published time, as today: applied
     _receive(_activity(remote_identity, "Join", 9, ouri))
     assert _live(other, remote_identity) is not None
@@ -1181,7 +1189,10 @@ def test_one_accept_queued_at_a_time(identity, remote_identity, config_system):
     _answer(remote_identity, post, "Join", post.object_uri, 2)
     row = _run(_live(post, remote_identity))
     assert row.object_uri == "https://remote.test/answers/2"
-    assert len(_sent(row)) == 1
+    # the Accept still waiting is sent for the Join that stands now
+    [accept] = _sent(row)
+    assert accept["object"]["id"] == "https://remote.test/answers/2"
+    assert accept == row.to_rsvp_accept_ap()
 
 
 @pytest.mark.django_db
@@ -1293,3 +1304,21 @@ def test_member_answer_on_a_replaced_post_sends_nothing(
     PostInteraction.objects.filter(pk=row.pk).update(state="undone")
     assert _run(row).state == "undone_fanned_out"
     assert _sent(row) == []
+
+
+@pytest.mark.django_db
+def test_undo_before_its_answer(identity, remote_identity, config_system):
+    post = _local_event(identity)
+    accept = _activity(
+        remote_identity, "Accept", 1, post.object_uri, "2026-12-01T10:00:00Z"
+    )
+    undo = _activity(remote_identity, "Undo", 2, accept, "2026-12-01T11:00:00Z")
+    assert _receive(undo) == "processed"
+    assert _receive(accept) == "processed"
+    assert _live(post, remote_identity) is None
+    # a newer answer counts again
+    later = _activity(
+        remote_identity, "TentativeAccept", 3, post.object_uri, "2026-12-01T12:00:00Z"
+    )
+    assert _receive(later) == "processed"
+    assert _live(post, remote_identity).value == "maybe"

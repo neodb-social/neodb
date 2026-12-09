@@ -5,8 +5,9 @@
   <div class="event-rsvp"
        hx-target="this"
        hx-swap="outerHTML"
+       data-error="{% trans 'Please try again later.' %}"
        {% if rsvp_on_page %}hx-vals='{"attendees": "1"}'{% endif %}
-       _="on click halt bubbling on htmx:beforeRequest add @hidden to the first <small.event-rsvp-error/> in me on htmx:responseError set box to the first <small.event-rsvp-error/> in me set text to event.detail.xhr.responseText if not text or text.includes('<') then set text to event.detail.xhr.statusText end set textContent of box to text remove @hidden from box">
+       _="on click halt bubbling on htmx:beforeRequest add @hidden to the first <small.event-rsvp-error/> in me on htmx:responseError set box to the first <small.event-rsvp-error/> in me set text to event.detail.xhr.responseText if not text or text.includes('<') then set text to @data-error end set textContent of box to text remove @hidden from box">
     {% if rsvp.going or rsvp.maybe %}
       <small class="event-rsvp-counts">
         <i class="fa-solid fa-user-group"></i>

@@ -219,6 +219,23 @@ class TestEventRsvp:
         assert self._live(post_id, self.member) is None
         assert self._answer(self.member, post_id, "").status_code == 403
 
+    def test_answer_to_a_post_deleted_meanwhile_is_refused(self):
+        event = self._event()
+        post_id = event.latest_post_id
+        assert post_id
+        Takahe.set_rsvp(post_id, self.member.identity.pk, "going")
+        # deleted after the caller checked it, as a new post replaces it
+        Post.objects.filter(pk=post_id).update(state="deleted")
+        assert Takahe.set_rsvp(post_id, self.member.identity.pk, "maybe") is None
+        assert Takahe.set_rsvp(post_id, self.other.identity.pk, "going") is None
+        row = PostInteraction.objects.get(
+            post_id=post_id, identity_id=self.member.identity.pk
+        )
+        assert row.value == "going"
+        assert not PostInteraction.objects.filter(
+            post_id=post_id, identity_id=self.other.identity.pk
+        ).exists()
+
     def test_deleted_member_is_not_counted(self):
         event = self._event()
         post_id = event.latest_post_id
@@ -346,6 +363,7 @@ class TestEventRsvp:
         assert r.content.decode() == "The organizer does not answer their own event."
         html = _client(self.member).get(event.url).content.decode()
         assert 'class="event-rsvp-error" role="alert" hidden' in html
+        assert 'data-error="Please try again later."' in html
         assert '<button type="button"' in html
         assert 'aria-pressed="false"' in html
         assert 'id="rsvp_' not in html

@@ -625,12 +625,15 @@ class PostInteraction(StatorModel):
             and not self.identity.local
             and self.value == RSVP_GOING
             and self.rsvp_metadata.get("dialect") == RSVP_JOIN
-            and not FanOut.objects.filter(
-                subject_post_interaction=self, state=FanOutStates.new
-            ).exists()
         ):
-            documents = [self.to_rsvp_accept_ap()]
-            recipient = self.identity
+            accept = self.to_rsvp_accept_ap()
+            waiting = FanOut.objects.filter(
+                subject_post_interaction=self, state=FanOutStates.new
+            )
+            # an Accept not sent yet is sent for the Join that stands now
+            if not waiting.update(subject_document=accept):
+                documents = [accept]
+                recipient = self.identity
         for document in documents:
             FanOut.objects.create(
                 type=FanOut.Types.interaction,
@@ -1170,10 +1173,10 @@ class PostInteraction(StatorModel):
         """
         Takes back the answer of a peer to a local event: the one that
         stands, or only the one with this id. A Leave or Undo published
-        before the answer kept is a late copy and is dropped. Its time is
-        kept, also without an answer yet, so an answer published before it
-        that arrives later is dropped too. An Accept of the Join that is
-        still queued is not sent.
+        before the answer or the Leave kept is a late copy and is dropped.
+        Its time is kept, also without an answer yet or for an answer not
+        kept, so an answer published before it that arrives later is
+        dropped too. An Accept of the Join that is still queued is not sent.
         """
         with transaction.atomic():
             post = (
@@ -1197,16 +1200,20 @@ class PostInteraction(StatorModel):
                     )
                     row.transition_perform(PostInteractionStates.undone_fanned_out)
                 return
-            if object_uri and row.object_uri != object_uri:
+            other = bool(object_uri) and row.object_uri != object_uri
+            if other and published is None:
                 return
             meta = dict(row.rsvp_metadata)
             if published is not None:
-                answered = _kept_time(meta, "published")
-                if answered is not None and published < answered:
+                kept = _kept_time(meta, "published", "left")
+                if kept is not None and published < kept:
                     return
                 meta["left"] = format_ld_date(published)
                 row.metadata = meta
                 row.save(update_fields=["metadata", "updated"])
+            if other:
+                # an Undo of an answer that has not come, or was replaced
+                return
             if row.state in PostInteractionStates.group_active():
                 FanOut.transition_perform_queryset(
                     FanOut.objects.filter(
@@ -1255,6 +1262,11 @@ class PostInteraction(StatorModel):
             )
             if row is not None:
                 cls.withdraw_rsvp(row.post, identity, inner_id, published)
+                return
+            # an Undo that came before its answer: its time is kept
+            post = cls.local_event(cls.rsvp_event_uri(inner.get("object")))
+            if post is not None and published is not None:
+                cls.withdraw_rsvp(post, identity, inner_id, published)
             return
         if get_first_concrete_type(inner.get("type")) == "join":
             post = cls.local_event(cls.rsvp_event_uri(inner.get("object")))

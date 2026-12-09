@@ -532,7 +532,7 @@ class Event(Piece):
             self._rsvp_summary = summary
         return summary
 
-    def sync_to_timeline(self, update_mode: int = 0):
+    def sync_to_timeline(self, update_mode: int = 0) -> "Post | None":
         """A change of visibility replaces the post. The answers of members
         here who still see the event move to the new post; the others are
         dropped. Those of peers stay with the old post, whose Delete reaches

@@ -1175,7 +1175,9 @@ class Takahe:
             post = (
                 Post.objects.select_for_update(no_key=True).filter(pk=post_pk).first()
             )
-            if post is None:
+            # deleted since the caller checked it, as a change of visibility
+            # replaces the post
+            if post is None or post.state in ("deleted", "deleted_fanned_out"):
                 return None
             row = (
                 PostInteraction.objects.select_for_update()
