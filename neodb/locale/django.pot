@@ -13220,3 +13220,11 @@ msgstr ""
 #: catalog/models/place_events.py:92
 msgid "event"
 msgstr ""
+
+#: journal/forms.py:296
+msgid "Remove cover image"
+msgstr ""
+
+#: journal/models/event.py:510
+msgid "The online link must be an http or https URL."
+msgstr ""

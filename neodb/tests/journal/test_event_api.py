@@ -1,16 +1,28 @@
 import json
+import os
+from io import BytesIO
 from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection, connections
-from django.test import Client
+from django.test import Client, override_settings
+from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 from django.test.utils import CaptureQueriesContext
+
+from PIL import Image
 
 from catalog.models import Edition, Place
 from journal.models import Event, EventStatus
 from takahe.utils import Takahe
 from users.models import User
+
+
+def _png_upload() -> SimpleUploadedFile:
+    buf = BytesIO()
+    Image.new("RGB", (2, 2), "red").save(buf, format="PNG")
+    return SimpleUploadedFile("c.png", buf.getvalue(), content_type="image/png")
 
 
 @pytest.mark.django_db(databases="__all__")
@@ -204,3 +216,34 @@ class TestEventApi:
         # the first request loads what later ones read from a cache
         self._call("get", "/api/me/event/")
         assert queries(2) == queries(5)
+
+    def test_cover(self, tmp_path):
+        r = self._call("post", "/api/me/event/", self._input())
+        uuid = r.json()["uuid"]
+        url = f"/api/me/event/{uuid}/cover"
+        auth = {"HTTP_AUTHORIZATION": f"Bearer {self.token}"}
+        with override_settings(MEDIA_ROOT=str(tmp_path)):
+            r = self.client.put(
+                url,
+                data=encode_multipart(BOUNDARY, {"cover": _png_upload()}),
+                content_type=MULTIPART_CONTENT,
+                **auth,
+            )
+            assert r.status_code == 200, r.content
+            assert r.json()["cover_image_url"].endswith(".png")
+            assert r.json()["sequence"] == 1
+            event = Event.objects.get()
+            path = event.cover.path
+            assert os.path.exists(path)
+            bad = SimpleUploadedFile("x.png", b"not an image")
+            r = self.client.put(
+                url,
+                data=encode_multipart(BOUNDARY, {"cover": bad}),
+                content_type=MULTIPART_CONTENT,
+                **auth,
+            )
+            assert r.status_code == 400
+            r = self.client.delete(url, **auth)
+            assert r.status_code == 200
+            assert r.json()["cover_image_url"] is None
+            assert not os.path.exists(path)

@@ -1,3 +1,4 @@
+import json
 import re
 from datetime import UTC, date, datetime, timedelta
 from unittest.mock import patch
@@ -147,6 +148,41 @@ class TestEventCard:
         assert "(EST)" in html
         assert "Your time: Sun, Dec. 13, 2026 · 9 a.m. (JST)" in html
         assert reverse("journal:event_ics", args=[event.uuid]) in html
+        # with no zone from the browser, the default of the site is not shown
+        # as the viewer's
+        session = client.session
+        del session["detected_tz"]
+        session.save()
+        with translation.override("en"):
+            html = client.get(event.url).content.decode()
+        assert "Sat, Dec. 12, 2026 · 7 p.m." in html
+        assert "Your time" not in html
+
+    def test_event_page_schema_org(self):
+        event = _event(
+            self.user.identity,
+            place=self.place,
+            body="Bring </script> & the book",
+            online_url="https://meet.example/r",
+        )
+        html = Client().get(event.url).content.decode()
+        start = html.index('<script type="application/ld+json">') + 35
+        data = json.loads(html[start : html.index("</script>", start)])
+        assert data["@type"] == "Event"
+        assert data["name"] == event.title
+        assert data["startDate"] == "2026-12-12T19:00:00-05:00"
+        assert data["eventStatus"] == "https://schema.org/EventScheduled"
+        assert data["eventAttendanceMode"] == (
+            "https://schema.org/MixedEventAttendanceMode"
+        )
+        assert data["location"][0]["name"] == "Cafe Lalo"
+        assert data["location"][1]["url"] == "https://meet.example/r"
+        assert data["description"] == "Bring </script> & the book"
+        # only for a public event
+        Event.objects.filter(pk=event.pk).update(visibility=1)
+        client = Client()
+        client.force_login(self.user, backend="mastodon.auth.OAuth2Backend")
+        assert "application/ld+json" not in client.get(event.url).content.decode()
 
 
 @pytest.mark.django_db(databases="__all__")
@@ -301,7 +337,7 @@ class TestICalendar:
         assert props["SUMMARY"] == escape_text(title)
         assert props["DESCRIPTION"] == "Line one Line two"
         assert props["LOCATION"] == "Cafe\\; Lalo\\, NYC"
-        assert props["GEO"] == "40.7834;-73.9783"
+        assert props["GEO"] == "40.783400;-73.978300"
         assert props["URL"] == event.absolute_url
         assert props["STATUS"] == "CONFIRMED"
         assert "DTSTAMP" in props
@@ -372,8 +408,11 @@ def test_feed_lists_events_to_come_first(monkeypatch):
             timezone="UTC",
             place=place,
         )
-    text = Client().get(reverse("journal:place_events_ics", args=[place.uuid]))
-    text = text.content.decode().replace("\r\n ", "")
+    response = Client().get(reverse("journal:place_events_ics", args=[place.uuid]))
+    # calendar clients poll it, and it is the same for all
+    assert "public" in response["Cache-Control"]
+    assert "max-age=900" in response["Cache-Control"]
+    text = response.content.decode().replace("\r\n ", "")
     titles = [line[8:] for line in text.split("\r\n") if line.startswith("SUMMARY:")]
     assert titles == ["Soon 5", "Soon 10", "Past -5"]
     descriptions = [

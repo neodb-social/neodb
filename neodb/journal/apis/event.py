@@ -4,7 +4,8 @@ from typing import Any
 from django.core.exceptions import ValidationError
 from django.db.models import QuerySet
 from django.http import HttpRequest
-from ninja import Field, Schema, Status
+from ninja import Field, File, Schema, Status
+from ninja.files import UploadedFile
 from ninja.pagination import paginate
 
 from catalog.models import Item, ItemSchema, Place, PlaceRefSchema
@@ -23,6 +24,7 @@ from users.models import APIdentity
 
 from ..models import Event, EventStatus, local_times, q_piece_visible_to_user, zone_of
 from ..models.common import prefetch_latest_posts
+from .article import cover_from_upload
 from .checkin import prefetch_for_item_schema
 
 
@@ -233,7 +235,7 @@ def create_event(request, e_in: EventInSchema):
     an all-day event, `start_time` and `end_time` give its first and last day:
     only the dates as written count, and the event ends at the end of the last
     day. The response gives them as midnight of those days in the event zone,
-    so that they can be sent back unchanged. The cover is set in the web form.
+    so that they can be sent back unchanged. The cover has its own endpoint.
     """
     r = _save(request, request.user.identity, e_in, None)
     if isinstance(r, Event):
@@ -257,6 +259,46 @@ def update_event(request, event_uuid: str, e_in: EventInSchema):
     if isinstance(r, Event):
         record_activity("event", "api")
     return r
+
+
+@api.put(
+    "/me/event/{event_uuid}/cover",
+    response={200: EventSchema, 400: Result, 401: Result, 403: Result, 404: Result},
+    tags=["event"],
+)
+def set_event_cover(request, event_uuid: str, cover: File[UploadedFile]):
+    """
+    Set the cover image of an event of current user.
+
+    Send the image as `multipart/form-data` with a `cover` file field; it must
+    be a valid image no larger than 5MB. The old image is deleted.
+    """
+    event = Event.get_by_url_and_owner(event_uuid, request.user.identity.pk)
+    if not event or not event.local:
+        return NOT_FOUND
+    f = cover_from_upload(cover)
+    if isinstance(f, str):
+        return Status(400, {"message": f})
+    event.set_cover(f, getattr(request, "application_id", None))
+    record_activity("event", "api")
+    return event
+
+
+@api.delete(
+    "/me/event/{event_uuid}/cover",
+    response={200: EventSchema, 401: Result, 403: Result, 404: Result},
+    tags=["event"],
+)
+def remove_event_cover(request, event_uuid: str):
+    """
+    Remove the cover image of an event of current user, and delete the file.
+    """
+    event = Event.get_by_url_and_owner(event_uuid, request.user.identity.pk)
+    if not event or not event.local:
+        return NOT_FOUND
+    event.set_cover(None, getattr(request, "application_id", None))
+    record_activity("event", "api")
+    return event
 
 
 @api.post(

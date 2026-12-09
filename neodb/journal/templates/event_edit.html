@@ -74,6 +74,9 @@
           {{ form.body }}{{ form.body.errors }}
           <label for="{{ form.cover.id_for_label }}">{{ form.cover.label }}</label>
           {{ form.cover }}{{ form.cover.errors }}
+          {% if event.cover_image_url %}
+            <label for="{{ form.remove_cover.id_for_label }}">{{ form.remove_cover }}{{ form.remove_cover.label }}</label>
+          {% endif %}
           <label for="{{ form.tags.id_for_label }}">{{ form.tags.label }}</label>
           {{ form.tags }}{{ form.tags.errors }}
           <div class="grid">

@@ -13278,3 +13278,11 @@ msgstr "创建了活动"
 #: catalog/models/place_events.py:92
 msgid "event"
 msgstr "活动"
+
+#: journal/forms.py:296
+msgid "Remove cover image"
+msgstr "移除封面图片"
+
+#: journal/models/event.py:510
+msgid "The online link must be an http or https URL."
+msgstr "线上链接须为 http 或 https 网址。"

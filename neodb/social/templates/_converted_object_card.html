@@ -56,13 +56,12 @@
             {% endif %}
           </div>
           {% if not details.all_day %}
-            {% with mine=details.start|viewer_time %}
-              {% if mine %}
-                <div>
-                  <small>{% trans "Your time" %}: {{ mine|date:"D" }}, {{ mine|date:"DATE_FORMAT" }} · {{ mine|time:"TIME_FORMAT" }} ({{ mine|date:"T" }})</small>
-                </div>
-              {% endif %}
-            {% endwith %}
+            {% viewer_time details.start as mine %}
+            {% if mine %}
+              <div>
+                <small>{% trans "Your time" %}: {{ mine|date:"D" }}, {{ mine|date:"DATE_FORMAT" }} · {{ mine|time:"TIME_FORMAT" }} ({{ mine|date:"T" }})</small>
+              </div>
+            {% endif %}
           {% endif %}
         {% endlocaltime %}
       {% endif %}

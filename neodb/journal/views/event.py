@@ -9,6 +9,7 @@ from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.translation import gettext as _
+from django.utils.cache import patch_cache_control
 from django.views.decorators.http import require_http_methods
 
 from catalog.models import Item, Place
@@ -130,7 +131,9 @@ def event_edit(
             visibility=data["visibility"],
             language=language or "",
             tags=_parse_tags(data["tags"]),
-            cover=data.get("cover"),
+            # without an upload the form gives back the initial cover
+            cover=data["cover"] if "cover" in request.FILES else None,
+            remove_cover=data["remove_cover"],
             event=event,
             share_to_mastodon=data["share_to_mastodon"],
         )
@@ -179,11 +182,17 @@ def event_cancel(request: AuthedHttpRequest, event_uuid: str) -> HttpResponse:
 FEED_PAST = timedelta(days=90)
 FEED_LIMIT = 200
 FEED_PAST_LIMIT = 50
+FEED_MAX_AGE = 900
 
 
-def _ics_response(text: str, filename: str) -> HttpResponse:
+def _ics_response(
+    text: str, filename: str, public_max_age: int | None = None
+) -> HttpResponse:
     response = HttpResponse(text, content_type=ICAL_MEDIA_TYPE)
     response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    if public_max_age:
+        # calendar clients poll a feed; the same for every viewer
+        patch_cache_control(response, public=True, max_age=public_max_age)
     return response
 
 
@@ -224,7 +233,9 @@ def place_events_ics(request: HttpRequest, place_uuid: str) -> HttpResponse:
     venues = area_venues(place)
     events = _public_feed(Event.objects.filter(place_id__in=list(venues)))
     return _ics_response(
-        calendar(events, place.display_title), f"place-{place.uuid}.ics"
+        calendar(events, place.display_title),
+        f"place-{place.uuid}.ics",
+        FEED_MAX_AGE,
     )
 
 
@@ -240,4 +251,5 @@ def user_events_ics(request: HttpRequest, user_name: str) -> HttpResponse:
     return _ics_response(
         calendar(events, owner.display_name or owner.username or ""),
         f"events-{owner.username}.ics",
+        FEED_MAX_AGE,
     )

@@ -1,11 +1,16 @@
+import os
 from datetime import UTC, date, datetime, time, timedelta
+from io import BytesIO
 from zoneinfo import ZoneInfo
 
 import pytest
 from django.core.exceptions import ValidationError
-from django.test import Client
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import Client, override_settings
 from django.urls import reverse
 from django.utils import translation
+
+from PIL import Image
 
 from catalog.models import Edition, Item, Movie, Place
 from journal.models import (
@@ -27,6 +32,12 @@ def _client(user: User) -> Client:
     client = Client()
     client.force_login(user, backend="mastodon.auth.OAuth2Backend")
     return client
+
+
+def _png_upload() -> SimpleUploadedFile:
+    buf = BytesIO()
+    Image.new("RGB", (2, 2), "red").save(buf, format="PNG")
+    return SimpleUploadedFile("c.png", buf.getvalue(), content_type="image/png")
 
 
 def _event(owner, **kwargs) -> Event:
@@ -322,6 +333,35 @@ class TestEventViews:
         r = self.client.post(event.delete_url)
         assert r.status_code == 302
         assert not Event.objects.filter(pk=event.pk).exists()
+
+    def test_cover_replace_and_remove(self, tmp_path):
+        with override_settings(MEDIA_ROOT=str(tmp_path)):
+            r = self.client.post(
+                reverse("journal:event_compose"), self._form(cover=_png_upload())
+            )
+            assert r.status_code == 302
+            event = Event.objects.get(owner=self.identity)
+            first = event.cover.path
+            assert os.path.exists(first)
+            assert (
+                "Remove cover image" in self.client.get(event.edit_url).content.decode()
+            )
+            # a new image replaces the old file
+            r = self.client.post(event.edit_url, self._form(cover=_png_upload()))
+            event.refresh_from_db()
+            second = event.cover.path
+            assert second != first and os.path.exists(second)
+            assert not os.path.exists(first)
+            # an edit without an image keeps it
+            self.client.post(event.edit_url, self._form(title="Film night 2"))
+            event.refresh_from_db()
+            assert event.cover.path == second
+            r = self.client.post(event.edit_url, self._form(remove_cover="on"))
+            assert r.status_code == 302
+            event.refresh_from_db()
+            assert event.cover_image_url is None
+            assert not os.path.exists(second)
+            assert event.sequence == 3
 
     def test_form_errors(self):
         url = reverse("journal:event_compose")

@@ -185,10 +185,25 @@ def test_event_empty_name_and_malformed_times():
     bad = dict(obj, location={"type": "Place", "name": "<a" * 1000, "address": "Hall"})
     assert _post(bad).converted_details == {"address": "Hall"}
     obj["startTime"] = ["2026-11-14T16:00:00Z"]
-    details = _post(obj).converted_details
-    assert details is not None
-    assert details["start"] == datetime(2026, 11, 14, 16, 0, tzinfo=UTC)
-    assert "venue" not in details and "end" not in details
+    # an unreadable end is none; the card also needs the zone label and
+    # whether the event is over
+    assert _post(obj).converted_details == {
+        "start": datetime(2026, 11, 14, 16, 0, tzinfo=UTC),
+        "zone_abbr": "UTC",
+        "over": True,
+    }
+
+
+def test_venue_links_only_to_a_local_place_page(settings):
+    site = settings.SITE_INFO["site_url"]
+    for url, linked in (
+        (f"{site}/place/0abcdefghijklmnopqrstu", True),
+        (f"{site}/users/someone/", False),
+        (f"{site}/book/0abcdefghijklmnopqrstu", False),
+        ("https://other.example/place/0abcdefghijklmnopqrstu", False),
+    ):
+        obj = dict(GANCIO_EVENT, location={"type": "Place", "name": "Hall", "url": url})
+        assert ("venue_url" in _details(obj)) == linked, url
 
 
 def test_naive_event_time_is_utc():

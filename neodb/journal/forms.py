@@ -293,6 +293,7 @@ class EventForm(forms.Form):
     cover = forms.ImageField(
         label=_("Cover image (optional)"), required=False, widget=PreviewImageInput()
     )
+    remove_cover = forms.BooleanField(label=_("Remove cover image"), required=False)
     tags = forms.CharField(
         label=_("Tags (comma separated)"), required=False, max_length=2000
     )

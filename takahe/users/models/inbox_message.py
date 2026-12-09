@@ -305,7 +305,9 @@ class InboxMessageStates(StateGraph):
                             case "note":
                                 Post.handle_delete_ap(instance.message)
                             case unknown:
-                                # Mobilizon and Gancio embed the deleted Event
+                                # the deleted object itself, as the Event that
+                                # Gancio embeds; Mobilizon sends a Tombstone
+                                # with formerType Event, handled above
                                 if unknown in Post.Types.names:
                                     Post.handle_delete_ap(instance.message)
                                 else:

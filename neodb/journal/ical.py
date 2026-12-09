@@ -80,7 +80,8 @@ def vevent(event: Event, stamp: datetime) -> list[str]:
         lines.append(f"LOCATION:{escape_text(location)}")
     place = event.shown_place
     if place is not None and place.has_coordinates:
-        lines.append(f"GEO:{place.latitude};{place.longitude}")
+        # RFC 5545 asks for at most six decimals
+        lines.append(f"GEO:{place.latitude:.6f};{place.longitude:.6f}")
     lines.append(f"URL:{event.absolute_url}")
     lines.append(f"STATUS:{_STATUS[EventStatus(event.status)]}")
     lines.append("END:VEVENT")

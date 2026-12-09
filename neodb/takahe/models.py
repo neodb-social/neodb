@@ -4,6 +4,7 @@ import re
 import secrets
 import ssl
 import time
+from html import unescape
 from collections.abc import Iterable
 from datetime import date, timedelta
 from functools import cached_property, partial
@@ -53,6 +54,7 @@ def format_ld_date(value: datetime.datetime) -> str:
 
 _AS_DURATION_RE = re.compile(r"PT(?=\d)(?:(\d{1,6})H)?(?:(\d{1,6})M)?(?:(\d{1,6})S)?")
 _AS_PUBLIC = "https://www.w3.org/ns/activitystreams#Public"
+_PLACE_PAGE_PATH = re.compile(r"^/place/[A-Za-z0-9]{21,22}/?$")
 _LEADING_MENTIONS = re.compile(r"^(?:@[\w.\-]+(?:@[\w.\-]+)?[\s,:]*)+")
 
 
@@ -65,7 +67,8 @@ def _as_text(value: Any) -> str:
     if not isinstance(value, str):
         return ""
     try:
-        return strip_tags(value).strip()
+        # strip_tags keeps character references; the template escapes again
+        return unescape(strip_tags(value)).strip()
     except SuspiciousOperation:
         # strip_tags gives up on deeply nested markup
         return ""
@@ -205,8 +208,11 @@ def _event_details(obj: dict[str, Any]) -> dict[str, Any]:
         elif venue:
             details["venue"] = venue
             url = _as_http_url(place.get("url")) or _as_http_url(place.get("id"))
-            if url and url.startswith(settings.SITE_INFO["site_url"] + "/"):
-                details["venue_url"] = url
+            # a link only to a place page of this site
+            site = settings.SITE_INFO["site_url"]
+            if url and url.startswith(site + "/"):
+                if _PLACE_PAGE_PATH.match(url[len(site) :]):
+                    details["venue_url"] = url
         address = _as_place_address(place.get("address"))
         if address and address != venue:
             details["address"] = address

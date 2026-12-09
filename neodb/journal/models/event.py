@@ -9,6 +9,7 @@ import hashlib
 import logging
 import mimetypes
 import re
+from html import unescape
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any, Self, TypeGuard
@@ -26,6 +27,7 @@ from django.urls import reverse
 from django.utils import timezone as dj_timezone
 from django.utils.formats import date_format, time_format
 from django.utils.html import escape, strip_tags
+from django.utils.text import Truncator
 from django.utils.translation import gettext as _
 from django.utils.translation import gettext_lazy
 from markdownify import markdownify as md
@@ -36,8 +38,12 @@ from catalog.sites.fedi import FediverseInstance
 from catalog.sites.osm import OpenStreetMap
 from catalog.models.utils import piece_cover_path
 from common.event_time import first_str, parse_time, read_event_times
-from common.models.misc import MISSING_COVER
-from common.utils import get_default_cover_image_url, get_file_absolute_url
+from common.models.misc import MISSING_COVER, is_missing_cover
+from common.utils import (
+    get_default_cover_image_url,
+    get_file_absolute_url,
+    json_ld_dumps,
+)
 from takahe.models import ap_event_status
 from takahe.utils import Takahe
 from users.models import APIdentity
@@ -352,7 +358,9 @@ class Event(Piece):
 
     @cached_body_property
     def plain_content(self) -> str:
-        return strip_tags(self.html_content.replace("\n", " ")).strip()
+        # strip_tags keeps character references; decode them once, as
+        # Article.plain_content does, so a template does not escape them again
+        return unescape(strip_tags(self.html_content.replace("\n", " "))).strip()
 
     @property
     def brief_description(self) -> str:
@@ -523,6 +531,7 @@ class Event(Piece):
         language: str = "",
         tags: list[str] | None = None,
         cover: File | None = None,
+        remove_cover: bool = False,
         event: "Event | None" = None,
         share_to_mastodon: bool = False,
         application_id: int | None = None,
@@ -557,14 +566,40 @@ class Event(Piece):
         event.visibility = int(visibility)
         event.language = language or ""
         event.tags = _normalize_tags(tags or [])
-        if cover:
-            event.cover = cover
+        old_cover = event._replace_cover(cover) if cover or remove_cover else None
         event.edited_time = dj_timezone.now()
         event.crosspost_when_save = share_to_mastodon
         event.application_id_when_save = application_id
         event.save()
+        event._delete_cover_file(old_cover)
         link_attachments_to_piece(event, event.body)
         return event
+
+    def _replace_cover(self, cover: File | None) -> str | None:
+        """Set a new cover, or none; the name of the old file, to delete
+        after the save."""
+        old = None if is_missing_cover(self.cover) else self.cover.name
+        self.cover = cover if cover is not None else MISSING_COVER
+        if self.metadata:
+            self.metadata.pop("cover_url", None)
+        return old
+
+    def _delete_cover_file(self, name: str | None) -> None:
+        if not name or name == self.cover.name:
+            return
+        try:
+            self.cover.storage.delete(name)
+        except Exception as e:
+            logger.warning(f"{self} old cover delete error {e}")
+
+    def set_cover(self, cover: File | None, application_id: int | None = None) -> None:
+        """Replace or remove the cover; peers get an Update."""
+        old = self._replace_cover(cover)
+        self.sequence += 1
+        self.edited_time = dj_timezone.now()
+        self.application_id_when_save = application_id
+        self.save()
+        self._delete_cover_file(old)
 
     def cancel(self, share_to_mastodon: bool = False) -> None:
         """Cancel the event: it keeps its data, and peers get an Update."""
@@ -641,6 +676,62 @@ class Event(Piece):
                 }
             )
         return locations
+
+    def to_schema_org(self) -> dict[str, Any]:
+        """Schema.org data of the event page."""
+        data: dict[str, Any] = {
+            "@context": "https://schema.org",
+            "@type": "Event",
+            "name": self.title,
+            "url": self.absolute_url,
+        }
+        if self.all_day:
+            data["startDate"] = self.first_date.isoformat()
+            data["endDate"] = self.last_date.isoformat()
+        else:
+            data["startDate"] = self.local_start.isoformat()
+            if end := self.local_end:
+                data["endDate"] = end.isoformat()
+        # schema.org has no tentative status
+        if self.status != EventStatus.TENTATIVE:
+            status = AP_EVENT_STATUS[EventStatus(self.status)]
+            data["eventStatus"] = "https://schema.org/" + status
+        locations: list[dict[str, Any]] = []
+        if place := self.shown_place:
+            locations.append(place.to_schema_org())
+        elif self.venue_name or self.venue_address:
+            venue: dict[str, Any] = {"@type": "Place"}
+            if self.venue_name:
+                venue["name"] = self.venue_name
+            if self.venue_address:
+                venue["address"] = self.venue_address
+            locations.append(venue)
+        if self.online_url:
+            locations.append({"@type": "VirtualLocation", "url": self.online_url})
+        if locations:
+            data["location"] = locations[0] if len(locations) == 1 else locations
+        data["eventAttendanceMode"] = "https://schema.org/" + (
+            "OfflineEventAttendanceMode"
+            if not self.online_url
+            else "MixedEventAttendanceMode"
+            if len(locations) > 1
+            else "OnlineEventAttendanceMode"
+        )
+        if self.plain_content:
+            data["description"] = Truncator(self.plain_content).chars(500)
+        if image := self.cover_image_url:
+            data["image"] = image
+        if item := self.shown_related_item:
+            data["about"] = item.to_schema_org()
+        data["organizer"] = {
+            "@type": "Person",
+            "name": self.owner.display_name,
+            "url": self.owner.profile_uri,
+        }
+        return data
+
+    def to_schema_org_json(self) -> str:
+        return json_ld_dumps(self.to_schema_org())
 
     @property
     def ap_end_time(self) -> tuple[datetime, bool]:

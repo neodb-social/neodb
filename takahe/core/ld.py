@@ -5,6 +5,7 @@ import os
 import re
 import urllib.parse as urllib_parse
 from collections.abc import Container
+from typing import Any
 
 from dateutil import parser
 from pyld import jsonld
@@ -754,7 +755,7 @@ def _has_neodb_pieces(value) -> bool:
     return False
 
 
-def _has_events(value) -> bool:
+def _has_events(value: Any) -> bool:
     if isinstance(value, dict):
         return value.get("type") == "Event" or any(map(_has_events, value.values()))
     if isinstance(value, list):

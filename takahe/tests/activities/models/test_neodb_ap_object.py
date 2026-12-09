@@ -1081,6 +1081,10 @@ def test_event_wire_meets_gancio_schema(identity: Identity, config_system, visib
         assert event["published"].endswith("Z")
         assert event["updated"].endswith("Z")
         assert event["attachment"] == _EVENT_AP["attachment"]
+        # Mastodon shows the summary, which tells when and where; the content
+        # stays the description, as event software reads it
+        assert event["summary"] == _EVENT_AP["summary"]
+        assert event["content"] == _EVENT_AP["content"]
 
 
 @pytest.mark.django_db
