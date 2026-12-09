@@ -47,7 +47,9 @@
           {% for row in rows %}
             <div class="my-event">
               <small class="my-event-answer">
-                {% if row.answer == "going" %}
+                {% if row.pending %}
+                  <i class="fa-regular fa-hourglass-half"></i> {% trans "Waiting for the organizer" %}
+                {% elif row.answer == "going" %}
                   <i class="fa-solid fa-circle-check"></i> {% trans "Going" %}
                 {% elif row.answer == "maybe" %}
                   <i class="fa-solid fa-circle-question"></i> {% trans "Maybe" %}

@@ -16,6 +16,16 @@ _SECRET_QUERY = re.compile(
 )
 
 
+# the secret of a private calendar feed is a segment of its path
+_SECRET_PATH = re.compile(r"(/calendar/)[^/?#]+(\.ics)")
+
+
+def _redact_secret_path(data: dict, key: str) -> None:
+    value = data.get(key)
+    if isinstance(value, str) and _SECRET_PATH.search(value):
+        data[key] = _SECRET_PATH.sub(r"\1[Filtered]\2", value)
+
+
 def _strip_secret_query(data: dict, url_key: str, query_key: str) -> None:
     url = data.get(url_key)
     if isinstance(url, str) and _SECRET_QUERY.search(url):
@@ -26,7 +36,8 @@ def _strip_secret_query(data: dict, url_key: str, query_key: str) -> None:
 
 
 def before_send(event: "Event", hint: "Hint") -> "Event":
-    """Drop cookies and credential-bearing query strings from an event or transaction."""
+    """Drop cookies, credential-bearing query strings and the secret of a
+    calendar feed from an event or transaction."""
     request: Any = event.get("request")
     if isinstance(request, dict):
         request.pop("cookies", None)
@@ -36,6 +47,8 @@ def before_send(event: "Event", hint: "Hint") -> "Event":
                 if key.lower() == "cookie":
                     headers[key] = "[Filtered]"
         _strip_secret_query(request, "url", "query_string")
+        _redact_secret_path(request, "url")
+    _redact_secret_path(event, "transaction")  # pyrefly: ignore[bad-argument-type]
     spans: Any = event.get("spans") or []
     for span in spans:
         data = span.get("data") if isinstance(span, dict) else None

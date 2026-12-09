@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -9,7 +9,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 from journal.models import Event
-from takahe.models import Post
+from journal.models import attending
+from takahe.models import Post, PostInteraction
 from takahe.utils import Takahe
 from tests.journal.test_event_invite import api_token
 from tests.journal.test_event_notify import _answer, _peer_event
@@ -155,6 +156,74 @@ class TestMyEvents:
         assert "DTSTART:00030531T100000Z" in lines
         assert lines.count("END:VCALENDAR") == 1
         assert not any(line.startswith(("ATTENDEE", "X-EVIL")) for line in lines)
+
+    def test_hostile_peer_event_among_good_ones(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        far = _peer_event(self.remote, 61, name="Far edit", content="x" * 200000)
+        Post.objects.filter(pk=far.pk).update(
+            published=timezone.now() - timedelta(days=1),
+            edited=datetime(9990, 1, 1, tzinfo=UTC),
+        )
+        boom = _peer_event(self.remote, 62, name="Boom")
+        for post in (far, boom):
+            _answer(self.me, post.pk, "going")
+        real = Event.plain_content.fget
+
+        def plain(event: Event) -> str:
+            if event.title == "Boom":
+                raise RuntimeError("cannot render")
+            return real(event)  # pyrefly: ignore[not-callable]
+
+        monkeypatch.setattr(Event, "plain_content", property(plain))
+        _client(self.me).post(reverse("journal:calendar_link"))
+        token = Preference.objects.get(user=self.me).calendar_token
+        assert token
+        r = Client().get(reverse("journal:private_events_ics", args=[token]))
+        assert r.status_code == 200
+        lines = r.content.decode().replace("\r\n ", "").split("\r\n")
+        assert "SUMMARY:Far edit" in lines
+        assert "SUMMARY:Boom" not in lines
+        assert "SUMMARY:Host going" in lines
+        assert lines.count("BEGIN:VEVENT") == lines.count("END:VEVENT")
+        sequence = next(
+            int(line.split(":")[1])
+            for i, line in enumerate(lines)
+            if line.startswith("SEQUENCE:") and "SUMMARY:Far edit" in lines[i : i + 8]
+        )
+        assert 0 < sequence <= 10**8
+
+    def test_old_answer_to_far_event_and_pending_join(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        far = self._event(self.host, "Far future", timezone.now() + timedelta(days=300))
+        old = _answer(self.me, far.latest_post_id, "going")
+        # newer answers, to posts that are not events, come after it
+        for i in range(3):
+            note = Post.objects.create(
+                author_id=self.host.identity.pk,
+                local=True,
+                type="Note",
+                content=f"<p>Note {i}</p>",
+                visibility=0,
+                state="fanned_out",
+            )
+            PostInteraction.objects.create(
+                type="rsvp",
+                identity_id=self.me.identity.pk,
+                post_id=note.pk,
+                value="going",
+                state="fanned_out",
+            )
+        monkeypatch.setattr(attending, "EVENTS_READ", 2)
+        upcoming, _ = attending.event_entries(self.me.identity)
+        assert old.post_id in {e.post_id for e in upcoming}
+        pending = _peer_event(self.remote, 63, name="Pending join")
+        row = _answer(self.me, pending.pk, "going")
+        row.metadata = {"approval": "pending"}
+        row.save()
+        html = _client(self.me).get(reverse("journal:my_events")).content.decode()
+        assert "Waiting for the organizer" in html
 
     def test_api(self) -> None:
         headers = {"HTTP_AUTHORIZATION": f"Bearer {api_token(self.me)}"}

@@ -248,6 +248,21 @@ def _place_at(url: str, may_fetch: bool) -> Place | None:
     )
 
 
+def _ap_location_urls(location: Any) -> list[str]:
+    """The URLs of an AS location that may name a place: the http ids and
+    urls of its first locations that are not virtual, at most
+    _AP_LOCATION_URLS of them."""
+    locations = location if isinstance(location, list) else [location]
+    urls: list[str] = []
+    for loc in locations[:_AP_LOCATIONS]:
+        if not isinstance(loc, dict) or loc.get("type") == "VirtualLocation":
+            continue
+        for url in (loc.get("id"), loc.get("url")):
+            if _is_http_url(url) and url not in urls:
+                urls.append(url)
+    return urls[:_AP_LOCATION_URLS]
+
+
 # what the location of a plain Note of a peer resolved to: a place id, or 0
 _NOTE_PLACE_KEY = "note_place:"
 _NOTE_PLACE_TTL = 3600
@@ -263,12 +278,9 @@ def resolve_note_places(posts: "list[Post]") -> None:
     for post in posts:
         if post.__dict__.get("piece") is not None:
             continue
-        urls = [
-            loc[k]
-            for loc in post.note_locations[:_AP_LOCATIONS]
-            for k in ("id", "url")
-            if isinstance(loc.get(k), str)
-        ]
+        # the key is what the resolver reads, so that two locations it reads
+        # the same share it, and no others
+        urls = _ap_location_urls(post.note_locations)
         if urls:
             digest = hashlib.sha256("\n".join(urls).encode()).hexdigest()
             keys[post.pk] = _NOTE_PLACE_KEY + digest
@@ -1209,15 +1221,7 @@ class Event(Piece):
         or an OpenStreetMap element (openstreetmap.org or places.pub). Never
         by name or coordinates, so the places of Mobilizon and Gancio, whose
         ids are their own pages, match none."""
-        locations = location if isinstance(location, list) else [location]
-        urls: list[str] = []
-        for loc in locations[:_AP_LOCATIONS]:
-            if not isinstance(loc, dict) or loc.get("type") == "VirtualLocation":
-                continue
-            for url in (loc.get("id"), loc.get("url")):
-                if _is_http_url(url) and url not in urls:
-                    urls.append(url)
-        for url in urls[:_AP_LOCATION_URLS]:
+        for url in _ap_location_urls(location):
             if place := _place_at(url, may_fetch):
                 return place
         return None

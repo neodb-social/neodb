@@ -82,7 +82,10 @@ def _initial(request: AuthedHttpRequest, event: Event | None) -> dict[str, Any]:
         "share_to_mastodon": False,
         "rsvp_enabled": event.rsvp_enabled,
         "invitees": " ".join(
-            f"@{i.handle}" for i in event.invitees.order_by("username", "domain_name")
+            f"@{i.handle}"
+            for i in event.invitees.filter(deleted__isnull=True).order_by(
+                "username", "domain_name"
+            )
         ),
         "_place": event.shown_place,
     }
@@ -109,7 +112,11 @@ def event_edit(
             {"form": form, "event": event, "place": place},
         )
     form = EventForm(
-        request.POST, request.FILES, initial=initial, owner=request.user.identity
+        request.POST,
+        request.FILES,
+        initial=initial,
+        owner=request.user.identity,
+        invited=list(event.invitees.filter(deleted__isnull=True)) if event else [],
     )
     if not form.is_valid():
         return render(
@@ -302,7 +309,7 @@ def my_events(request: AuthedHttpRequest) -> HttpResponse:
     entries = list(page.object_list)
     posts = {p.pk: p for p in Takahe.get_posts([e.post_id for e in entries])}
     rows = [
-        {"post": posts[e.post_id], "answer": e.answer}
+        {"post": posts[e.post_id], "answer": e.answer, "pending": e.pending}
         for e in entries
         if e.post_id in posts
     ]

@@ -1047,17 +1047,19 @@ class NdjsonImporter(BaseImporter):
         }
 
     def import_event_answer(self, data: Dict[str, Any]) -> BaseImporter.ImportResult:
-        """Give again an answer to an event: only to one known here, found
-        by its id without a fetch, that the member sees and that still takes
-        the answer, and only when the member has none to it; else skipped."""
+        """Give again a going or maybe to an event of this site, found by
+        its id, that the member sees and that still takes the answer (not over
+        or cancelled), and only when the member has none to it; else skipped.
+        An answer to a peer's event would be sent to it, so an import gives
+        none, and not going is not given again either."""
         try:
             uri = data.get("event")
             answer = data.get("answer")
-            if not isinstance(uri, str) or answer not in Takahe.RSVP_ANSWERS:
+            if not isinstance(uri, str) or answer not in ("going", "maybe"):
                 return "skipped"
             identity_pk = self.user.identity.pk
             post = Takahe.event_post_by_uri(uri, identity_pk)
-            if post is None or Takahe.has_rsvp(post.pk, identity_pk):
+            if post is None or not post.local or Takahe.has_rsvp(post.pk, identity_pk):
                 return "skipped"
             if rsvp_refusal(post, identity_pk, answer):
                 return "skipped"

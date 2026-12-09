@@ -1,5 +1,6 @@
 """iCalendar (RFC 5545) for events, written by hand."""
 
+import logging
 import re
 from collections.abc import Iterable
 from datetime import UTC, date, datetime, timedelta
@@ -9,6 +10,8 @@ from django.utils import timezone
 from django.utils.text import Truncator
 
 from .models import Event, EventStatus
+
+logger = logging.getLogger(__name__)
 
 ICAL_MEDIA_TYPE = "text/calendar; charset=utf-8"
 _LINE_OCTETS = 75
@@ -133,9 +136,14 @@ def calendar(
         lines.append(f"X-WR-CALNAME:{escape_text(name)}")
     stamp = timezone.now()
     for entry in events:
-        if isinstance(entry, tuple):
-            lines += vevent(entry[0], stamp, entry[1], entry[2])
-        else:
-            lines += vevent(entry, stamp)
+        try:
+            if isinstance(entry, tuple):
+                lines += vevent(entry[0], stamp, entry[1], entry[2])
+            else:
+                lines += vevent(entry, stamp)
+        except Exception:
+            # one event that cannot be written leaves out only it
+            event = entry[0] if isinstance(entry, tuple) else entry
+            logger.exception(f"unable to write {event.uuid or event.title!r}")
     lines.append("END:VCALENDAR")
     return "".join(fold(line) + "\r\n" for line in lines)

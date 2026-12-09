@@ -1602,7 +1602,11 @@ class Post(models.Model):
         return self.quoted_post()
 
     def reply_prepend(self, exclude_handle: Identity | None = None) -> str:
-        m = set([self.author] + list(self.mentions.all()))
+        # an event mentions the people invited to it, whom a reply leaves out
+        m = set(
+            [self.author]
+            + ([] if self.type == self.Types.event else list(self.mentions.all()))
+        )
         if exclude_handle:
             m.discard(exclude_handle)
         return "".join(["@" + i.handle + " " for i in m])

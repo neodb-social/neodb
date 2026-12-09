@@ -178,17 +178,32 @@ class Takahe:
         found: list[Identity] = []
         unknown: list[str] = []
         for handle in handles:
-            name = handle.strip().lstrip("@").lower()
-            username, _, domain = name.partition("@")
+            username, _, domain = handle.strip().lstrip("@").partition("@")
+            domain = domain.lower()
             local = (
                 not domain or Domain.objects.filter(domain=domain, local=True).exists()
             )
+            # a peer's name is kept as typed; one known here in another case
+            # is taken without a lookup when it is the only one
+            known = (
+                []
+                if local
+                else list(
+                    Identity.objects.filter(
+                        username__iexact=username, domain_id=domain, local=False
+                    )[:2]
+                )
+            )
             try:
-                identity = Identity.by_username_and_domain(
-                    username=username,
-                    domain=domain or author.domain_id,
-                    fetch=not local,
-                    local=local,
+                identity = (
+                    known[0]
+                    if len(known) == 1 and known[0].username != username
+                    else Identity.by_username_and_domain(
+                        username=username,
+                        domain=domain or author.domain_id,
+                        fetch=not local,
+                        local=local,
+                    )
                 )
             except Exception as e:
                 logger.info(f"unable to resolve {handle}: {e}")

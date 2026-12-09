@@ -3,6 +3,6 @@
 {% firstof event.piece.title event.post.event_name as event_title %}
 {% if event.answer == "maybe" %}
   {% blocktrans %}may go to your event <a href="{{ event_url }}">{{ event_title }}</a>{% endblocktrans %}
-{% else %}
+{% elif event.answer == "going" %}
   {% blocktrans %}is going to your event <a href="{{ event_url }}">{{ event_title }}</a>{% endblocktrans %}
 {% endif %}

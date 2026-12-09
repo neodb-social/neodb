@@ -23,6 +23,10 @@ logger = logging.getLogger(__name__)
 # how many organized events, and how many answers, are read for a member;
 # the newest of each
 EVENTS_READ = 1000
+# of the text of a peer's event, what a calendar is given; it shows less
+_PEER_BODY_CHARS = 10000
+# a peer's dates are its own: the SEQUENCE made of them stays in this range
+_PEER_SEQUENCE_MAX = 10**8
 _DELETED = ("deleted", "deleted_fanned_out")
 
 
@@ -51,6 +55,8 @@ class EventEntry:
     over_at: datetime
     # going or maybe; None for an event the member organizes
     answer: str | None
+    # a Join that the organizer of a peer's event has not approved yet
+    pending: bool = False
 
 
 def event_entries(
@@ -75,19 +81,25 @@ def event_entries(
                 post_id, event.start_time, event.ends_at, None
             )
     answers: dict[int, str] = {}
+    pending: set[int] = set()
     for post_id, value, metadata in (
         PostInteraction.objects.filter(
             identity_id=identity.pk,
             type="rsvp",
             state__in=["new", "fanned_out"],
             value__in=["going", "maybe"],
+            post__type="Event",
         )
+        .exclude(post__state__in=_DELETED)
         .order_by("-pk")
         .values_list("post_id", "value", "metadata")[:EVENTS_READ]
     ):
-        if isinstance(metadata, dict) and metadata.get("approval") == "rejected":
+        approval = metadata.get("approval") if isinstance(metadata, dict) else None
+        if approval == "rejected" or post_id in answers:
             continue
-        answers.setdefault(post_id, value)
+        answers[post_id] = value
+        if approval == "pending":
+            pending.add(post_id)
     posts = Takahe.filter_posts_visible_to(
         Post.objects.filter(pk__in=list(answers), type="Event").exclude(
             state__in=_DELETED
@@ -100,7 +112,11 @@ def event_entries(
         if times is None or post_id in entries:
             continue
         entries[post_id] = EventEntry(
-            post_id, times.start, times.over_at, answers[post_id]
+            post_id,
+            times.start,
+            times.over_at,
+            answers[post_id],
+            post_id in pending,
         )
     upcoming = sorted(
         (e for e in entries.values() if e.over_at > now),
@@ -170,9 +186,23 @@ def calendar_entries(
         if post.local:
             result.append((event, None, None))
             continue
+        # the same SEQUENCE whether a piece of the event is kept here or not
+        event.sequence = _peer_sequence(post)
+        event.body = (event.body or "")[:_PEER_BODY_CHARS]
         uid = hashlib.sha256((post.object_uri or "").encode()).hexdigest()[:32]
         result.append((event, f"{uid}@{settings.SITE_DOMAIN}", post.url))
     return result
+
+
+def _peer_sequence(post: Post) -> int:
+    """No SEQUENCE comes with a peer's event: one more for each minute
+    between its first and its last version."""
+    published = post.published or post.created
+    edited = post.edited or published
+    if not published or not edited:
+        return 0
+    minutes = int((edited - published).total_seconds()) // 60
+    return min(max(minutes, 0), _PEER_SEQUENCE_MAX)
 
 
 def _event_of_post(post: Post) -> Event | None:
@@ -185,13 +215,12 @@ def _event_of_post(post: Post) -> Event | None:
     fields["location_name"] = (details.get("venue") or "")[:500]
     fields["address"] = (details.get("address") or "")[:1000]
     fields.pop("rsvp_enabled", None)
+    fields["body"] = (fields.get("body") or "")[:_PEER_BODY_CHARS]
     published = post.published or timezone.now()
     edited = post.edited or published
     return Event(
         **fields,
         created_time=published,
         edited_time=edited,
-        # no SEQUENCE comes with a peer's event: one more for each minute
-        # between the first and the last version
-        sequence=max(int((edited - published).total_seconds()) // 60, 0),
+        sequence=_peer_sequence(post),
     )

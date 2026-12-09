@@ -405,6 +405,10 @@ To an event from another server, a member here answers as the event asks:
 Each answer goes to the organizer only, never to followers. Members who answer
 going or maybe to a public or unlisted event get its updates and its deletion.
 
+The data export of a member holds their answers. An import gives a going or
+maybe again only to an event of this site that is not over and that the
+member sees, so it sends nothing to other servers; it gives no not going.
+
 Members here who answered going or maybe are told when an event is cancelled
 or no longer cancelled, or when its time, place or online link changes, by
 an `Update` from a peer or by an edit here; a change of the text only tells

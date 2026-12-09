@@ -33,6 +33,8 @@ class TestEventAnswerExport:
         self.followers = self._event("Followers", now + timedelta(days=3), visibility=1)
         self.past = self._event("Past", now - timedelta(days=3))
         self.cancelled = self._event("Cancelled", now + timedelta(days=4))
+        self.second = self._event("Second", now + timedelta(days=5))
+        self.over = self._event("Over", now - timedelta(days=2))
         self.peer = _peer_event(self.remote, 51)
         Takahe.follow(self.member.identity.pk, self.host.identity.pk, True)
         me = self.member.identity.pk
@@ -40,6 +42,8 @@ class TestEventAnswerExport:
         Takahe.set_rsvp(self.followers.latest_post_id or 0, me, "maybe")
         Takahe.set_rsvp(self.past.latest_post_id or 0, me, "declined")
         Takahe.set_rsvp(self.cancelled.latest_post_id or 0, me, "going")
+        Takahe.set_rsvp(self.second.latest_post_id or 0, me, "going")
+        Takahe.set_rsvp(self.over.latest_post_id or 0, me, "going")
         Takahe.set_rsvp(self.peer.pk, me, "going")
         self.cancelled.cancel()
 
@@ -77,6 +81,8 @@ class TestEventAnswerExport:
             self.followers.latest_post.object_uri: "maybe",  # pyrefly: ignore[missing-attribute]
             self.past.latest_post.object_uri: "declined",  # pyrefly: ignore[missing-attribute]
             self.cancelled.latest_post.object_uri: "going",  # pyrefly: ignore[missing-attribute]
+            self.second.latest_post.object_uri: "going",  # pyrefly: ignore[missing-attribute]
+            self.over.latest_post.object_uri: "going",  # pyrefly: ignore[missing-attribute]
             self.peer.object_uri: "going",
         }
         assert all(r["published"] for r in records)
@@ -110,9 +116,10 @@ class TestEventAnswerExport:
         importer = NdjsonImporter.create(user=self.member, file=str(path), visibility=0)
         importer.run()
         assert importer.metadata["failed"] == 0
+        # only a going or maybe to an event here that is not over comes back:
+        # not a not going, nor one to a peer's event, which would be sent
         after = self._answers()
         assert after == {
             self.open.latest_post_id: "maybe",
-            self.past.latest_post_id: "declined",
-            self.peer.pk: "going",
+            self.second.latest_post_id: "going",
         }

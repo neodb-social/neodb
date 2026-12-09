@@ -12,6 +12,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from catalog.models import Place
+from journal.models.event import resolve_note_places
 from takahe.models import Post
 from tests.journal.test_shelf_federation import _make_remote_identity
 from users.models import APIdentity, User
@@ -91,6 +92,19 @@ class TestNoteLocation:
         assert "<script>alert(1)</script>" not in html
         assert "Harbour &lt;script&gt;alert(1)&lt;/script&gt; &amp; pier" in html
         assert "pixel.example/places" not in html
+
+    def test_virtual_location_does_not_share_the_key(self) -> None:
+        place = _note(self.remote, [{"type": "Place", "id": self.place.absolute_url}])
+        virtual = _note(
+            self.remote,
+            [{"type": "VirtualLocation", "url": self.place.absolute_url}],
+        )
+        for order in ([place, virtual], [virtual, place]):
+            posts = [Post.objects.get(pk=p.pk) for p in order]
+            resolve_note_places(posts)
+            by_pk = {p.pk: p for p in posts}
+            assert by_pk[place.pk].note_place == self.place
+            assert by_pk[virtual.pk].note_place is None
 
     def test_no_location(self) -> None:
         _note(self.remote, None)

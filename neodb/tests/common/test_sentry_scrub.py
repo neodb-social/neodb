@@ -85,3 +85,16 @@ def test_scrubber_masks_oauth_form_fields() -> None:
     assert data["grant_type"] == "x"
     assert data["client_secret"] != "cs"
     assert data["refresh_token"] != "rt"
+
+
+def test_before_send_redacts_calendar_token() -> None:
+    event = {
+        "transaction": "/calendar/s3cr3t-T0ken_x.ics",
+        "request": {"url": "https://site.example/calendar/s3cr3t-T0ken_x.ics"},
+    }
+    sent = _send(event)
+    assert sent["request"]["url"] == "https://site.example/calendar/[Filtered].ics"
+    assert sent["transaction"] == "/calendar/[Filtered].ics"
+    assert "s3cr3t" not in str(sent)
+    other = {"request": {"url": "https://site.example/event/abc.ics"}}
+    assert _send(other)["request"]["url"] == "https://site.example/event/abc.ics"

@@ -322,7 +322,7 @@ class EventForm(forms.Form):
     invitees = forms.CharField(
         label=_("Invite people"),
         required=False,
-        max_length=5000,
+        max_length=4000,
         widget=forms.Textarea(
             attrs={"rows": 2, "placeholder": "@name @name@example.org"}
         ),
@@ -338,17 +338,31 @@ class EventForm(forms.Form):
     )
 
     def __init__(
-        self, *args: Any, owner: APIdentity | None = None, **kwargs: Any
+        self,
+        *args: Any,
+        owner: APIdentity | None = None,
+        invited: list[APIdentity] | None = None,
+        **kwargs: Any,
     ) -> None:
+        """``invited`` are the people the event invites now, whose handles
+        are taken again without a lookup."""
         super().__init__(*args, **kwargs)
         self.owner = owner
+        self.invited = invited or []
+
+    def _handle_key(self, handle: str) -> tuple[str, str]:
+        username, _, domain = handle.lstrip("@").partition("@")
+        owner_domain = (self.owner.domain_name if self.owner else "") or ""
+        return username.lower(), (domain or owner_domain).lower()
 
     def clean_invitees(self) -> list[APIdentity] | None:
         """The people a handle names, @name here or @name@host elsewhere, as
-        a mention names them; None when the form has no such field."""
+        a mention names them; None when the form has no such field. Those
+        invited already are matched by name and site, in any case, with no
+        lookup; only new handles are looked up, a peer's over the network."""
         if "invitees" not in self.data or self.owner is None:
             return None
-        handles: list[str] = []
+        handles: dict[tuple[str, str], str] = {}
         for handle in re.split(r"[\s,;]+", self.cleaned_data.get("invitees") or ""):
             handle = handle.strip()
             if not handle:
@@ -357,8 +371,9 @@ class EventForm(forms.Form):
                 raise forms.ValidationError(
                     _("Not a handle: %(handle)s"), params={"handle": handle}
                 )
-            if handle.lower() not in (h.lower() for h in handles):
-                handles.append(handle)
+            handles.setdefault(self._handle_key(handle), handle)
+            if len(handles) > INVITEE_LIMIT:
+                break
         if len(handles) > INVITEE_LIMIT:
             raise forms.ValidationError(
                 ngettext(
@@ -368,13 +383,21 @@ class EventForm(forms.Form):
                 ),
                 params={"limit": INVITEE_LIMIT},
             )
-        identities, unknown = Takahe.resolve_handles(handles, self.owner.pk)
+        invited = {
+            ((i.username or "").lower(), (i.domain_name or "").lower()): i
+            for i in self.invited
+        }
+        kept = [invited[key] for key in handles if key in invited]
+        new = [handle for key, handle in handles.items() if key not in invited]
+        identities, unknown = (
+            Takahe.resolve_handles(new, self.owner.pk) if new else ([], [])
+        )
         if unknown:
             raise forms.ValidationError(
                 _("No one found for %(handles)s"),
                 params={"handles": ", ".join(unknown)},
             )
-        return [Takahe.get_or_create_remote_apidentity(i) for i in identities]
+        return kept + [Takahe.get_or_create_remote_apidentity(i) for i in identities]
 
     def clean_related_item(self) -> Item | None:
         value = self.cleaned_data.get("related_item", "").strip()
