@@ -230,7 +230,11 @@ def place_picker_context(source: Piece | None, item: Item) -> dict[str, Any]:
 
 def _can_search_osm() -> bool:
     # a pick reads the place from Nominatim
-    return bool(photon_url() and nominatim_url())
+    return bool(
+        photon_url()
+        and nominatim_url()
+        and OpenStreetMap in SiteManager.get_sites_for_search()
+    )
 
 
 @login_required

@@ -13,6 +13,7 @@ from catalog.models import Movie, Place, PlaceType
 from journal.models import (
     Attachment,
     Checkin,
+    Comment,
     Mark,
     ShelfMember,
     ShelfType,
@@ -167,6 +168,14 @@ class TestCheckin:
         assert mark.shelfmember.metadata[MADE_BY_CHECKIN_KEY] == checkin.uuid
         new_posts = {p.pk for p in _live_posts(self.identity)} - wishlist_posts
         assert new_posts == {checkin.latest_post_id}
+
+    def test_been_there_keeps_a_lone_comment_private(self):
+        Comment.comment_item(self.place, self.identity, "Secret", visibility=2)
+        Checkin.check_in(self.identity, self.place, "Here", visibility=0)
+        mark = Mark(self.identity, self.place)
+        assert mark.shelf_type == ShelfType.COMPLETE
+        assert mark.visibility == 2
+        assert mark.comment is not None and mark.comment.visibility == 2
 
     def test_been_there_keeps_a_private_wish_private(self):
         Mark(self.identity, self.place).update(

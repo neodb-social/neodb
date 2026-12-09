@@ -303,7 +303,7 @@ class Checkin(PostMediaMixin, Content):
         super().delete_index()
         source.update_index()
 
-    def save(self, *args, **kwargs):
+    def save(self, *args: Any, **kwargs: Any) -> None:
         super().save(*args, **kwargs)
         # by an edit, the Where of its source, or make_private
         self.narrow_made_mark()
@@ -410,17 +410,21 @@ class Checkin(PostMediaMixin, Content):
     @classmethod
     def _clamp_published(cls, obj: dict[str, Any]) -> dict[str, Any]:
         """A peer may date a visit in the future, which would stay at the top
-        of the place page; the visit time is no later than now."""
-        try:
-            published = datetime.fromisoformat(obj["published"])
-            if published.tzinfo is None:
-                published = published.replace(tzinfo=UTC)
-            clamped = cls.visit_time(published)
-        except KeyError, TypeError, ValueError:
-            return obj
-        if clamped == published:
-            return obj
-        return {**obj, "published": clamped.isoformat()}
+        of the place page; the visit time is no later than now. A time with no
+        offset is UTC, and is rewritten with it so that it is not read in the
+        zone of this site."""
+        times: dict[str, str] = {}
+        for key in ("published", "updated"):
+            try:
+                value = datetime.fromisoformat(obj[key])
+            except KeyError, TypeError, ValueError:
+                continue
+            aware = value if value.tzinfo else value.replace(tzinfo=UTC)
+            if key == "published":
+                aware = cls.visit_time(aware)
+            if aware != value or value.tzinfo is None:
+                times[key] = aware.isoformat()
+        return {**obj, **times} if times else obj
 
     @override
     @classmethod
@@ -506,11 +510,21 @@ class Checkin(PostMediaMixin, Content):
             return
         if current.created_time > self.created_time:
             self.past_visit = True
-        else:
+        elif self.told_by(source):
             # the latest post of the source tells about this visit next
             Checkin.demote_current(
                 source.pk, keep=self, told_by_post_id=source.latest_post_id
             )
+            source.__dict__.pop("embedded_checkin", None)
+        else:
+            # no post tells about this visit, so nothing renders the latest
+            # post of the source again: take the past visit out of it
+            post_id = source.latest_post_id
+            if post_id and Takahe.remove_from_post(
+                post_id, current.absolute_url, PLACE_PHRASE_CLASS
+            ):
+                JournalIndex.instance().replace_posts(Takahe.get_posts([post_id]))
+            Checkin.demote_current(source.pk, keep=self, told_by_post_id=post_id)
             source.__dict__.pop("embedded_checkin", None)
 
     @classmethod
@@ -632,13 +646,17 @@ class Checkin(PostMediaMixin, Content):
         if mark.shelf_type not in (None, ShelfType.WISHLIST):
             return
         member = mark.shelfmember
+        # with no mark, a comment or rating of the place may still exist
+        kept = (
+            [mark.visibility]
+            if member
+            else [p.visibility for p in (mark.comment, mark.rating) if p]
+        )
         mark.update(
             ShelfType.COMPLETE,
             comment_text=mark.comment_text,
             rating_grade=mark.rating_grade,
-            visibility=max(mark.visibility, self.visibility)
-            if member
-            else self.visibility,
+            visibility=max([self.visibility, *kept]),
             metadata={
                 **(member.metadata if member else {}),
                 MADE_BY_CHECKIN_KEY: self.uuid,

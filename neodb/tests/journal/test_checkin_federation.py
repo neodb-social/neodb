@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import patch
 
@@ -234,6 +234,22 @@ class TestCheckinInbound:
         checkin = Checkin.objects.get(owner=self.identity)
         assert before <= checkin.created_time <= timezone.now()
         assert checkin.edited_time <= timezone.now()
+
+    def test_past_visit_without_an_offset_is_utc(self):
+        obj = {
+            **self._piece("Checkin", self.place),
+            "published": "2025-03-01T20:00:00",
+            "updated": "2025-03-01T21:00:00",
+        }
+        self._fetch(self.place, [obj])
+        checkin = Checkin.objects.get(owner=self.identity)
+        assert checkin.created_time == datetime(2025, 3, 1, 20, tzinfo=UTC)
+        assert checkin.edited_time == datetime(2025, 3, 1, 21, tzinfo=UTC)
+        # an update that has no "updated" compares against the stored times
+        again = {**obj, "content": "Later"}
+        del again["updated"]
+        self._fetch(self.place, [again])
+        assert Checkin.objects.filter(owner=self.identity).count() == 1
 
     def test_place_page_shows_latest_visit_per_member(self):
         self._fetch(self.place, [self._piece("Checkin", self.place, content="First")])

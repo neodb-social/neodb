@@ -20,6 +20,7 @@ from catalog.models import (
     SiteName,
 )
 from catalog.common import downloaders
+from catalog.common.sites import SiteManager
 from catalog.search import ExternalSearchResultItem, Suggestion
 from catalog.sites.fedi import FediverseInstance
 from catalog.sites.osm import OpenStreetMap
@@ -211,6 +212,11 @@ def test_place_search(user, amc, monkeypatch, isolated_cache):
     assert calls == ["amc"]
     assert cache.get(f"ext_p1_{get_language()}_search_place_amc") is None
     assert _client().get(url, {"q": "amc"}).status_code == 302
+    # an operator who takes OpenStreetMap out of the search sites stops it
+    monkeypatch.setattr(SiteManager, "get_sites_for_search", lambda: [])
+    html = client.get(url, {"q": "rex", "osm": "1"}).content.decode()
+    assert calls == ["amc"]
+    assert "place-search-osm" not in html
 
 
 def test_place_pick_existing(user, amc):

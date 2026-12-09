@@ -538,6 +538,29 @@ def test_one_current_visit_per_source(user, movie, amc, rex):
     assert visit.past_visit
 
 
+def test_imported_private_visit_takes_the_past_one_out_of_the_post(
+    user, movie, amc, rex
+):
+    Mark(user.identity, movie).update(ShelfType.COMPLETE, "", None, [], 0, place=amc)
+    member = mark_member(user, movie)
+    assert member.latest_post_id
+    old = Checkin.objects.get(source_id=member.pk)
+    visit = Checkin(
+        owner=user.identity,
+        item=rex,
+        source=member,
+        visibility=2,
+        created_time=timezone.now(),
+    )
+    visit.settle_import()
+    assert not visit.past_visit
+    old = Checkin.objects.get(pk=old.pk)
+    assert old.past_visit
+    # no post tells about the private visit, so nothing renders this post again
+    assert member.latest_post_id not in old.all_post_ids
+    _assert_place_gone(Post.objects.get(pk=member.latest_post_id), amc)
+
+
 def test_concurrent_review_save_changes_the_visit(user, amc, rex, monkeypatch):
     show = Exhibition.objects.create(localized_title=[{"lang": "en", "text": "Show"}])
     Review.update_item_review(show, user.identity, "T", "B", 0, place=amc)
