@@ -1,9 +1,22 @@
+import logging
 from collections.abc import Iterable
-
+from typing import Any
 from urllib.parse import urlparse
 
+from core.event_time import (
+    RSVP_ACCEPT,
+    RSVP_JOIN,
+    needs_approval,
+    rsvp_dialect,
+    takes_attendees,
+)
 from core.exceptions import ActivityPubFormatError, ActorMismatchError
-from core.ld import format_ld_date, get_str_or_id, parse_ld_date
+from core.ld import (
+    format_ld_date,
+    get_first_concrete_type,
+    get_str_or_id,
+    parse_ld_date,
+)
 from core.snowflake import Snowflake
 from django.conf import settings
 from django.db import models, transaction
@@ -14,7 +27,33 @@ from activities.models.fan_out import FanOut
 from activities.models.post import Post, PostStates
 from activities.models.post_types import QuestionData, vote_value
 from activities.models.timeline_event import TimelineEvent
-from users.models import Block, Identity
+from users.models import Block, Follow, FollowStates, Identity
+
+logger = logging.getLogger(__name__)
+
+# the answers of an rsvp interaction, in its value
+RSVP_GOING = "going"
+RSVP_MAYBE = "maybe"
+RSVP_DECLINED = "declined"
+RSVP_ANSWERS = (RSVP_GOING, RSVP_MAYBE, RSVP_DECLINED)
+# what the organizer said to a Join of a member here, in its metadata
+RSVP_PENDING = "pending"
+RSVP_ACCEPTED = "accepted"
+RSVP_REJECTED = "rejected"
+# the answer each activity of a peer gives, by lowercased type
+_RSVP_FROM_AP = {
+    "join": RSVP_GOING,
+    "accept": RSVP_GOING,
+    "tentativeaccept": RSVP_MAYBE,
+    "reject": RSVP_DECLINED,
+    "tentativereject": RSVP_DECLINED,
+}
+_RSVP_TO_AP = {
+    RSVP_GOING: "Accept",
+    RSVP_MAYBE: "TentativeAccept",
+    RSVP_DECLINED: "Reject",
+}
+_DELETED_POST_STATES = ("deleted", "deleted_fanned_out")
 
 
 class PostInteractionStates(StateGraph):
@@ -41,6 +80,8 @@ class PostInteractionStates(StateGraph):
         # to just local follows if it's a remote boost)
         # Pin: send Add activity to all people who follow this user
 
+        if instance.type == PostInteraction.Types.rsvp:
+            return cls.handle_rsvp(instance)
         # Discard if blocked
         if Block.maybe_get(
             source=instance.post.author_id,
@@ -108,6 +149,8 @@ class PostInteractionStates(StateGraph):
         """
         # Undo Boost: send a copy to all people who follow this user
         # Undo Pin: send a Remove activity to all people who follow this user
+        if instance.type == PostInteraction.Types.rsvp:
+            return cls.handle_rsvp(instance)
         if instance.type == instance.Types.boost or instance.type == instance.Types.pin:
             for follow in instance.identity.inbound_follows.select_related(
                 "source", "target"
@@ -151,6 +194,30 @@ class PostInteractionStates(StateGraph):
         )
         return cls.undone_fanned_out
 
+    @classmethod
+    def handle_rsvp(cls, instance: "PostInteraction") -> None:
+        """
+        Sends what an answer to an event, given or taken back, owes a peer.
+
+        NeoDB changes the answer in place and sets the state again, maybe
+        while this runs on an older copy; so the row is read again under a
+        lock, and the state is set here, in the same transaction, rather
+        than by the stator after it.
+        """
+        with transaction.atomic():
+            row = (
+                PostInteraction.objects.select_for_update()
+                .select_related("identity", "post", "post__author")
+                .filter(pk=instance.pk)
+                .first()
+            )
+            if row is None or row.state not in [cls.new, cls.undone]:
+                return None
+            active = row.state == cls.new
+            row.fan_out_rsvp(active)
+            row.transition_perform(cls.fanned_out if active else cls.undone_fanned_out)
+        return None
+
 
 class PostInteraction(StatorModel):
     """
@@ -162,6 +229,8 @@ class PostInteraction(StatorModel):
         boost = "boost"
         vote = "vote"
         pin = "pin"
+        # an answer to an Event post, going, maybe or declined in value
+        rsvp = "rsvp"
 
     id = models.BigIntegerField(
         primary_key=True,
@@ -194,6 +263,12 @@ class PostInteraction(StatorModel):
     # Used to store any interaction extra text value like the vote
     # in the question/poll case
     value = models.CharField(max_length=50, blank=True, null=True)
+
+    # What else a type keeps. rsvp: of a peer, "dialect" (join or accept);
+    # of a member here to a peer's event, "sent" (the activity the peer has
+    # and not taken back), "seq" (the last activity number) and "approval"
+    # (pending, accepted or rejected, for a Join that the organizer approves)
+    metadata = models.JSONField(blank=True, null=True)
 
     # When the activity was originally created (as opposed to when we received it)
     # Mastodon only seems to send this for boosts, not likes
@@ -369,6 +444,125 @@ class PostInteraction(StatorModel):
 
         return votes
 
+    ### RSVP ###
+
+    @property
+    def rsvp_metadata(self) -> dict[str, Any]:
+        return self.metadata if isinstance(self.metadata, dict) else {}
+
+    @property
+    def rsvp_event(self) -> dict[str, Any]:
+        """The AS Event of the post answered, as kept in its type_data."""
+        data = self.post.type_data
+        obj = data.get("object") if isinstance(data, dict) else None
+        return obj if isinstance(obj, dict) else {}
+
+    def _rsvp_activity(self, type_: str, seq: int, obj: Any) -> dict[str, Any]:
+        # to the organizer only, never public: an answer is between the two
+        return {
+            "type": type_,
+            "id": f"{self.identity.actor_uri}#rsvp/{self.pk}/{seq}",
+            "actor": self.identity.actor_uri,
+            "object": obj,
+            "to": [self.post.author.actor_uri],
+            "published": format_ld_date(timezone.now()),
+        }
+
+    def sync_rsvp(self, active: bool) -> list[dict[str, Any]]:
+        """
+        The activities that bring the organizer's server in line with this
+        answer of a member here, in order; updates metadata and object_uri
+        without saving.
+
+        Join dialect: going sends Join, taking it back sends Leave; maybe
+        and declined stay here. Accept dialect: Accept, TentativeAccept or
+        Reject, and a change or taking it back first sends Undo of the one
+        before. An event that takes no answer gets nothing, and an answer
+        sent to it before is taken back.
+        """
+        meta = dict(self.rsvp_metadata)
+        sent = meta.get("sent") if isinstance(meta.get("sent"), dict) else None
+        seq = int(meta.get("seq") or 0)
+        event = self.rsvp_event
+        dialect = rsvp_dialect(event) if active else None
+        want = None
+        if dialect == RSVP_JOIN and self.value == RSVP_GOING:
+            want = "Join"
+        elif dialect == RSVP_ACCEPT:
+            want = _RSVP_TO_AP.get(self.value or "")
+        activities = []
+        if sent and sent.get("type") != want:
+            seq += 1
+            if sent.get("type") == "Join":
+                activities.append(
+                    self._rsvp_activity("Leave", seq, self.post.object_uri)
+                )
+            else:
+                activities.append(self._rsvp_activity("Undo", seq, sent))
+            sent = None
+            meta.pop("approval", None)
+        if want and not sent:
+            seq += 1
+            sent = self._rsvp_activity(want, seq, self.post.object_uri)
+            activities.append(sent)
+            if want == "Join" and needs_approval(event):
+                meta["approval"] = RSVP_PENDING
+            self.object_uri = sent["id"]
+        meta["seq"] = seq
+        if sent:
+            meta["sent"] = sent
+        else:
+            meta.pop("sent", None)
+        self.metadata = meta
+        return activities
+
+    def to_rsvp_accept_ap(self) -> dict[str, Any]:
+        """The organizer's Accept of the Join of a peer, the Join embedded
+        with its id, as Mobilizon matches it."""
+        author = self.post.author
+        return {
+            "type": "Accept",
+            "id": f"{self.post.object_uri}#accept/{self.pk}",
+            "actor": author.actor_uri,
+            "object": {
+                "type": "Join",
+                "id": self.object_uri,
+                "actor": self.identity.actor_uri,
+                "object": self.post.object_uri,
+            },
+            "to": [self.identity.actor_uri],
+        }
+
+    def fan_out_rsvp(self, active: bool) -> None:
+        """Queues what this answer owes a peer, and saves it."""
+        if self.post.state in _DELETED_POST_STATES:
+            return
+        documents: list[dict[str, Any]] = []
+        recipient = None
+        if self.identity.local and not self.post.local:
+            if self.identity.deleted:
+                return
+            documents = self.sync_rsvp(active)
+            recipient = self.post.author
+            self.save(update_fields=["metadata", "object_uri"])
+        elif (
+            active
+            and self.post.local
+            and not self.identity.local
+            and self.value == RSVP_GOING
+            and self.rsvp_metadata.get("dialect") == RSVP_JOIN
+        ):
+            documents = [self.to_rsvp_accept_ap()]
+            recipient = self.identity
+        for document in documents:
+            FanOut.objects.create(
+                type=FanOut.Types.interaction,
+                identity=recipient,
+                subject_post=self.post,
+                subject_post_interaction=self,
+                subject_document=document,
+            )
+
     ### ActivityPub (outbound) ###
 
     def to_ap(self) -> dict:
@@ -406,8 +600,10 @@ class PostInteraction(StatorModel):
                 "inReplyTo": self.post.object_uri,
                 "attributedTo": self.identity.actor_uri,
             }
-        elif self.type == self.Types.pin:
-            raise ValueError("Cannot turn into AP")
+        elif self.type == self.Types.rsvp and self.rsvp_metadata.get("sent"):
+            value = dict(self.rsvp_metadata["sent"])
+        else:
+            raise ValueError(f"Cannot turn {self.type} into AP")
         return value
 
     def to_create_ap(self):
@@ -732,6 +928,248 @@ class PostInteraction(StatorModel):
                     )
             except cls.DoesNotExist, Post.DoesNotExist:
                 return
+
+    ### RSVP (inbound) ###
+
+    @staticmethod
+    def rsvp_event_uri(value: Any) -> str | None:
+        """The id of the event an answer names: as a string, an object with
+        an id, the Event itself, or an Invite to it, as Hubzilla sends."""
+        if isinstance(value, list):
+            value = value[0] if len(value) == 1 else None
+        if (
+            isinstance(value, dict)
+            and get_first_concrete_type(value.get("type")) == "invite"
+        ):
+            value = value.get("object")
+            if isinstance(value, list):
+                value = value[0] if len(value) == 1 else None
+        return get_str_or_id(value) or None
+
+    @staticmethod
+    def local_event(uri: str | None) -> Post | None:
+        """The local Event post at an id, unless deleted; never fetched."""
+        if not uri:
+            return None
+        return (
+            Post.objects.filter(object_uri=uri, local=True, type=Post.Types.event)
+            .exclude(state__in=_DELETED_POST_STATES)
+            .select_related("author")
+            .first()
+        )
+
+    @classmethod
+    def may_answer(cls, post: Post, identity: Identity, value: str) -> bool:
+        """Whether a peer may give this answer to a local event."""
+        if identity.pk == post.author_id or identity.deleted:
+            return False
+        if Block.exists_between(post.author, identity):
+            return False
+        visibility = post.visibility
+        if visibility == Post.Visibilities.followers:
+            if not Follow.objects.filter(
+                source=identity,
+                target=post.author,
+                state__in=FollowStates.group_accepted(),
+            ).exists():
+                return False
+        elif visibility == Post.Visibilities.mentioned:
+            if not post.mentions.filter(pk=identity.pk).exists():
+                return False
+        elif visibility == Post.Visibilities.local_only and not identity.local:
+            return False
+        event = (
+            post.type_data.get("object") if isinstance(post.type_data, dict) else None
+        )
+        event = event if isinstance(event, dict) else {}
+        # the organizer turned answers off: the event tells joinMode external
+        if rsvp_dialect(event) is None:
+            return False
+        if value != RSVP_DECLINED and not takes_attendees(event, timezone.now()):
+            return False
+        return True
+
+    @classmethod
+    def handle_rsvp_ap(cls, data: dict) -> None:
+        """
+        A peer's answer to a local event: Join, Accept, TentativeAccept,
+        Reject or TentativeReject of it. A new answer replaces the one
+        before. An answer that is not allowed is dropped; a malformed one
+        raises an ActivityPubError, so neither is tried again.
+        """
+        kind = get_first_concrete_type(data.get("type")) or ""
+        value = _RSVP_FROM_AP.get(kind)
+        activity_id = data.get("id")
+        actor_uri = get_str_or_id(data.get("actor"))
+        if value is None or not isinstance(activity_id, str) or not actor_uri:
+            raise ActivityPubFormatError(f"Not an answer to an event: {kind}")
+        # an answer is minted by its actor's server, as the interactions above
+        id_host = urlparse(activity_id).hostname
+        if not id_host or id_host != urlparse(actor_uri).hostname:
+            raise ActivityPubFormatError(f"Answer {activity_id} is not on its host")
+        post = cls.local_event(cls.rsvp_event_uri(data.get("object")))
+        if post is None:
+            logger.info("Answer %s names no local event", activity_id)
+            return
+        identity = Identity.by_actor_uri(actor_uri, create=True)
+        with transaction.atomic():
+            post = Post.objects.select_for_update().get(pk=post.pk)
+            existing = cls.objects.filter(object_uri=activity_id).first()
+            if existing is not None:
+                if (
+                    existing.type != cls.Types.rsvp
+                    or existing.identity_id != identity.pk
+                    or existing.post_id != post.pk
+                ):
+                    raise ActivityPubFormatError(
+                        f"Answer {activity_id} reuses the id of another activity"
+                    )
+                # a redelivery, or a late copy of an answer since replaced
+                return
+            if not cls.may_answer(post, identity, value):
+                logger.info("Answer %s to %s refused", activity_id, post.pk)
+                return
+            row = (
+                cls.objects.filter(type=cls.Types.rsvp, identity=identity, post=post)
+                .order_by("-pk")
+                .first()
+            )
+            if (
+                row is not None
+                and row.state in PostInteractionStates.group_active()
+                and row.value == value
+            ):
+                return
+            if row is None:
+                row = cls(type=cls.Types.rsvp, identity=identity, post=post)
+            row.value = value
+            row.object_uri = activity_id
+            row.metadata = {"dialect": RSVP_JOIN if kind == "join" else RSVP_ACCEPT}
+            row.published = parse_ld_date(data.get("published")) or timezone.now()
+            row.save()
+            row.transition_perform(PostInteractionStates.new)
+
+    @classmethod
+    def withdraw_rsvp(cls, post: Post, identity: Identity) -> None:
+        """Takes back the answer of a peer to a local event."""
+        cls.transition_perform_queryset(
+            cls.objects.filter(
+                type=cls.Types.rsvp,
+                identity=identity,
+                post=post,
+                state__in=PostInteractionStates.group_active(),
+            ),
+            PostInteractionStates.undone_fanned_out,
+        )
+
+    @classmethod
+    def handle_rsvp_leave_ap(cls, data: dict) -> None:
+        """A Leave of a local event, which names the event, not the Join."""
+        post = cls.local_event(cls.rsvp_event_uri(data.get("object")))
+        identity = Identity.objects.filter(
+            actor_uri=get_str_or_id(data.get("actor"))
+        ).first()
+        if post is not None and identity is not None:
+            cls.withdraw_rsvp(post, identity)
+
+    @classmethod
+    def handle_rsvp_undo_ap(cls, data: dict) -> None:
+        """
+        An Undo of an answer. It takes back only the answer that stands: a
+        late Undo of one already replaced is dropped. An Undo of a Join
+        without an id works as a Leave.
+        """
+        inner = data.get("object")
+        actor_uri = get_str_or_id(data.get("actor"))
+        if not isinstance(inner, dict) or not actor_uri:
+            return
+        inner_actor = get_str_or_id(inner.get("actor"))
+        if inner_actor and inner_actor != actor_uri:
+            raise ActorMismatchError("Actor mismatch on answer undo")
+        identity = Identity.objects.filter(actor_uri=actor_uri).first()
+        if identity is None:
+            return
+        inner_id = get_str_or_id(inner)
+        if inner_id:
+            row = cls.objects.filter(
+                type=cls.Types.rsvp, object_uri=inner_id, identity=identity
+            ).first()
+            if row is not None and row.state in PostInteractionStates.group_active():
+                row.transition_perform(PostInteractionStates.undone_fanned_out)
+            return
+        if get_first_concrete_type(inner.get("type")) == "join":
+            post = cls.local_event(cls.rsvp_event_uri(inner.get("object")))
+            if post is not None:
+                cls.withdraw_rsvp(post, identity)
+
+    @classmethod
+    def handle_rsvp_reply_ap(cls, data: dict, accepted: bool) -> bool:
+        """
+        The organizer's Accept or Reject of a Join that a member here sent
+        to a peer's event, found by the id of the Join, else by who joined
+        what. False when it names no such Join.
+        """
+        inner = data.get("object")
+        join_id = get_str_or_id(inner)
+        row = None
+        if join_id:
+            row = (
+                cls.objects.filter(
+                    type=cls.Types.rsvp, object_uri=join_id, identity__local=True
+                )
+                .select_related("post__author")
+                .first()
+            )
+        if row is None and isinstance(inner, dict):
+            joiner = get_str_or_id(inner.get("actor"))
+            event_uri = cls.rsvp_event_uri(inner.get("object"))
+            if joiner and event_uri:
+                row = (
+                    cls.objects.filter(
+                        type=cls.Types.rsvp,
+                        identity__actor_uri=joiner,
+                        identity__local=True,
+                        post__object_uri=event_uri,
+                        post__local=False,
+                        state__in=PostInteractionStates.group_active(),
+                    )
+                    .select_related("post__author")
+                    .first()
+                )
+        if row is None:
+            return False
+        if not row.post.author.is_actor_uri(get_str_or_id(data.get("actor"))):
+            raise ActorMismatchError("Only the organizer answers a Join")
+        with transaction.atomic():
+            row = cls.objects.select_for_update().get(pk=row.pk)
+            meta = dict(row.rsvp_metadata)
+            sent = meta.get("sent")
+            # a Join since taken back keeps no approval
+            if isinstance(sent, dict) and sent.get("type") == "Join":
+                meta["approval"] = RSVP_ACCEPTED if accepted else RSVP_REJECTED
+                row.metadata = meta
+                row.save(update_fields=["metadata", "updated"])
+        return True
+
+    @classmethod
+    def handle_rsvp_reference_ap(cls, data: dict) -> bool:
+        """
+        An Accept or Reject whose object is only an id: of a Join a member
+        here sent, or of a local event (Friendica). False for any other id,
+        which is left to the Follow handlers.
+        """
+        ref = get_str_or_id(data.get("object"))
+        if not ref:
+            return False
+        kind = get_first_concrete_type(data.get("type"))
+        if cls.objects.filter(
+            type=cls.Types.rsvp, object_uri=ref, identity__local=True
+        ).exists():
+            return cls.handle_rsvp_reply_ap(data, accepted=kind == "accept")
+        if cls.local_event(ref) is not None:
+            cls.handle_rsvp_ap(data)
+            return True
+        return False
 
     ### Mastodon API ###
 

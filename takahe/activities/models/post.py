@@ -1845,14 +1845,30 @@ class Post(StatorModel):
         Returns a list of Identities that need to see posts and their changes;
         ``visibility`` overrides the post's own, to find a past audience
         """
+        from activities.models.post_interaction import (
+            RSVP_DECLINED,
+            PostInteraction,
+            PostInteractionStates,
+        )
+
         if visibility is None:
             visibility = self.visibility
         targets = set()
         for mention in self.mentions.all():
             targets.add(mention)
         if visibility in [Post.Visibilities.public, Post.Visibilities.unlisted]:
-            # deliver edit to all previously interacted to this post
-            for interaction in self.interactions.all():
+            # deliver edit to all previously interacted to this post; of the
+            # answers to an event, to those going or maybe
+            interactions = self.interactions.exclude(
+                type=PostInteraction.Types.rsvp, value=RSVP_DECLINED
+            )
+            if self.state not in [PostStates.deleted, PostStates.deleted_fanned_out]:
+                # NeoDB takes back every answer before a deletion fans out
+                interactions = interactions.exclude(
+                    models.Q(type=PostInteraction.Types.rsvp)
+                    & ~models.Q(state__in=PostInteractionStates.group_active())
+                )
+            for interaction in interactions.select_related("identity"):
                 targets.add(interaction.identity)
             # deliver to all hashtag followers
             if self.hashtags:

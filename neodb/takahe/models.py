@@ -29,7 +29,7 @@ from django.utils.text import Truncator
 from django.utils.translation import gettext_lazy as _
 from lxml import etree
 
-from common.event_time import read_event_times
+from common.event_time import ap_event_status, read_event_times
 from common.models import SiteConfig
 from common.utils import json_ld_dumps
 from common.validators import is_valid_url
@@ -109,38 +109,6 @@ def _as_place_address(address: Any) -> str:
         )
         return ", ".join(p for p in parts if p)
     return _as_text(address)
-
-
-_EVENT_STATUSES = {
-    "EventScheduled",
-    "EventTentative",
-    "EventCancelled",
-    "EventMovedOnline",
-    "EventPostponed",
-    "EventRescheduled",
-}
-_ICAL_EVENT_STATUSES = {
-    "CONFIRMED": "EventScheduled",
-    "TENTATIVE": "EventTentative",
-    "CANCELLED": "EventCancelled",
-}
-
-
-def ap_event_status(obj: dict[str, Any]) -> str:
-    """The FEP-8a8e status of an AS Event, from eventStatus or from the
-    iCalendar status that Mobilizon sends; "" when it tells none."""
-    value = _as_first(obj.get("eventStatus"))
-    if isinstance(value, dict):
-        value = value.get("id")
-    if isinstance(value, str):
-        name = re.split(r"[/#:]", value)[-1]
-        if name in _EVENT_STATUSES:
-            return name
-    for key in ("ical:status", "status"):
-        value = obj.get(key)
-        if isinstance(value, str) and value.upper() in _ICAL_EVENT_STATUSES:
-            return _ICAL_EVENT_STATUSES[value.upper()]
-    return ""
 
 
 _EVENT_STATUS_LABELS = {
@@ -2869,6 +2837,7 @@ class PostInteraction(models.Model):
         boost = "boost"
         vote = "vote"
         pin = "pin"
+        rsvp = "rsvp"
 
     id = models.BigIntegerField(
         primary_key=True,
@@ -2905,6 +2874,9 @@ class PostInteraction(models.Model):
     # Used to store any interaction extra text value like the vote
     # in the question/poll case
     value = models.CharField(max_length=50, blank=True, null=True)
+
+    # see takahe activities.models.post_interaction
+    metadata = models.JSONField(blank=True, null=True)
 
     # When the activity was originally created (as opposed to when we received it)
     # Mastodon only seems to send this for boosts, not likes

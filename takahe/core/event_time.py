@@ -1,7 +1,8 @@
-"""The times of an ActivityStreams Event, read the same way by Takahē and
-NeoDB (neodb/common/event_time.py links to this file)."""
+"""The times, status and join mode of an ActivityStreams Event, read the same
+way by Takahē and NeoDB (neodb/common/event_time.py links to this file)."""
 
 import datetime
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
@@ -116,3 +117,97 @@ def event_over_at(
     ):
         return min(times.over_at, times.start + LONGEST_EVENT)
     return created + NO_START_KEPT if created is not None else None
+
+
+_EVENT_STATUSES = {
+    "EventScheduled",
+    "EventTentative",
+    "EventCancelled",
+    "EventMovedOnline",
+    "EventPostponed",
+    "EventRescheduled",
+}
+_ICAL_EVENT_STATUSES = {
+    "CONFIRMED": "EventScheduled",
+    "TENTATIVE": "EventTentative",
+    "CANCELLED": "EventCancelled",
+}
+
+
+def ap_event_status(obj: dict[str, Any]) -> str:
+    """The FEP-8a8e status of an AS Event, from eventStatus or from the
+    iCalendar status that Mobilizon sends; "" when it tells none."""
+    value = obj.get("eventStatus")
+    value = (value[0] if value else None) if isinstance(value, list) else value
+    if isinstance(value, dict):
+        value = value.get("id")
+    if isinstance(value, str):
+        name = re.split(r"[/#:]", value)[-1]
+        if name in _EVENT_STATUSES:
+            return name
+    for key in ("ical:status", "status"):
+        value = obj.get(key)
+        if isinstance(value, str) and value.upper() in _ICAL_EVENT_STATUSES:
+            return _ICAL_EVENT_STATUSES[value.upper()]
+    return ""
+
+
+# joinMode as a sender's own context names it, which is how an inbox keeps
+# it, and as it comes out of a relayed event read with the terms of Takahē,
+# which give it the Mobilizon IRI
+_JOIN_MODE_KEYS = (
+    "joinMode",
+    "mz:joinMode",
+    "https://joinmobilizon.org/ns#joinMode",
+    "https://mobilizon.org/ns#joinMode",
+    "https://w3id.org/fep/8a8e/joinMode",
+)
+JOIN_MODES = frozenset({"free", "restricted", "invite", "external", "none"})
+# the two ways peers answer an event
+RSVP_JOIN = "join"
+RSVP_ACCEPT = "accept"
+
+
+def join_mode(obj: dict[str, Any]) -> str | None:
+    """The FEP-8a8e joinMode of an event, lowercased: None when the event
+    tells none, "" when it tells one that is not of FEP-8a8e."""
+    for key in _JOIN_MODE_KEYS:
+        if key not in obj:
+            continue
+        value = obj[key]
+        value = (value[0] if value else None) if isinstance(value, list) else value
+        if isinstance(value, dict):
+            value = value.get("@value", value.get("@id", value.get("id")))
+        if not isinstance(value, str):
+            return ""
+        name = re.split(r"[/#:]", value.strip())[-1].lower()
+        return name if name in JOIN_MODES else ""
+    return None
+
+
+def rsvp_dialect(obj: dict[str, Any]) -> str | None:
+    """How an event takes an answer: RSVP_JOIN (Join and Leave, as Mobilizon
+    and Bonfire) for joinMode free, restricted or invite; RSVP_ACCEPT
+    (Accept, TentativeAccept, Reject and Undo, as Friendica and Hubzilla)
+    when it tells no joinMode; None when it takes none here: external, none
+    or a mode that is not of FEP-8a8e."""
+    mode = join_mode(obj)
+    if mode is None:
+        return RSVP_ACCEPT
+    if mode in ("free", "restricted", "invite"):
+        return RSVP_JOIN
+    return None
+
+
+def needs_approval(obj: dict[str, Any]) -> bool:
+    """Whether the organizer accepts or declines each Join."""
+    return join_mode(obj) in ("restricted", "invite")
+
+
+def takes_attendees(obj: dict[str, Any], now: datetime.datetime) -> bool:
+    """Whether an event takes a new "going" or "maybe": not cancelled, and
+    not over as NeoDB reads it (EventTimes.over_at)."""
+    if ap_event_status(obj) == "EventCancelled":
+        return False
+    times = read_event_times(obj)
+    return times is None or times.over_at > now
