@@ -226,13 +226,19 @@ records of members here from their repositories, at most 500 for an event.
 A record whose delete fails keeps its key in the answer, so that the next
 change of the answer or an unlink tries again. Answers given before the
 event record existed, or before the member turned "publish records" on, are
-not written later.
+not written later. With "publish records" turned off, the next change of an
+answer, or taking it back, deletes the record written before.
+
+Known limits: the job checks the event again after a write and deletes the
+record when the event stopped being public meanwhile; if that delete fails,
+no key is left to find the record again. A job that started before the
+member unlinked the account may still write to the old repository.
 
 ### Answers from the Atmosphere
 
-The page of a public event with a record links the event on atmo.rsvp, a
-third-party event app, and shows how many answers the Atmosphere holds for
-it, from a [Constellation](https://constellation.microcosm.blue) backlink
+For a viewer who is shown the text of the event, the page of a public
+event with a record links the event on atmo.rsvp, a third-party event app,
+and shows how many answers the Atmosphere holds for it, from a [Constellation](https://constellation.microcosm.blue) backlink
 index (`NEODB_CONSTELLATION_URL`; empty turns it off). The page loads the
 line after it is shown, and the count is cached for 15 minutes (a failure
 for 5). Only the `at://` URI of the public event record is sent. The index
@@ -278,7 +284,8 @@ A crosspost of a public piece to Bluesky writes its records also with
 "publish records" off; an answer is never crossposted, so its record needs
 the preference. Records are written when a piece is saved; turning "publish records" on
 does not write the records of older pieces, and turning it off does not
-remove the records already written. Unlinking the account removes the
+remove the records of pieces already written (the record of an answer goes
+at its next change, see above). Unlinking the account removes the
 event and answer records written to it (at most 20 of each, stopping at the
 first failure of the repository), since they could no longer be changed;
 the records of marks, reviews and articles stay.

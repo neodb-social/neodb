@@ -1126,8 +1126,8 @@ class APIKeysSettings(SiteConfigSettingsPage):
             "title": _("Constellation URL"),
             "help_text": _(
                 "Base URL of the Constellation backlink index that counts the "
-                "answers to a public event from other ATProto apps. The count "
-                "is not shown when empty."
+                "answers to a public event on the Atmosphere, those of members "
+                "here included. The count is not shown when empty."
             ),
         },
         "steam_api_key": {

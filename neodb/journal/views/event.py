@@ -229,6 +229,11 @@ def event_edit(
     return redirect(event.url)
 
 
+def _shows_body(event: Event, viewer: User | None) -> bool:
+    # as event.html: a guest sees the text of an organizer who allows it
+    return viewer is not None or event.owner.anonymous_viewable
+
+
 @require_http_methods(["GET", "HEAD"])
 def event_retrieve(request: HttpRequest, event_uuid: str) -> HttpResponse:
     event = get_object_or_404(
@@ -248,7 +253,8 @@ def event_retrieve(request: HttpRequest, event_uuid: str) -> HttpResponse:
         else None
     )
     identity = viewer.identity if viewer else None
-    ref = event.atproto_record_ref
+    # only to a viewer who is shown the text of the event
+    ref = event.atproto_record_ref if _shows_body(event, viewer) else None
     return render(
         request,
         "event.html",
@@ -274,7 +280,7 @@ def event_atmosphere(request: HttpRequest, event_uuid: str) -> HttpResponse:
     viewer = request.user if isinstance(request.user, User) else None
     if not event.is_visible_to(viewer):
         raise PermissionDenied(_("Insufficient permission"))
-    ref = event.atproto_record_ref
+    ref = event.atproto_record_ref if _shows_body(event, viewer) else None
     total = atmosphere_answer_total(ref["uri"]) if ref else None
     return render(
         request,

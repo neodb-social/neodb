@@ -1282,7 +1282,7 @@ class Event(Piece):
         if not self.local or not self.pk:
             return
         try:
-            drop_answer_records(self.all_post_ids)
+            drop_answer_records(self.pk, self.all_post_ids)
         except Exception as e:
             logger.warning(f"{self} answer records cleanup error {e}")
 
@@ -1537,13 +1537,18 @@ def _set_answer_ref(
         return True
 
 
-def drop_answer_records(post_ids: list[int]) -> None:
-    """Have the answer records of members here to the event posts
-    ``post_ids`` deleted from their repositories by a job, at most
+def _record_ref_of(event_pk: int) -> dict[str, str] | None:
+    event = Event.objects.filter(pk=event_pk).select_related("owner").first()
+    return event.atproto_record_ref if event else None
+
+
+def drop_answer_records(event_pk: int, post_ids: list[int]) -> None:
+    """Have the answer records of members here to the posts ``post_ids`` of
+    an event deleted from their repositories by a job, at most
     ANSWER_RECORD_CLEANUP_LIMIT, the newest first. The answers stay."""
     if not post_ids:
         return
-    refs: list[tuple[int, int, str, str]] = []
+    refs: list[tuple[int, int, str, str, int]] = []
     for row in PostInteraction.objects.filter(
         post_id__in=post_ids,
         type="rsvp",
@@ -1551,22 +1556,27 @@ def drop_answer_records(post_ids: list[int]) -> None:
     ).order_by("-pk")[:ANSWER_RECORD_CLEANUP_LIMIT]:
         ref = _answer_ref(row)
         if ref:
-            refs.append((row.pk, row.identity_id, ref["rkey"], ref.get("did", "")))
+            refs.append(
+                (row.pk, row.identity_id, ref["rkey"], ref.get("did", ""), event_pk)
+            )
     if refs:
         django_rq.get_queue("mastodon").enqueue(delete_answer_records, refs)
 
 
-def delete_answer_records(refs: list[tuple[int, int, str, str]]) -> None:
-    """Delete answer records, each given as (row, identity, rkey, DID), from
-    the repositories of their members, and forget their keys. The refs come
-    with the job, so that it works also after the rows are gone. A record
+def delete_answer_records(refs: list[tuple[int, int, str, str, int]]) -> None:
+    """Delete answer records, each given as (row, identity, rkey, DID,
+    event), from the repositories of their members, and forget their keys.
+    The refs come with the job, so that it works also after the rows are
+    gone. A record is kept while an answer standing on the post of an event
+    that has a record again claims it, as an answer given anew writes its
+    record under the same key. A record
     whose delete fails keeps its key, so that a later change of the answer
-    or an unlink tries again; one in a repository that its member no longer
-    links is forgotten, as no credentials for it remain."""
+    or an unlink tries again, and the other records in that repository wait
+    for that try too; one in a repository that its member no longer links is
+    forgotten, as no credentials for it remain."""
     users = dict(
         APIdentity.objects.filter(
-            pk__in={identity_pk for _row, identity_pk, _rkey, _did in refs},
-            user__isnull=False,
+            pk__in={ref[1] for ref in refs}, user__isnull=False
         ).values_list("pk", "user_id")
     )
     accounts = {
@@ -1576,13 +1586,35 @@ def delete_answer_records(refs: list[tuple[int, int, str, str]]) -> None:
         ).select_related("user")
         if a.user
     }
-    for row_pk, identity_pk, rkey, did in refs:
+    # the post of each event that has a record again: the records that the
+    # answers standing on it claim are theirs now
+    current_posts: set[int] = set()
+    for event in Event.objects.filter(pk__in={ref[4] for ref in refs}).select_related(
+        "owner"
+    ):
+        if event.atproto_record_ref is not None and event.latest_post_id:
+            current_posts.add(event.latest_post_id)
+    claimed: set[tuple[str, str]] = set()
+    for row in PostInteraction.objects.filter(
+        post_id__in=current_posts,
+        type="rsvp",
+        state__in=Takahe._LIVE_INTERACTION,
+        metadata__has_key=Takahe.ANSWER_RECORD_KEY,
+    ):
+        ref = _answer_ref(row)
+        if ref:
+            claimed.add((ref["rkey"], ref.get("did", "")))
+    failed: set[str] = set()
+    for row_pk, identity_pk, rkey, did, _event_pk in refs:
+        if (rkey, did) in claimed or did in failed:
+            continue
         account = accounts.get(users.get(identity_pk))
         try:
             if account is not None and account.uid == did:
                 account.delete_record(RSVP_NSID, rkey)
             _set_answer_ref(row_pk, None, if_ref={"rkey": rkey, "did": did})
         except Exception as e:
+            failed.add(did)
             logger.warning(f"answer {row_pk} record delete error {e}")
 
 
@@ -1602,11 +1634,6 @@ def sync_answer_record(post_pk: int, identity_pk: int) -> None:
 # rounds of a sync while the answer keeps changing under it; each change
 # queues a sync of its own anyway
 _ANSWER_SYNC_ROUNDS = 3
-
-
-def _record_ref_of(event_pk: int) -> dict[str, str] | None:
-    event = Event.objects.filter(pk=event_pk).select_related("owner").first()
-    return event.atproto_record_ref if event else None
 
 
 def _sync_answer_record(post_pk: int, identity_pk: int) -> None:

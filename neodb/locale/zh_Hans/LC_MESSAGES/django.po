@@ -13471,8 +13471,8 @@ msgid "Constellation URL"
 msgstr "Constellation URL"
 
 #: common/views_manage.py:1128
-msgid "Base URL of the Constellation backlink index that counts the answers to a public event from other ATProto apps. The count is not shown when empty."
-msgstr "Constellation 反向链接索引的基础 URL，用于统计其他 ATProto 应用对公开活动的回复数。留空则不显示该数量。"
+msgid "Base URL of the Constellation backlink index that counts the answers to a public event on the Atmosphere, those of members here included. The count is not shown when empty."
+msgstr "Constellation 反向链接索引的基础 URL，用于统计 Atmosphere 上对公开活动的回复数（含本站成员的回复）。留空则不显示该数量。"
 
 #: journal/templates/event.html:75
 msgid "ATProto record"

@@ -8,7 +8,6 @@ from zoneinfo import ZoneInfo
 import httpx
 import pytest
 from django.conf import settings
-from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client
 from django.urls import reverse
@@ -529,9 +528,12 @@ class TestEventRecordSync:
         assert self.repos.records("did:plc:org", EVENT_NSID) == {}
         assert "atproto_document_cid" not in event.metadata
         assert event.atproto_record_ref is None
-        # public again: written again
+        # public again: written again under the same key, so the at:// uri
+        # that answer records point at does not change
         event = _sync(_event(self.identity, event=event, visibility=0))
-        assert self.repos.records("did:plc:org", EVENT_NSID)
+        assert list(self.repos.records("did:plc:org", EVENT_NSID)) == [rkey]
+        ref = event.atproto_record_ref
+        assert ref and ref["uri"] == f"at://did:plc:org/{EVENT_NSID}/{rkey}"
 
     def test_make_private_deletes_the_record(self):
         event = _sync(_event(self.identity))
@@ -637,7 +639,7 @@ class TestAnswerRecord:
             elif func is delete_answer_records:
                 delete_answer_records(*args)
 
-    def _dropped(self) -> list[tuple[int, int, str, str]]:
+    def _dropped(self) -> list[tuple[int, int, str, str, int]]:
         return [
             ref
             for (refs,) in _jobs(self.queue, "delete_answer_records")
@@ -709,9 +711,13 @@ class TestAnswerRecord:
         (rkey,) = self._records()
         row_pk = self._row().pk
         _event(self.organizer.identity, event=self.event, visibility=1)
-        assert (row_pk, self.member.identity.pk, rkey, "did:plc:mem") in (
-            self._dropped()
-        )
+        assert (
+            row_pk,
+            self.member.identity.pk,
+            rkey,
+            "did:plc:mem",
+            self.event.pk,
+        ) in self._dropped()
         self._run_jobs()
         assert self._records() == {}
         # the key goes with the record, on every post of the event
@@ -738,6 +744,69 @@ class TestAnswerRecord:
         assert self._records() == {}
         row = PostInteraction.objects.get(pk=row_pk)
         assert Takahe.ANSWER_RECORD_KEY not in (row.metadata or {})
+
+    def test_late_drop_keeps_a_record_given_anew(self):
+        self._answer("going")
+        self._run_jobs()
+        (rkey,) = self._records()
+        event = _sync(_event(self.organizer.identity, event=self.event, visibility=1))
+        stale = [job for job in self.queue.jobs if job[0] is delete_answer_records]
+        assert stale
+        self.queue.jobs.clear()
+        # public again, and answered again, before the delete job runs
+        self.event = _sync(_event(self.organizer.identity, event=event, visibility=0))
+        self.queue.jobs.clear()
+        self._answer("maybe")
+        self._run_jobs()
+        assert list(self._records()) == [rkey]
+        for _func, args, _kwargs in stale:
+            delete_answer_records(*args)
+        assert self._records()[rkey]["status"] == f"{RSVP_NSID}#interested"
+        assert (self._row().metadata or {})[Takahe.ANSWER_RECORD_KEY]["rkey"] == rkey
+
+    def test_drop_between_key_and_write(self, monkeypatch):
+        """The drop sees the key stored before the write, and the job sees
+        after the write that the event is not public any more."""
+        self._answer("going")
+        put = BlueskyAccount.put_record
+        event_pk = self.event.pk
+
+        def drop_then_put(account, collection, rkey, record):
+            if collection == RSVP_NSID and not self.queue.jobs:
+                _event(
+                    self.organizer.identity,
+                    event=Event.objects.get(pk=event_pk),
+                    visibility=1,
+                )
+            return put(account, collection, rkey, record)
+
+        jobs = list(self.queue.jobs)
+        self.queue.jobs.clear()
+        monkeypatch.setattr(BlueskyAccount, "put_record", drop_then_put)
+        for _func, args, _kwargs in jobs:
+            sync_answer_record(*args)
+        assert self._dropped()
+        self._run_jobs()
+        assert self._records() == {}
+        assert not PostInteraction.objects.filter(
+            type="rsvp",
+            identity_id=self.member.identity.pk,
+            metadata__has_key=Takahe.ANSWER_RECORD_KEY,
+        ).exists()
+
+    def test_delete_job_stops_for_a_failing_repository(self):
+        self._answer("going")
+        self._run_jobs()
+        (rkey,) = self._records()
+        row_pk = self._row().pk
+        refs = [
+            (row_pk, self.member.identity.pk, rkey, "did:plc:mem", self.event.pk),
+            (row_pk, self.member.identity.pk, "3other", "did:plc:mem", self.event.pk),
+        ]
+        Event.objects.filter(pk=self.event.pk).update(visibility=2)
+        self.repos.fail = True
+        delete_answer_records(refs)
+        assert self.repos.delete_attempts == 1
 
     def test_queue_failure_does_not_fail_the_change_of_the_event(self, monkeypatch):
         self._answer("going")
@@ -947,6 +1016,27 @@ class TestAnswerRecord:
         drop_records_of_account(self.member_account)
         assert len([d for d in self.repos.deletes if d[1] == EVENT_NSID]) == 2
 
+    def test_user_cleared(self):
+        self._answer("going")
+        self._run_jobs()
+        (answer_rkey,) = self._records()
+        mine = _sync(_event(self.member.identity, title="Mine"))
+        event_rkey = mine.metadata["atproto_document_rkey"]
+        self.member.clear()
+        assert ("did:plc:mem", EVENT_NSID, event_rkey) in self.repos.deletes
+        assert ("did:plc:mem", RSVP_NSID, answer_rkey) in self.repos.deletes
+
+    def test_drop_is_bounded(self, monkeypatch):
+        other = User.register(email="atbnd@test.com", username="atbnd")
+        _link(other, "did:plc:bnd")
+        self._answer("going")
+        self._answer("maybe", other)
+        self._run_jobs()
+        monkeypatch.setattr("journal.models.event.ANSWER_RECORD_CLEANUP_LIMIT", 1)
+        Event.objects.get(pk=self.event.pk).drop_answer_records()
+        # the newest only
+        assert [ref[1] for ref in self._dropped()] == [other.identity.pk]
+
     def test_account_replaced_by_another_repository(self):
         self._answer("going")
         self._run_jobs()
@@ -1012,12 +1102,31 @@ class TestAtmosphereCount:
         assert "5 answers" in self._count()
         assert len(self.calls) == 1
 
-    def test_one_answer_and_none(self):
+    def test_one_answer(self):
         self.response = {"count": 1}
         assert "1 answer on the Atmosphere" in self._count()
-        cache.clear()
+
+    def test_no_answer_is_cached_too(self):
         self.response = {"total": 0}
         assert self._count() == ""
+        assert self._count() == ""
+        assert len(self.calls) == 1
+
+    def test_guest_without_the_text_sees_neither(self):
+        identity = self.organizer.identity
+        identity.anonymous_viewable = False
+        identity.save(update_fields=["anonymous_viewable"])
+        # a guest is not shown the event at all, nor its line
+        assert Client().get(self.event.url).status_code == 403
+        url = reverse("journal:event_atmosphere", args=[self.event.uuid])
+        assert Client().get(url).status_code == 403
+        assert self.calls == []
+        member = User.register(email="atcntm@test.com", username="atcntm")
+        client = Client()
+        client.force_login(member, backend="mastodon.auth.OAuth2Backend")
+        page = client.get(self.event.url).content.decode()
+        assert "atmo.rsvp" in page
+        assert 'rel="noopener noreferrer"' in page
 
     def test_timeout_shows_nothing(self):
         self.response = httpx.TimeoutException("slow")
