@@ -1,0 +1,8 @@
+{% load i18n %}
+{% if item.opening_date and item.closing_date %}
+  {% trans "dates" %}: <span>{{ item.opening_date|date:"Y-m-d" }} ~ {{ item.closing_date|date:"Y-m-d" }}</span>
+{% elif item.opening_date %}
+  {% trans "opening date" context "exhibition" %}: <span>{{ item.opening_date|date:"Y-m-d" }}</span>
+{% elif item.closing_date %}
+  {% trans "closing date" context "exhibition" %}: <span>{{ item.closing_date|date:"Y-m-d" }}</span>
+{% endif %}

@@ -47,8 +47,10 @@ from common.utils import (
     user_identity_required,
 )
 from journal.models import (
+    Checkin,
     Collection,
     Comment,
+    Event,
     Mark,
     Note,
     Rating,
@@ -59,10 +61,10 @@ from journal.models import (
     q_piece_in_home_feed_of_user,
     q_piece_visible_to_user,
 )
-from journal.models.common import prefetch_pieces_for_posts
+from journal.models.common import prefetch_latest_posts, prefetch_pieces_for_posts
 from social.views import in_progress_context
 from takahe.utils import Takahe
-from users.models import APIdentity
+from users.models import APIdentity, User
 
 from ..models import (
     CreditRole,
@@ -71,11 +73,14 @@ from ..models import (
     Item,
     ItemCategory,
     ItemCredit,
+    Place,
+    PlaceEvents,
     Podcast,
     TVEpisode,
     item_categories,
 )
 from ..models.people import People, credit_role_label
+from ..models.place_map import PlaceMap
 from ..recommendation import (
     can_show_reco,
     for_you,
@@ -265,6 +270,15 @@ def retrieve(request, item_path, item_uuid):
             "collection_list": collection_list,
             "shelf_actions": shelf_actions,
             "shelf_statuses": shelf_statuses,
+            "item_map": PlaceMap.of_place(item) if isinstance(item, Place) else None,
+            "place_events": (
+                PlaceEvents.for_place(
+                    item,
+                    member_events=partial(Event.visible_at, viewer=request.user),
+                )
+                if isinstance(item, Place)
+                else None
+            ),
         },
     )
 
@@ -428,11 +442,12 @@ def _prefetch_mark_list(members: list["ShelfMember"], user) -> None:
     """Batch-prefetch latest_post, comments, and interaction flags for mark_list."""
     if not members:
         return
-    from journal.models import Comment, Mark, Rating
+    from journal.models import Checkin, Comment, Mark, Rating
     from journal.models.common import prefetch_latest_posts
 
     # Prefetch latest_post for ShelfMembers
     prefetch_latest_posts(members)
+    Checkin.attach_shown(members, user)
     # Batch-fetch Comments for all (owner, item) pairs
     pairs = [(m.owner_id, m.item_id) for m in members]
 
@@ -701,6 +716,53 @@ def notes(request, item_path, item_uuid):
             "from_note": from_note,
             "notes": queryset[: NUM_COMMENTS_ON_ITEM_PAGE + 1],
         },
+    )
+
+
+CHECKINS_OWN_LIMIT = 20
+CHECKINS_OTHERS_LIMIT = 10
+
+
+def checkins(request: HttpRequest, item_path: str, item_uuid: str) -> HttpResponse:
+    """The viewer's own check-ins at a place, then recent visible ones."""
+    item = get_object_or_404(Item, uid=get_uuid_or_404(item_uuid))
+    if not isinstance(item, Place):
+        raise Http404
+    base = (
+        Checkin.objects.filter(item=item)
+        .select_related("owner")
+        .prefetch_related("attachment_records", "related_item")
+        .order_by("-created_time")
+    )
+    user = request.user
+    identity = user.identity if isinstance(user, User) else None
+    own: list[Checkin] = []
+    others = base.filter(
+        q_piece_visible_to_user(user)  # pyrefly: ignore[bad-argument-type]
+    )
+    if identity:
+        own = list(base.filter(owner=identity)[:CHECKINS_OWN_LIMIT])
+        others = others.exclude(owner=identity)
+    # the latest visit of each member, so one member cannot fill the list
+    others = others.annotate(
+        row_number=Window(
+            expression=RowNumber(),
+            partition_by=[F("owner_id")],
+            order_by=F("created_time").desc(),
+        )
+    ).filter(row_number=1)
+    other_list = list(others[:CHECKINS_OTHERS_LIMIT])
+    pieces = own + other_list
+    Takahe.prefetch_takahe_identities([c.owner for c in pieces])
+    prefetch_latest_posts(pieces)
+    if identity:
+        Takahe.prefetch_interaction_flags(
+            [c.latest_post for c in pieces if c.latest_post], identity.pk
+        )
+    return render(
+        request,
+        "_item_checkins.html",
+        {"item": item, "own_checkins": own, "checkins": other_list},
     )
 
 
@@ -1297,6 +1359,7 @@ def discover_popular_posts(request):
         if viewer:
             Takahe.prefetch_interaction_flags(posts, viewer.pk)
         else:
+            Takahe.prefetch_rsvp(posts, None)
             # a quoted post gets the same checks as the post itself; the
             # template falls back to the quote link when it is dropped
             hidden_authors |= _hidden_from_guests(

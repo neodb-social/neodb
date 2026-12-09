@@ -16,20 +16,31 @@ renders for crossposted long-form pieces via the skeet embed's
 NeoDB catalog items are not themselves ATProto records, so a work is
 referenced inline via :func:`build_subject` (NeoDB permalink, source URLs
 and standardized identifiers) rather than a ``com.atproto.repo.strongRef``.
+
+Events and the answers to them use the calendar lexicons of Lexicon
+Community (https://lexicon.community), which event apps of the Atmosphere
+read from every repository; see :func:`build_event_record` and
+:func:`build_answer_record`.
 """
 
-from datetime import datetime, timedelta
+import hashlib
+from datetime import datetime, time, timedelta
 from datetime import timezone as dt_timezone
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlparse
 
 from django.conf import settings
+from django.utils.text import Truncator
 
 from catalog.models import IdealIdTypes
+from catalog.models.place import normalize_country_code
+from common.models import SiteConfig
 
 if TYPE_CHECKING:
     from catalog.models import Item
 
     from .common import Piece
+    from .event import Event
 
 NAMESPACE = "net.neodb"
 REVIEW_NSID = f"{NAMESPACE}.review"
@@ -41,6 +52,26 @@ MARK_NSID = f"{NAMESPACE}.mark"
 DOCUMENT_NSID = "site.standard.document"
 MARKPUB_MARKDOWN_NSID = "at.markpub.markdown"
 MARKPUB_TEXT_NSID = "at.markpub.text"
+
+EVENT_NSID = "community.lexicon.calendar.event"
+RSVP_NSID = "community.lexicon.calendar.rsvp"
+ADDRESS_NSID = "community.lexicon.location.address"
+GEO_NSID = "community.lexicon.location.geo"
+EVENT_URI_NSID = f"{EVENT_NSID}#uri"
+EVENT_STATUS = {
+    "confirmed": f"{EVENT_NSID}#scheduled",
+    "tentative": f"{EVENT_NSID}#planned",
+    "cancelled": f"{EVENT_NSID}#cancelled",
+}
+RSVP_STATUS = {
+    "going": f"{RSVP_NSID}#going",
+    "maybe": f"{RSVP_NSID}#interested",
+    "declined": f"{RSVP_NSID}#notgoing",
+}
+# as much of the text as the .ics of the event carries
+EVENT_DESCRIPTION_MAX_CHARS = 2000
+# the event page of atmo.rsvp, as its own links give it
+ATMO_RSVP_EVENT_URL = "https://atmo.rsvp/p/{did}/e/{rkey}"
 
 RATING_MAX = 10
 
@@ -271,3 +302,122 @@ def build_document(
     if post_uri and post_cid:
         record["bskyPostRef"] = {"uri": post_uri, "cid": post_cid}
     return record
+
+
+def _coordinate(value: float) -> str:
+    # community.lexicon.location.geo holds coordinates as strings
+    return f"{value:.7f}".rstrip("0").rstrip(".")
+
+
+def build_event_locations(event: "Event") -> list[dict[str, Any]]:
+    """``locations`` of a ``community.lexicon.calendar.event``: the catalog
+    place as an address, only with a known country code, and as coordinates
+    when it has them; the online link as a ``#uri``. A venue given as text
+    has no country, so it gives none."""
+    locations: list[dict[str, Any]] = []
+    place = event.shown_place
+    if place is not None:
+        name = place.display_title
+        address = place.address if isinstance(place.address, dict) else {}
+        country = normalize_country_code(address.get("country"))
+        if country:
+            entry: dict[str, Any] = {"$type": ADDRESS_NSID, "country": country}
+            for key, prop in (
+                ("street", "street"),
+                ("locality", "locality"),
+                ("region", "region"),
+                ("postal_code", "postalCode"),
+            ):
+                value = address.get(key)
+                if isinstance(value, str) and value.strip():
+                    entry[prop] = value.strip()
+            if name:
+                entry["name"] = name
+            locations.append(entry)
+        if place.latitude is not None and place.longitude is not None:
+            geo: dict[str, Any] = {
+                "$type": GEO_NSID,
+                "latitude": _coordinate(place.latitude),
+                "longitude": _coordinate(place.longitude),
+            }
+            if name:
+                geo["name"] = name
+            locations.append(geo)
+    if event.online_url:
+        locations.append(
+            {
+                "$type": EVENT_URI_NSID,
+                "uri": event.online_url,
+                "name": urlparse(event.online_url).hostname or event.online_url,
+            }
+        )
+    return locations
+
+
+def build_event_record(event: "Event") -> dict[str, Any]:
+    """``community.lexicon.calendar.event`` record of a local event.
+
+    Times are in UTC; an all-day event runs from midnight of its first day
+    to midnight after its last day in its zone. The lexicon has no zone, so
+    the IANA name travels in the off-lexicon ``timezone``, as atmo.rsvp
+    writes it. The sync adds the cover as ``media``, as only it can upload
+    the blob (see ``Event.atproto_document_with_cover``).
+    """
+    record: dict[str, Any] = {
+        "$type": EVENT_NSID,
+        "name": event.title,
+        "createdAt": format_datetime(event.created_time),
+    }
+    description = Truncator(event.plain_content).chars(EVENT_DESCRIPTION_MAX_CHARS)
+    if description:
+        record["description"] = description
+    if event.all_day:
+        zone = event.zone
+        start = datetime.combine(event.first_date, time(0), zone)
+        end = datetime.combine(event.last_date + timedelta(days=1), time(0), zone)
+        record["startsAt"] = format_datetime(start)
+        record["endsAt"] = format_datetime(end)
+    else:
+        record["startsAt"] = format_datetime(event.start_time)
+        if event.end_time:
+            record["endsAt"] = format_datetime(event.end_time)
+    record["timezone"] = event.timezone
+    record["status"] = EVENT_STATUS.get(event.status, EVENT_STATUS["confirmed"])
+    venue = event.shown_place is not None or bool(event.location_name or event.address)
+    if event.online_url:
+        mode = "hybrid" if venue else "virtual"
+    else:
+        mode = "inperson"
+    record["mode"] = f"{EVENT_NSID}#{mode}"
+    locations = build_event_locations(event)
+    if locations:
+        record["locations"] = locations
+    page: dict[str, str] = {"uri": event.absolute_url}
+    if SiteConfig.system.site_name:
+        page["name"] = SiteConfig.system.site_name
+    record["uris"] = [page]
+    record["rsvpExpected"] = event.rsvp_enabled
+    return record
+
+
+def build_answer_rkey(event: "Event", identity_pk: int) -> str:
+    """TID record key of a member's answer to an event: one per member and
+    event, the same each time, so that a repeated write updates the record
+    in place. A 32-bit hash seeds the clock-id bits, as
+    ``BlueskyAccount.publication_rkey`` does: a takahe row id is too large
+    for :func:`build_tid`."""
+    digest = hashlib.sha256(f"{event.uuid}:{identity_pk}".encode()).digest()
+    return build_tid(event.created_time, int.from_bytes(digest[:4], "big"))
+
+
+def build_answer_record(
+    subject: dict[str, str], answer: str, created: datetime
+) -> dict[str, Any]:
+    """``community.lexicon.calendar.rsvp`` record of an answer to the event
+    record ``subject``, a strong ref (uri and cid)."""
+    return {
+        "$type": RSVP_NSID,
+        "subject": {"uri": subject["uri"], "cid": subject["cid"]},
+        "status": RSVP_STATUS[answer],
+        "createdAt": format_datetime(created),
+    }

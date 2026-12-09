@@ -1,0 +1,37 @@
+{% load static %}
+{% load i18n %}
+{% load place_map %}
+{% get_current_language as LANGUAGE_CODE %}
+<!DOCTYPE html>
+<html lang="{{ LANGUAGE_CODE }}">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta property="og:title"
+          content="{{ checkin.owner.display_name }} - {{ item.display_title }}">
+    <meta property="og:url" content="{{ checkin.absolute_url }}">
+    <meta property="og:site_name" content="{{ site_name }}">
+    <link rel="canonical" href="{{ checkin.absolute_url }}">
+    {% if checkin.latest_post %}
+      <link rel="alternate"
+            type="application/activity+json"
+            href="{{ checkin.latest_post.object_uri }}">
+    {% endif %}
+    {% if not checkin.owner.anonymous_viewable %}<meta name="robots" content="noindex">{% endif %}
+    <title>{{ site_name }} | {% trans "Check-in" %} - {{ item.display_title }}</title>
+    {% include "common_libs.html" %}
+  </head>
+  <body>
+    {% include "_header.html" %}
+    <main class="container">
+      <article>
+        <header>
+          <strong>{% trans "Check-in" %}</strong>
+        </header>
+        {% include "_checkin_card.html" with show_place=True %}
+        {% place_map place_map %}
+      </article>
+    </main>
+    {% include "_footer.html" %}
+  </body>
+</html>

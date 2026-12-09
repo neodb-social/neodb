@@ -6,7 +6,7 @@ Notation: `T?` is nullable, `T[]` is a list, and **deprecated** fields, struck t
 
 ## Common item fields
 
-Emitted for `Edition`, `Movie`, `TVShow`, `TVSeason`, `TVEpisode`, `Album`, `Game`, `Podcast`, `PodcastEpisode`, `Performance`, `PerformanceProduction`, and `Work`:
+Emitted for `Edition`, `Movie`, `TVShow`, `TVSeason`, `TVEpisode`, `Album`, `Game`, `Podcast`, `PodcastEpisode`, `Performance`, `PerformanceProduction`, `Exhibition`, `Place`, and `Work`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ Emitted for `Edition`, `Movie`, `TVShow`, `TVSeason`, `TVEpisode`, `Album`, `Gam
 | `uuid` | string | Base62 item UUID |
 | `url` | string | Relative web URL |
 | `api_url` | string | Relative API URL |
-| `category` | string | `book`, `movie`, `tv`, `music`, `game`, `podcast`, or `performance` |
+| `category` | string | `book`, `movie`, `tv`, `music`, `game`, `podcast`, `performance`, `exhibition`, or `place` |
 | `parent_uuid` | string? | Parent Work, show, season, podcast, or performance UUID |
 | `title` | string | Locale-selected display title |
 | `description` | string | Locale-selected description |
@@ -209,6 +209,7 @@ Each type below includes the common fields unless stated otherwise.
 | `actor` | `CrewMember[]` |
 | `crew` | `CrewMember[]` |
 | `official_site` | string? |
+| `venue` | [`VenueRef?`](#venueref) |
 
 #### CrewMember
 
@@ -234,6 +235,66 @@ Each type below includes the common fields unless stated otherwise.
 | `actor` | `CrewMember[]` |
 | `crew` | `CrewMember[]` |
 | `official_site` | string? |
+| `venue` | [`VenueRef?`](#venueref) |
+
+### Exhibition (`category: exhibition`)
+
+An exhibition, convention, festival or fair, held at a place for a time.
+
+| Field | Type |
+| --- | --- |
+| `kind` | `exhibition`, `convention`, `festival`, or `fair` |
+| `opening_date` | string? (`YYYY-MM-DD`) |
+| `closing_date` | string? (`YYYY-MM-DD`) |
+| `venue` | `VenueRef?` |
+| `location` | string? (where it is held, when that is not a place item) |
+| `organizer` | string[] |
+| `artist` | string[] |
+| `curator` | string[] |
+| `performer` | string[] |
+| `official_site` | string? |
+
+#### VenueRef
+
+The place an event is held at: the fields of `PlaceRef`, and
+`external_resources` (`{url}[]`), the external URLs of the place, so another
+server can find the same place by them.
+
+### Place (`category: place`)
+
+| Field | Type |
+| --- | --- |
+| `kind` | `country`, `region`, `city`, `district`, or `venue` |
+| `place_type` | string? (for a venue: `cinema`, `theater`, `museum`, `gallery`, `library`, `bookstore`, `music_venue`, `convention_center`, `cafe`, `restaurant`, `bar`, `park`, `landmark`, or `other`) |
+| `latitude` | number? |
+| `longitude` | number? |
+| `address` | `PlaceAddress?` |
+| `within` | `PlaceRef?` |
+| `official_site` | string? |
+| `opening_hours` | string? (OpenStreetMap `opening_hours` syntax) |
+
+#### PlaceAddress
+
+| Field | Type |
+| --- | --- |
+| `street` | string? |
+| `locality` | string? |
+| `region` | string? |
+| `postal_code` | string? |
+| `country` | string? (ISO 3166-1 alpha-2, upper case) |
+
+#### PlaceRef
+
+The place this one is in, for example the city of a venue.
+
+| Field | Type |
+| --- | --- |
+| `id` | string |
+| `uuid` | string |
+| `url` | string |
+| `api_url` | string |
+| `title` | string |
+| `kind` | string |
 
 ### People
 

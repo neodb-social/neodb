@@ -50,7 +50,7 @@
         </div>
       </header>
       {% if article.classname == "review" %}
-        {% include "_review_subject.html" with item=article.item review=article %}
+        {% include "_review_subject.html" with item=article.item review=article show_place=1 %}
       {% endif %}
       {% if article.sensitive %}
         <p id="article_{{ article.uuid }}_reveal_wrap"

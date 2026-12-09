@@ -32,6 +32,7 @@ from .renderers import render_post_with_macro, render_rating, render_spoiler_tex
 logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
+    from .checkin import Checkin
     from .comment import Comment
     from .mark import Mark
     from .rating import Rating
@@ -322,6 +323,60 @@ _SHELF_LABELS = [
         "",
     ],
     [
+        ItemCategory.Place,
+        ShelfType.WISHLIST,
+        _("Places to go"),
+        _("want to go"),
+        _("wants to go to {item}"),
+        _("to go"),
+    ],
+    # a place has no progress, and is not dropped
+    [ItemCategory.Place, ShelfType.PROGRESS, "", "", "", ""],
+    [
+        ItemCategory.Place,
+        ShelfType.COMPLETE,
+        _("Places been to"),
+        _("been there"),
+        _("has been to {item}"),
+        _("been there"),
+    ],
+    [ItemCategory.Place, ShelfType.DROPPED, "", "", "", ""],
+    [
+        ItemCategory.Place,
+        _REVIEWED,
+        _("Places reviewed"),
+        _("review"),
+        _("wrote a review of {item}"),
+        "",
+    ],
+    [
+        ItemCategory.Exhibition,
+        ShelfType.WISHLIST,
+        _("Exhibitions to see"),
+        _("want to see"),
+        _("wants to see {item}"),
+        _("to see"),
+    ],
+    # an exhibition, like a place, has no progress and is not dropped
+    [ItemCategory.Exhibition, ShelfType.PROGRESS, "", "", "", ""],
+    [
+        ItemCategory.Exhibition,
+        ShelfType.COMPLETE,
+        _("Exhibitions seen"),
+        _("seen"),
+        _("saw {item}"),
+        _("seen"),
+    ],
+    [ItemCategory.Exhibition, ShelfType.DROPPED, "", "", "", ""],
+    [
+        ItemCategory.Exhibition,
+        _REVIEWED,
+        _("Exhibitions reviewed"),
+        _("review"),
+        _("wrote a review of {item}"),
+        "",
+    ],
+    [
         ItemCategory.People,
         ShelfType.PROGRESS,
         _("People following"),
@@ -331,6 +386,9 @@ _SHELF_LABELS = [
     ],
 ]
 # grammatically problematic, for translation only
+
+
+_REFUSE_DISABLED_SHELVES = frozenset({ItemCategory.Place, ItemCategory.Exhibition})
 
 
 class ShelfMemberManager(PolymorphicManager):
@@ -405,6 +463,9 @@ class ShelfMember(ListMember):
     ):
         if post.local:  # ignore local user updating their post via Mastodon API
             return
+        if not ShelfManager.accepts_shelf(obj.get("status", ""), item.category):
+            logger.warning(f"ignored {obj.get('status')} status of {item} from {owner}")
+            return
         p = cls.objects.filter(owner=owner, item=item).first()
         updated = obj.get("updated") or obj["published"]
         if p and p.edited_time >= datetime.fromisoformat(updated):
@@ -471,6 +532,9 @@ class ShelfMember(ListMember):
         # if self.visibility and self.owner.user.mastodon:
         #     postfix += f" @{self.owner.user.mastodon.handle}"
         content = f"{render_rating(self.sibling_rating.grade) if self.sibling_rating else ''} \n{txt}\n{postfix}"
+        checkin = self.embedded_checkin
+        if checkin:
+            action += checkin.place_phrase
         return {
             "prepend_content": action,
             "content": content,
@@ -511,13 +575,28 @@ class ShelfMember(ListMember):
             data["object"]["relatedWith"].append(self.sibling_comment.ap_object)
         if self.sibling_rating:
             data["object"]["relatedWith"].append(self.sibling_rating.ap_object)
+        checkin = self.embedded_checkin
+        if checkin:
+            checkin.embed_in(data)
         return data
 
     def sync_to_timeline(self, update_mode: int = 0):
         post = super().sync_to_timeline(update_mode)
         if post and self.sibling_comment:
             self.sibling_comment.link_post_id(post.id)
+        checkin = self.embedded_checkin if post else None
+        if post and checkin:
+            checkin.link_post_id(post.id)
         return post
+
+    @cached_property
+    def embedded_checkin(self) -> "Checkin | None":
+        """The visit that the post of this mark tells about: the current one
+        with the same visibility, never for a wish. Checkin.update_for_source
+        sets it again after a change."""
+        from .checkin import Checkin  # checkin.py imports this module
+
+        return Checkin.embedded_for(self)
 
     def to_indexable_doc(self) -> dict[str, Any]:
         from .tag import Tag
@@ -534,12 +613,17 @@ class ShelfMember(ListMember):
             # ids.append(self.sibling_comment.pk)
             classes.append("Comment")
             content = [self.sibling_comment.text]
+        items = [self.item]
+        checkin = self.embedded_checkin
+        if checkin:
+            classes.append("Checkin")
+            items.append(checkin.item)
         return {
             "piece_id": ids,
             "piece_class": classes,
-            "item_id": [self.item.id],
-            "item_class": [self.item.__class__.__name__],
-            "item_title": self.item.to_indexable_titles(),
+            "item_id": [i.id for i in items],
+            "item_class": [i.__class__.__name__ for i in items],
+            "item_title": [t for i in items for t in i.to_indexable_titles()],
             "shelf_type": self.shelf_type,
             "rating": rating,
             "tag": [Tag.deep_cleanup_title(t, replacement="_") for t in self.tags],
@@ -576,7 +660,27 @@ class ShelfMember(ListMember):
         return Rating.objects.filter(owner=self.owner, item=self.item).first()
 
     def private_siblings(self) -> list[Piece]:
-        return [p for p in (self.sibling_comment, self.sibling_rating) if p]
+        from .checkin import Checkin  # checkin.py imports this module
+
+        siblings: list[Piece] = [
+            p for p in (self.sibling_comment, self.sibling_rating) if p
+        ]
+        return siblings + list(Checkin.objects.filter(source_id=self.pk))
+
+    def prepare_owner_view(self) -> None:
+        from .checkin import Checkin  # checkin.py imports this module
+
+        Checkin.attach_shown([self], self.owner.user)
+
+    def delete(self, *args, **kwargs):
+        from .checkin import Checkin  # checkin.py imports this module
+
+        # its visits go with it; each takes itself out of any older post
+        linked = list(Checkin.objects.filter(source_id=self.pk))
+        r = super().delete(*args, **kwargs)
+        for checkin in linked:
+            checkin.delete()
+        return r
 
     def private_post_ids(self) -> set[int]:
         # earlier statuses of the mark keep their posts in the log
@@ -903,7 +1007,9 @@ class Shelf(List[ShelfMember]):
             existing_members = {m.item_id: m for m in shelf.members.all()}
             kept: set[int] = set()
             for pos, it in enumerate(resolved, start=1):
-                if it.pk in kept:
+                if it.pk in kept or not ShelfManager.accepts_shelf(
+                    shelf.shelf_type, getattr(it, "category", None)
+                ):
                     continue
                 kept.add(it.pk)
                 m = existing_members.get(it.pk)
@@ -1088,6 +1194,21 @@ class ShelfManager:
         ]
 
     @classmethod
+    def accepts_shelf(
+        cls, shelf_type: ShelfType | str, item_category: ItemCategory | None
+    ) -> bool:
+        """Whether a mark of the category may be put on the shelf.
+
+        A shelf with an empty label above is disabled for its category. Only
+        the categories in _REFUSE_DISABLED_SHELVES refuse it: Performance hides
+        its progress shelf but keeps accepting it, as shipped clients set it.
+        """
+        if item_category not in _REFUSE_DISABLED_SHELVES:
+            return True
+        st = str(shelf_type)
+        return any(n[2] for n in _SHELF_LABELS if n[0] == item_category and n[1] == st)
+
+    @classmethod
     def get_label(cls, shelf_type: ShelfType | str, item_category: ItemCategory) -> str:
         st = str(shelf_type)
         sts = [n[2] for n in _SHELF_LABELS if n[0] == item_category and n[1] == st]
@@ -1200,6 +1321,8 @@ class ShelfManager:
                         "game",
                         "podcast",
                         "performance",
+                        "exhibition",
+                        "place",
                     ]:
                         typ = "other"
                     if typ not in calendar_data[date]["items"]:

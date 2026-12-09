@@ -23,6 +23,18 @@ def _get_all_url_paths():
 
 
 urlpatterns = [
+    path("place/nearby", place_nearby, name="place_nearby"),
+    path("place/nearby/results", place_nearby_results, name="place_nearby_results"),
+    re_path(
+        r"^place/(?P<item_uuid>[A-Za-z0-9]{21,22})/nearby$",
+        place_nearby_of,
+        name="place_nearby_of",
+    ),
+    re_path(
+        r"^place/(?P<item_uuid>[A-Za-z0-9]{21,22})/nearby/section$",
+        place_nearby_section,
+        name="place_nearby_section",
+    ),
     re_path(
         r"^item/(?P<item_uid>[0-9a-fA-F]{8}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{12})$",
         retrieve_by_uuid,
@@ -259,6 +271,13 @@ urlpatterns = [
         + r")/(?P<item_uuid>[A-Za-z0-9]{21,22})/notes",
         notes,
         name="notes",
+    ),
+    re_path(
+        r"^(?P<item_path>"
+        + _get_all_url_paths()
+        + r")/(?P<item_uuid>[A-Za-z0-9]{21,22})/checkins",
+        checkins,
+        name="checkins",
     ),
     re_path(
         r"^(?P<item_path>"

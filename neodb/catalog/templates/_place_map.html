@@ -1,0 +1,37 @@
+{% load i18n %}
+{% load static %}
+{% if map %}
+  <div class="place-map"
+       data-map-style="{{ style }}"
+       {% if style_dark %}data-map-style-dark="{{ style_dark }}"{% endif %}
+       data-map-lib="{{ lib }}"
+       data-map-css="{{ css }}"
+       data-map-label="{{ map.label }}"
+       {% if manual %}data-map-manual="1"{% endif %}
+       data-zoom-in="{% trans 'Zoom in' %}"
+       data-zoom-out="{% trans 'Zoom out' %}"
+       data-help-windows="{% trans 'Use Ctrl + scroll to zoom the map' %}"
+       data-help-mac="{% trans 'Use ⌘ + scroll to zoom the map' %}"
+       data-help-mobile="{% trans 'Use two fingers to move the map' %}">
+    {{ map.geojson|json_script }}
+    <div class="place-map-controls" hidden>
+      <button type="button"
+              class="outline secondary place-map-show"
+              aria-expanded="false"
+              data-show-label="{% trans 'Show map' %}"
+              data-hide-label="{% trans 'Hide map' %}">
+        <i class="fa-solid fa-map" aria-hidden="true"></i> <span>{% trans "Show map" %}</span>
+      </button>
+      <label>
+        <input type="checkbox" class="place-map-always">
+        {% trans "Always show maps" %}
+      </label>
+    </div>
+    <small class="place-map-error" role="alert" hidden>{% trans "The map could not be loaded." %}</small>
+    <div class="place-map-canvas" hidden></div>
+    {% if map.capped %}
+      <small>{% blocktranslate with shown=map.shown count counter=map.total %}{{ shown }} of {{ counter }} place shown.{% plural %}{{ shown }} of {{ counter }} places shown.{% endblocktranslate %}</small>
+    {% endif %}
+  </div>
+  <script src="{% static 'js/place_map.js' %}" defer></script>
+{% endif %}

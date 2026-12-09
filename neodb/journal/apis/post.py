@@ -15,6 +15,7 @@ from common.api import (
     resolve_item_for_read,
 )
 from journal.models import (
+    Checkin,
     Collection,
     CollectionMember,
     Comment,
@@ -151,7 +152,7 @@ class PaginatedPostList(Schema):
     count: int
 
 
-PostTypes = {"mark", "comment", "review", "collection", "note"}
+PostTypes = {"mark", "comment", "review", "collection", "note", "checkin"}
 
 
 def _item_pieces(item: Item, types: set[str], user: User) -> QuerySet:
@@ -190,6 +191,8 @@ def _item_pieces(item: Item, types: set[str], user: User) -> QuerySet:
         qs.append(pieces(Review, on_item))
     if "note" in types:
         qs.append(pieces(Note, on_item))
+    if "checkin" in types:
+        qs.append(pieces(Checkin, on_item))
     if "collection" in types:
         members = CollectionMember.objects.filter(item_id=item.pk)
         qs.append(pieces(Collection, Q(pk__in=members.values("parent_id"))))
@@ -240,7 +243,7 @@ def list_posts_for_item(
     """
     Get posts for an item
 
-    `type` is optional, can be a comma separated list of `comment`, `review`, `collection`, `note`, `mark`; default is `comment,review`
+    `type` is optional, can be a comma separated list of `comment`, `review`, `collection`, `note`, `mark`, `checkin`; default is `comment,review`
 
     Anonymous callers see only public posts from accounts that allow anonymous viewing.
 
