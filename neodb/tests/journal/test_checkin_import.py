@@ -28,7 +28,7 @@ def _isolated(isolated_cache, monkeypatch):
     monkeypatch.setattr(SiteConfig, "__forced__", True, raising=False)
     monkeypatch.setattr(SiteConfig, "system", SiteConfig.system.model_copy(deep=True))
     monkeypatch.setattr(
-        checkin_import.geocoder_limiter, "acquire", lambda *a, **k: None
+        checkin_import.geocoder_limiter, "wait_for_slot", lambda *a, **k: True
     )
 
 
@@ -36,7 +36,7 @@ def _isolated(isolated_cache, monkeypatch):
 def photon(monkeypatch) -> list[tuple]:
     calls: list[tuple] = []
 
-    def search(name, latitude, longitude, size=10):
+    def search(name, latitude, longitude, size=10, decimals=2):
         calls.append((name, latitude, longitude))
         return []
 
@@ -418,6 +418,7 @@ def test_future_visit_is_now(user, place, photon, tmp_path):
         "hi @friend",
         "hi @@friend",
         "hi &#64;friend",
+        "hi &commat;friend",
         "hi <b>@</b>friend",
         "hi &commat;friend@remote.example",
     ],

@@ -59,7 +59,7 @@ def test_anchor_tile_only_with_a_linked_account(client, user):
     _link(user)
     content = client.get(reverse("users:data")).content.decode()
     assert reverse("users:import_anchor") in content
-    assert "Closed; reads what remains in your repository" in content
+    assert "Anchor has closed; this reads the check-ins that remain" in content
 
 
 def test_anchor_page_without_account_has_no_form(client):
@@ -75,6 +75,7 @@ def test_anchor_page_with_account(client, user):
     content = client.get(reverse("users:import_anchor")).content.decode()
     assert "@views.example.com" in content
     assert "Anchor has closed; this reads the check-ins that remain" in content
+    assert "rounded to 3 decimals" in content
     assert _checked(content) == ["v_visibility_2"]
 
 

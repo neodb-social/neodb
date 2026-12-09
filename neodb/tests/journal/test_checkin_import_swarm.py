@@ -9,7 +9,8 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from journal.importers import swarm
 from journal.importers.checkin import (
     PHONE_MAX_RADIUS_M,
-    VENUE_RADIUS_M,
+    VENUE_MATCH_RADIUS_M,
+    VENUE_SEARCH_RADIUS_M,
     CheckinSourceError,
 )
 from journal.importers.swarm import (
@@ -86,6 +87,7 @@ def test_single_file(tmp_path):
     assert (venue.latitude, venue.longitude) == (10.0001, 20.0001)
     assert venue.catalog_radius_m == 215
     assert venue.search_radius_m == PHONE_MAX_RADIUS_M
+    assert venue.decimals == 2
     assert venue.link == "https://foursquare.com/v/4b0000000000000000000001"
 
 
@@ -94,6 +96,18 @@ def test_link_only_for_a_venue_page():
         swarm_checkin(venue={"id": "abc", "name": "N", "url": "https://example.com/v"})
     )
     assert visit and visit.venue.link == ""
+    visit = parse_checkin(
+        swarm_checkin(
+            venue={"id": "abc", "name": "N", "url": "https://foursquare.com/v/x/other"}
+        )
+    )
+    assert visit and visit.venue.link == ""
+    visit = parse_checkin(
+        swarm_checkin(
+            venue={"id": "abc", "name": "N", "url": "https://foursquare.com/v/abc"}
+        )
+    )
+    assert visit and visit.venue.link == "https://foursquare.com/v/abc"
     visit = parse_checkin(
         swarm_checkin(
             venue={"id": "a/b", "name": "N", "url": "https://foursquare.com/v/x/a/b"}
@@ -179,7 +193,9 @@ def test_point_from_venue_location_and_zero_point():
         )
     )
     assert visit and (visit.venue.latitude, visit.venue.longitude) == (1.5, 2.5)
-    assert visit.venue.catalog_radius_m == visit.venue.search_radius_m == VENUE_RADIUS_M
+    assert visit.venue.catalog_radius_m == VENUE_MATCH_RADIUS_M
+    assert visit.venue.search_radius_m == VENUE_SEARCH_RADIUS_M
+    assert visit.venue.decimals == 3
     visit = parse_checkin(swarm_checkin(lat=0, lng=0))
     assert visit and visit.venue.latitude is None
 

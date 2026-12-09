@@ -226,7 +226,9 @@ _PODCASTS = gettext_lazy("Podcasts")
 _PLACES = gettext_lazy("Places")
 _ALL = gettext_lazy("All categories")
 _POSTS = gettext_lazy("Import posts and articles")
-_ANCHOR_CLOSED = gettext_lazy("Closed; reads what remains in your repository")
+_ANCHOR_CLOSED = gettext_lazy(
+    "Anchor has closed; this reads the check-ins that remain in your ATProto repository."
+)
 
 IMPORT_SOURCES = (
     ImportSource(

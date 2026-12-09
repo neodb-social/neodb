@@ -23,6 +23,7 @@ from journal.importers.checkin import (
     name_keys,
     names_match,
     phone_radius,
+    phone_venue,
     source_name,
     source_text,
 )
@@ -33,6 +34,8 @@ pytestmark = pytest.mark.django_db(databases="__all__")
 
 # a venue in made-up surroundings: 0.001 degrees of latitude is about 111 m
 LAT, LON = 10.0, 20.0
+# whether the site-wide limiter gives a turn
+_TURN = {"free": True}
 
 
 @pytest.fixture(autouse=True)
@@ -44,20 +47,23 @@ def _isolated(isolated_cache, monkeypatch):
 @pytest.fixture
 def limiter(monkeypatch) -> list[float]:
     waits: list[float] = []
-    monkeypatch.setattr(
-        checkin_import.geocoder_limiter,
-        "acquire",
-        lambda timeout=15.0: waits.append(timeout),
-    )
+    _TURN["free"] = True
+
+    def wait_for_slot(timeout: float) -> bool:
+        waits.append(timeout)
+        return _TURN["free"]
+
+    monkeypatch.setattr(checkin_import.geocoder_limiter, "wait_for_slot", wait_for_slot)
     return waits
 
 
 @pytest.fixture
 def photon(monkeypatch, limiter) -> dict:
-    state: dict = {"answer": [], "calls": []}
+    state: dict = {"answer": [], "calls": [], "decimals": []}
 
-    def search(name, latitude, longitude, size=10):
+    def search(name, latitude, longitude, size=10, decimals=2):
         state["calls"].append((name, latitude, longitude))
+        state["decimals"].append(decimals)
         answer = state["answer"]
         if isinstance(answer, Exception):
             raise answer
@@ -143,8 +149,9 @@ def _venue(
         ("Acme Coffee Co.", "ACME COFFEE"),
         ("Tokyo Station (東京駅)", "東京駅"),
         ("Tokyo Station (東京駅)", "Tokyo Station"),
-        ("Starbucks (Terminal 2)", "Starbucks"),
         ("スターバックス (Starbucks)", "Starbucks"),
+        ("スターバックス (Starbucks)", "スターバックス"),
+        ("Starbucks (Terminal 2)", "starbucks terminal 2"),
         ("ｃａｆé", "CAFE"),
     ],
 )
@@ -163,6 +170,10 @@ def test_names_match(a, b):
         ("", ""),
         ("Park", "Park Hyatt"),
         ("Starbucks (Terminal 2)", "Terminal 2"),
+        ("Starbucks (Terminal 2)", "Starbucks"),
+        ("Starbucks", "Starbucks (Shibuya)"),
+        ("ドトール (新宿店)", "スタバ (新宿店)"),
+        ("Cafe (closed)", "Bar (closed)"),
         ("星巴克 (国贸店)", "国贸店"),
         # two names whose only common words are in brackets
         ("Café One (東京駅)", "Bar Two (東京駅)"),
@@ -176,7 +187,7 @@ def test_names_differ(a, b):
 
 def test_name_keys_rule():
     keys = name_keys("The Café (Ünïcode) Ltd.")
-    assert keys.whole == {"cafeunicode", "cafe"} and not keys.inner
+    assert keys.whole == {"cafeunicode"} and not keys.inner
     keys = name_keys("スターバックス (Starbucks)")
     assert keys.whole == {"スターバックスstarbucks", "スターバックス"}
     assert keys.inner == {"starbucks"}
@@ -202,7 +213,7 @@ def test_phone_radius():
 
 
 def test_existing_place_within_range(owner, photon):
-    place = _place("Café Synthétique", LAT + 0.0012, LON)
+    place = _place("Café Synthétique", LAT + 0.0006, LON)
     _place("Café Synthétique", LAT + 0.01, LON)
     r = PlaceResolver(owner).resolve(_venue())
     assert r.found == Found.PLACE and r.place == place
@@ -210,7 +221,8 @@ def test_existing_place_within_range(owner, photon):
 
 
 def test_existing_place_out_of_range_or_other_name(owner, photon):
-    _place("Café Synthétique", LAT + 0.002, LON)
+    # about 89 m from the point of a venue
+    _place("Café Synthétique", LAT + 0.0008, LON)
     _place("Other Café", LAT, LON)
     _place("Café Synthétique", LAT, LON, kind=PlaceKind.CITY)
     r = PlaceResolver(owner).resolve(_venue())
@@ -237,6 +249,8 @@ def test_photon_hit_accepted(owner, photon, nominatim, limiter):
     assert r.place.osm_id == "node/123"
     assert nominatim == ["https://www.openstreetmap.org/node/123"]
     assert photon["calls"] == [("Café Synthétique", LAT, LON)]
+    # the point of a venue goes out to 3 decimals
+    assert photon["decimals"] == [3]
     # the search and the lookup each wait for the slot of the site
     assert limiter == [LIMITER_WAIT, LIMITER_WAIT]
     # an OSM place already in the catalog is not read again
@@ -266,8 +280,26 @@ def test_photon_hit_refused(owner, photon, nominatim, candidate):
 
 def test_photon_hit_further_for_a_phone(owner, photon, nominatim):
     photon["answer"] = [_candidate(lat=LAT + 0.0025)]  # about 278 m
-    venue = _venue(search_radius_m=PHONE_MAX_RADIUS_M, catalog_radius_m=150)
+    venue = _venue(**phone_venue(10))
     assert PlaceResolver(owner).resolve(venue).found == Found.PLACE
+    # where a phone was goes out to 2 decimals
+    assert photon["decimals"] == [2]
+
+
+def test_no_turn_of_the_limiter_skips_the_venue(owner, photon, limiter):
+    _TURN["free"] = False
+    venue = _venue(cache_key="anchor:x")
+    assert PlaceResolver(owner).resolve(venue).found == Found.NOT_SEARCHED
+    assert photon["calls"] == []
+    # nothing is kept, so the next import looks it up
+    _TURN["free"] = True
+    assert PlaceResolver(owner).resolve(venue).found == Found.NOT_FOUND
+    assert len(photon["calls"]) == 1
+
+
+def test_cache_key_has_a_version_and_takes_any_text():
+    key = checkin_import._venue_cache_key("swarm:\ud800\x00")
+    assert key.startswith("checkin_import:venue:v1:")
 
 
 def test_photon_off(owner, photon):

@@ -1,7 +1,8 @@
 """Import check-ins from Anchor (dropanchor.app), an app on ATProto.
 
-Anchor has closed. This import reads the check-ins that remain in the
-member's own ATProto repository, once. Its lexicon is no longer served, so
+Anchor closed in April 2026: its repositories are archived and its domain
+is for sale. This import reads the check-ins that remain in the member's own
+ATProto repository. Its lexicon may no longer be served, so
 the shapes of its records are pinned here, as Anchor published them, and
 nothing is resolved at run time.
 
@@ -20,7 +21,8 @@ comes in one of three shapes, and any key may be missing:
 
 The name of the venue is ``address.name``, else ``fsq.name``, else
 ``geo.name``. Its point is that of ``geo``, else of ``fsq``: the point of
-the venue, not of the member.
+the venue, not of the member, so it is matched as one (checkin.Venue) and
+goes to Photon rounded to 3 decimals.
 
 Only the repository of the ATProto account linked to the member is read, by
 its DID, never one named by a handle that a member types, so nobody imports
@@ -33,6 +35,7 @@ is followed.
 import datetime
 import json
 import logging
+import re
 import time
 from typing import Any
 
@@ -70,6 +73,9 @@ PAGE_BYTES = 8 * 1024 * 1024
 REQUEST_SECONDS = 60
 REQUEST_TIMEOUT = 15
 _ADDRESS_KEYS = ("street", "locality", "region", "postalCode", "country")
+# the characters of an ATProto record key; the URI is kept as the ref of a
+# check-in, so nothing else may be in it
+_RECORD_KEY = re.compile(r"[A-Za-z0-9._:~-]{1,512}")
 
 
 def resolve_pds(did: str, fallback: str | None = None) -> str:
@@ -204,9 +210,11 @@ def parse_record(
     """
     uri = record.get("uri")
     value = record.get("value")
+    prefix = f"at://{did}/{CHECKIN_COLLECTION}/"
     if (
         not isinstance(uri, str)
-        or not uri.startswith(f"at://{did}/{CHECKIN_COLLECTION}/")
+        or not uri.startswith(prefix)
+        or not _RECORD_KEY.fullmatch(uri[len(prefix) :])
         or not isinstance(value, dict)
     ):
         raise ValueError("not a check-in of this repository")

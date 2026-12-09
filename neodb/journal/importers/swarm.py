@@ -13,8 +13,9 @@ December 2024, ``lat``, ``lng`` and ``hacc``.
 
 ``lat`` and ``lng`` are where the phone was, ``hacc`` how sure it was, in
 metres. They are used in memory only, to find the place of the venue near
-them (checkin.phone_radius), and are kept nowhere: not in a check-in, the
-task, a cache, a log line or an error. Nor is ``canonicalUrl`` or ``url``
+them (checkin.phone_venue), go to Photon only rounded to 2 decimals, and are
+kept nowhere: not in a check-in, the task, a cache, a log line or an error.
+Nor is ``canonicalUrl``, a token that shares the check-in, or ``url``
 kept: a check-in keeps ``swarm:<id>`` of its visit, and the places found
 are kept by ``swarm:<id>`` of the venue.
 
@@ -41,13 +42,11 @@ from journal.models.common import VisibilityType
 from .base import BaseImporter
 from .checkin import (
     MAX_VISITS,
-    PHONE_MAX_RADIUS_M,
-    VENUE_RADIUS_M,
     CheckinImportMixin,
     CheckinSourceError,
     Venue,
     Visit,
-    phone_radius,
+    phone_venue,
     plain_text,
     source_name,
     source_text,
@@ -64,7 +63,10 @@ MAX_CHECKIN_TOTAL_SIZE = 256 * 1024 * 1024
 _MAX_OFFSET_MINUTES = 18 * 60
 _NO_VENUE_TYPES = frozenset({"venueless", "shout"})
 _VENUE_ID = re.compile(r"[0-9A-Za-z_-]{1,64}")
-_VENUE_PAGE = re.compile(r"^https?://(?:www\.)?foursquare\.com/v/", re.IGNORECASE)
+_VENUE_PAGE = re.compile(
+    r"^https?://(?:www\.)?foursquare\.com/v/(?:[^/?#]+/)?([0-9A-Za-z_-]{1,64})/?$",
+    re.IGNORECASE,
+)
 # what an unreadable zip raises
 _ZIP_ERRORS = (
     zipfile.BadZipFile,
@@ -82,6 +84,12 @@ _VISIBILITY = {
     "closefriends": VisibilityType.Private,
     "private": VisibilityType.Private,
 }
+
+
+def _is_venue_page(url: str, venue_id: str) -> bool:
+    """Whether ``url`` is the page of the venue on Foursquare."""
+    match = _VENUE_PAGE.match(url.strip())
+    return bool(match) and match.group(1) == venue_id
 
 
 def _unsafe_name(name: str) -> bool:
@@ -214,21 +222,19 @@ def parse_checkin(item: Any) -> Visit | None:
     if not name and not venue_id:
         return None
     point = coerce_coordinates(item.get("lat"), item.get("lng"))
-    catalog_radius = search_radius = float(PHONE_MAX_RADIUS_M)
-    if point is not None:
-        catalog_radius = phone_radius(_accuracy(item.get("hacc")))
-    else:
+    # where the phone was, or else the point of the venue itself
+    fields: dict[str, Any] = phone_venue(_accuracy(item.get("hacc")))
+    if point is None:
         location = venue.get("location")
         if isinstance(location, dict):
-            # the point of the venue itself
             point = coerce_coordinates(location.get("lat"), location.get("lng"))
-            catalog_radius = search_radius = float(VENUE_RADIUS_M)
+            fields = {}
     if point == (0.0, 0.0):
         point = None
     url = venue.get("url")
     link = (
         f"https://foursquare.com/v/{venue_id}"
-        if venue_id and isinstance(url, str) and _VENUE_PAGE.match(url)
+        if venue_id and isinstance(url, str) and _is_venue_page(url, venue_id)
         else ""
     )
     return Visit(
@@ -239,10 +245,9 @@ def parse_checkin(item: Any) -> Visit | None:
             name=name,
             latitude=point[0] if point else None,
             longitude=point[1] if point else None,
-            catalog_radius_m=catalog_radius,
-            search_radius_m=search_radius,
             cache_key=f"swarm:{venue_id}" if venue_id else None,
             link=link,
+            **fields,
         ),
         text=plain_text(item.get("shout")),
         visibility=_visibility(item),

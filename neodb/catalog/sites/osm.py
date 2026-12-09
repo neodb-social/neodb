@@ -375,25 +375,39 @@ class OpenStreetMap(AbstractSite):
 
     @classmethod
     def venue_url(
-        cls, base: str, name: str, latitude: float, longitude: float, size: int
+        cls,
+        base: str,
+        name: str,
+        latitude: float,
+        longitude: float,
+        size: int,
+        decimals: int = 2,
     ) -> str:
-        """A Photon search for a venue by its name, biased to its point, which
-        goes out rounded to 2 decimals (about 1 km), as for "Near me".
+        """A Photon search for a venue by its name, biased to a point, which
+        goes out rounded to ``decimals``: 2 (about 1 km) for where a member
+        was, as for "Near me", 3 (about 100 m) for the point of a venue.
 
-        No language goes with it, and no kind is left out: an import of
-        check-ins may match a station or a stop (venue_search).
+        No language goes with it, so names come back in their local script,
+        and no kind is left out: an import of check-ins may match a station
+        or a stop (venue_search).
         """
+        decimals = 2 if decimals < 3 else 3
         params: list[tuple[str, str | int]] = [
             ("q", name),
-            ("lat", f"{latitude:.2f}"),
-            ("lon", f"{longitude:.2f}"),
+            ("lat", f"{latitude:.{decimals}f}"),
+            ("lon", f"{longitude:.{decimals}f}"),
             ("limit", size),
         ]
         return f"{base}/api?{urlencode(params)}"
 
     @classmethod
     def venue_search(
-        cls, name: str, latitude: float, longitude: float, size: int = 10
+        cls,
+        name: str,
+        latitude: float,
+        longitude: float,
+        size: int = 10,
+        decimals: int = 2,
     ) -> list[PhotonPlace]:
         """Places named like ``name`` near a point, from Photon, for an import
         of check-ins: stations and stops are among them, roads are not.
@@ -407,7 +421,7 @@ class OpenStreetMap(AbstractSite):
             raise ValueError("Photon URL is not configured")
         with httpx.Client() as client:
             response = client.get(
-                cls.venue_url(base, name, latitude, longitude, size),
+                cls.venue_url(base, name, latitude, longitude, size, decimals),
                 headers=_headers(),
                 timeout=10,
             )

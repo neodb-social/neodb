@@ -499,6 +499,14 @@ class TestPhotonVenueSearch:
             ),
         ]
 
+    def test_venue_point_goes_out_to_3_decimals(self, monkeypatch):
+        requests = self._patch(monkeypatch, _VENUES)
+        OpenStreetMap.venue_search("Café Test", 48.860649, 2.337644, 10, 3)
+        assert "lat=48.861&lon=2.338&" in requests[0]
+        # never finer
+        url = OpenStreetMap.venue_url("https://p.example", "x", 1.23456, 2.0, 5, 7)
+        assert "lat=1.235&" in url
+
     def test_venue_search_sends_no_language(self, monkeypatch):
         requests = self._patch(monkeypatch, _VENUES)
         for lang in ("fr", "zh-hans"):

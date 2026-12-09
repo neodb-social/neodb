@@ -20,5 +20,5 @@
 {% block form %}
   {% url 'users:import_swarm' as action_url %}
   {% url 'users:import_swarm_cancel' as cancel_url %}
-  {% include "users/import/_checkin_form.html" with upload=True %}
+  {% include "users/import/_checkin_form.html" with upload=True phone=True %}
 {% endblock %}

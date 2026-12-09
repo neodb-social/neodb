@@ -2,8 +2,10 @@
 <div id="checkin-import">
   <p>
     <small>
-      {% if place_search_on %}
-        {% blocktrans %}To find the place of a venue that is not in the catalog yet, its name and its position, rounded to 2 decimals (about 1 km), are sent to the Photon server that this site uses to search OpenStreetMap; nothing else of your check-ins is sent. One import looks up at most {{ max_lookups }} venues: import again to look up the rest.{% endblocktrans %}
+      {% if place_search_on and phone %}
+        {% blocktrans %}To find the place of a venue that is not in the catalog yet, its name and where you were, rounded to 2 decimals (about 1 km), are sent to the Photon server that this site uses to search OpenStreetMap; nothing else of your check-ins is sent. One import looks up at most {{ max_lookups }} venues: import again to look up the rest.{% endblocktrans %}
+      {% elif place_search_on %}
+        {% blocktrans %}To find the place of a venue that is not in the catalog yet, its name and its position, rounded to 3 decimals (about 100 m), are sent to the Photon server that this site uses to search OpenStreetMap; nothing else of your check-ins is sent. One import looks up at most {{ max_lookups }} venues: import again to look up the rest.{% endblocktrans %}
       {% else %}
         {% trans "This server does not search OpenStreetMap, so only places already in the catalog are found." %}
       {% endif %}

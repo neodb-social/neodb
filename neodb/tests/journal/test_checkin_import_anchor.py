@@ -60,7 +60,7 @@ def _isolated(isolated_cache, monkeypatch):
     monkeypatch.setattr(SiteConfig, "__forced__", True, raising=False)
     monkeypatch.setattr(SiteConfig, "system", SiteConfig.system.model_copy(deep=True))
     monkeypatch.setattr(
-        checkin_import.geocoder_limiter, "acquire", lambda *a, **k: None
+        checkin_import.geocoder_limiter, "wait_for_slot", lambda *a, **k: True
     )
     monkeypatch.setattr(OpenStreetMap, "venue_search", staticmethod(lambda *a, **k: []))
     monkeypatch.setattr(anchor_import, "resolve_pds", lambda did, fallback=None: PDS)
@@ -221,6 +221,9 @@ def test_parse_current_record():
     # the name and point of the venue, not its id at Foursquare
     assert visit.venue.key == "anchor:syntheticbakery|10.0001,20.0001"
     assert visit.venue.cache_key == visit.venue.key
+    # the point of the venue: matched closer, and sent to Photon to 100 m
+    assert (visit.venue.catalog_radius_m, visit.venue.search_radius_m) == (75, 150)
+    assert visit.venue.decimals == 3
     assert visit.venue.name == "Synthetic Bakery"
     assert (visit.venue.latitude, visit.venue.longitude) == (10.0001, 20.0001)
     assert visit.visibility == 0
@@ -317,6 +320,10 @@ def test_address_ref_into_another_repository_is_not_followed():
         {"uri": f"at://{DID}/app.dropanchor.checkin/x", "value": "nope"},
         {"value": {}},
         anchor_record(created="not a time"),
+        anchor_record(rkey="a b"),
+        anchor_record(rkey="x\x00"),
+        anchor_record(rkey="x\ud800"),
+        anchor_record(rkey=""),
     ],
 )
 def test_bad_records(record):

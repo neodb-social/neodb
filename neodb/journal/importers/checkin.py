@@ -20,9 +20,10 @@ Nothing creates a place from the data of the import alone.
 
 The data of an import tells where the member was. A point is used in memory
 only: it is kept in no check-in, task or log line, and goes to Photon only
-rounded to 2 decimals. No name or point of a visit goes to a log line or to
-an exception message, and common.sentry drops the variables of the frames of
-these modules.
+rounded, to 2 decimals for where a phone was and to 3 for the point of a
+venue. No name or point of a visit goes to a log line or to an exception
+message, and common.sentry drops the variables of the frames of these
+modules.
 """
 
 import datetime
@@ -73,19 +74,26 @@ logger = logging.getLogger(__name__)
 
 # in the metadata of an imported check-in: the visit it was made from
 IMPORT_REF_KEY = "import_ref"
-# metres from the point of a venue to its place, in the catalog or on Photon
-VENUE_RADIUS_M = 150
+# metres from the point of a venue to its place: in the catalog, and in
+# the answer of Photon
+VENUE_MATCH_RADIUS_M = 75
+VENUE_SEARCH_RADIUS_M = 150
 # metres from where a phone was to the place of its venue: PHONE_RADIUS_M,
-# widened by the accuracy of the phone up to PHONE_MAX_RADIUS_M
+# widened by the accuracy of the phone up to PHONE_MAX_RADIUS_M, and up to
+# PHONE_MAX_RADIUS_M in the answer of Photon
 PHONE_RADIUS_M = 150
 PHONE_MAX_RADIUS_M = 300
+# decimals of a point sent to Photon: where a phone was goes out as for
+# "Near me" (about 1 km), the point of a venue to about 100 m
+PHONE_DECIMALS = 2
+VENUE_DECIMALS = 3
 # results of one Photon search
 SEARCH_SIZE = 10
-# Venues one import may look up online; the rest are listed, to look up in
-# the next import. The public Photon and Nominatim servers are for light use
-# (Nominatim asks for at most one request a second and no bulk geocoding),
-# and at one request a second for the whole site, 300 venues hold the slot
-# for 5 to 10 minutes, so a large export does not hold other members up.
+# Venues one import may look up online; the rest are listed as not looked
+# up yet, for the next import. The public Photon server is for "very
+# occasional searches", and the usage policy of Nominatim allows at most one
+# request a second and no bulk geocoding. At one request a second for the
+# whole site, 300 venues hold the slot for 5 to 10 minutes.
 MAX_LOOKUPS = 300
 # after this many failed searches in a row, the import stops searching
 MAX_FAILURES_IN_A_ROW = 5
@@ -93,8 +101,11 @@ MAX_FAILURES_IN_A_ROW = 5
 # "none found" is kept a short time, as a member may add the place
 FOUND_TTL = 30 * 24 * 3600
 NOT_FOUND_TTL = 24 * 3600
-# seconds an import waits for its turn of geocoder_limiter
+# seconds an import waits for its turn of geocoder_limiter, as a downloader
+# does; with no turn by then, the venue is not looked up
 LIMITER_WAIT = 120
+# a new version of what the cache keeps for a venue changes this
+_CACHE_VERSION = 1
 # visits in one import; an export above this is refused
 MAX_VISITS = 100_000
 # characters of the text of a visit that are kept
@@ -177,14 +188,16 @@ def full_key(name: str | None) -> str:
 class NameKeys:
     """The keys a name matches by (name_keys)."""
 
-    # of all of the name, and of it without the words in brackets
+    # of all of the name; and of it without the words in brackets, when
+    # these are in another script
     whole: frozenset[str]
     # of the words in brackets that are in another script than the rest
     inner: frozenset[str]
 
     def match(self, other: "NameKeys") -> bool:
-        # two words in brackets alone do not make one place: two cafés may
-        # both be "(Starbucks)" in another script
+        # the words in brackets match only all of the other name, or it
+        # without its own words in brackets: two places may both be
+        # "(新宿店)" or "(Starbucks)"
         return bool(
             self.whole & other.whole
             or self.inner & other.whole
@@ -198,25 +211,28 @@ def name_keys(name: str | None) -> NameKeys:
     The rule: Unicode NFKC, case folded, "&" read as "and"; marks dropped
     from Latin letters; punctuation, symbols and spaces dropped; a leading
     "the" and trailing company suffixes (Inc, Ltd, LLC, Co, Corp, GmbH, AG,
-    SA, SRL, BV, PLC, KK) dropped. A name gives a key for all of it and one
-    for it without the words in brackets. Words in brackets in another
-    script than the rest give a key too, which matches only one of these two
-    keys of the other name, as "Tokyo Station (東京駅)" names the same place
-    as "東京駅"; in the same script they tell where, as in "Starbucks
-    (Terminal 2)", and give none. A key shorter than two characters is not
-    used.
+    SA, SRL, BV, PLC, KK) dropped. A name gives a key for all of it. Words in
+    brackets in another script than the rest are its name in another
+    language, so the name without them gives a key, and so do they, which
+    matches only one of these two keys of the other name: "Tokyo Station
+    (東京駅)" names the same place as "東京駅" and as "Tokyo Station". Words
+    in brackets in the same script tell which place, as in "Starbucks
+    (Shibuya)", which is not "Starbucks". A key shorter than two characters
+    is not used.
     """
     if not name:
         return NameKeys(frozenset(), frozenset())
     text = _folded(name)
     outer = _BRACKETS.sub(" ", text)
-    whole = {_usable(_key_of(text)), _usable(_key_of(outer))}
+    whole = {_usable(_key_of(text))}
     inner = set()
     outer_scripts = _scripts(outer)
     for words in _BRACKETS.findall(text):
         scripts = _scripts(words)
         if scripts and outer_scripts and not scripts & outer_scripts:
             inner.add(_usable(_key_of(words)))
+    if inner:
+        whole.add(_usable(_key_of(outer)))
     return NameKeys(frozenset(whole - {""}), frozenset(inner - {""}))
 
 
@@ -266,6 +282,15 @@ def phone_radius(accuracy: float | None) -> float:
     return min(widened, PHONE_MAX_RADIUS_M)
 
 
+def phone_venue(accuracy: float | None) -> dict[str, Any]:
+    """The fields of a Venue whose point is where a phone was."""
+    return {
+        "catalog_radius_m": phone_radius(accuracy),
+        "search_radius_m": float(PHONE_MAX_RADIUS_M),
+        "decimals": PHONE_DECIMALS,
+    }
+
+
 @dataclass(frozen=True)
 class Venue:
     """A place of a visit, as the source names it."""
@@ -275,9 +300,12 @@ class Venue:
     name: str
     latitude: float | None = None
     longitude: float | None = None
-    # metres from the point to the place, in the catalog and on Photon
-    catalog_radius_m: float = VENUE_RADIUS_M
-    search_radius_m: float = VENUE_RADIUS_M
+    # metres from the point to the place, in the catalog and on Photon, and
+    # decimals of the point sent to Photon; the defaults are for the point of
+    # a venue, phone_venue for where a phone was
+    catalog_radius_m: float = VENUE_MATCH_RADIUS_M
+    search_radius_m: float = VENUE_SEARCH_RADIUS_M
+    decimals: int = VENUE_DECIMALS
     # the venue for the places kept for all imports; None to keep none
     cache_key: str | None = None
     # a page of the venue, for the list of venues not found
@@ -342,7 +370,8 @@ def _live_place(item: Item | None) -> Place | None:
 
 
 def _venue_cache_key(venue_key: str) -> str:
-    return "checkin_import:venue:" + hashlib.sha256(venue_key.encode()).hexdigest()
+    digest = hashlib.sha256(venue_key.encode("utf-8", "surrogatepass")).hexdigest()
+    return f"checkin_import:venue:v{_CACHE_VERSION}:{digest}"
 
 
 @dataclass
@@ -486,11 +515,17 @@ class PlaceResolver:
             return Resolution(Found.ERROR)
         if self.lookups >= self.max_lookups:
             return Resolution(Found.NOT_SEARCHED)
+        # never unpaced: with no turn in time, the next import looks it up
+        if not geocoder_limiter.wait_for_slot(LIMITER_WAIT):
+            return Resolution(Found.NOT_SEARCHED)
         self.lookups += 1
-        geocoder_limiter.acquire(timeout=LIMITER_WAIT)
         try:
             candidates = OpenStreetMap.venue_search(
-                venue.name, venue.latitude, venue.longitude, SEARCH_SIZE
+                venue.name,
+                venue.latitude,
+                venue.longitude,
+                SEARCH_SIZE,
+                venue.decimals,
             )
         except Exception as e:
             self.failures_in_a_row += 1
@@ -517,10 +552,13 @@ class PlaceResolver:
             return Resolution(Found.NOT_FOUND)
         item = site.get_item()
         if item is None:
-            # as get_fetch_lock: one fetch of a url at a time on the site
+            # the lock of the url that place_pick takes (get_fetch_lock),
+            # without the lock of the member, which holds for 3 seconds
             if not cache.add(f"_fetch_lock:{site.url}", 1, FETCH_URL_LOCK_TTL):
                 return Resolution(Found.ERROR)
-            geocoder_limiter.acquire(timeout=LIMITER_WAIT)
+            if not geocoder_limiter.wait_for_slot(LIMITER_WAIT):
+                release_fetch_lock(site.url)
+                return Resolution(Found.NOT_SEARCHED)
             try:
                 site.get_resource_ready()
             except Exception as e:
@@ -762,6 +800,8 @@ class CheckinImportMixin(_ImporterBase):
             checkin.mentions_when_save = []
             with transaction.atomic(using="takahe"):
                 post = checkin.sync_to_timeline()
+                if post:
+                    post.mentions.clear()
                 # no FanOut row is made for a post past its fan-out, so no
                 # follower or other server is told about it
                 if post and post.state != "fanned_out":

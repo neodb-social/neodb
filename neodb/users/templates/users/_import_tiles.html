@@ -2,7 +2,8 @@
   {% if group %}<h6>{{ group }}</h6>{% endif %}
   <div class="import-tiles">
     {% for source, task in items %}
-      <a class="import-tile" href="{% url source.url_name %}">
+      <a class="import-tile{% if source.note %} has-note{% endif %}"
+         href="{% url source.url_name %}">
         <strong>{{ source.name }}</strong>
         {% if source.note %}<small>{{ source.note }}</small>{% endif %}
         {% if task %}
