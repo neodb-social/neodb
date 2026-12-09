@@ -26,6 +26,7 @@ from django.views.decorators.vary import vary_on_headers
 from catalog.common.downloaders import short_requests
 from catalog.common.sites import SiteManager
 from catalog.models import Item, ItemCategory, Place
+from catalog.models.place_map import PlaceMap
 from catalog.search import get_fetch_lock, release_fetch_lock, suggest_items
 from catalog.sites.osm import OpenStreetMap, nominatim_url, photon_url
 from common.activitypub import activitypub_media_type, journal_ap_response
@@ -197,7 +198,16 @@ def checkin_retrieve(request: HttpRequest, checkin_uuid: str) -> HttpResponse:
         raise Http404(_("Content not found"))
     if request.method == "HEAD":
         return HttpResponse()
-    return render(request, "checkin.html", {"checkin": checkin, "item": checkin.item})
+    place = checkin.item if isinstance(checkin.item, Place) else None
+    return render(
+        request,
+        "checkin.html",
+        {
+            "checkin": checkin,
+            "item": checkin.item,
+            "place_map": PlaceMap.of_linked_place(place),
+        },
+    )
 
 
 def place_from_post(data: QueryDict) -> tuple[PlaceChange, bool | None]:

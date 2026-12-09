@@ -143,14 +143,24 @@ class PlaceEvents:
         more, so the count does not grow with the number of events. The
         events of members come from ``member_events``, by their exact times.
         """
+        return cls.at_venues(area_venues(place), place.pk, now, member_events)
+
+    @classmethod
+    def at_venues(
+        cls,
+        venues: dict[int, Place],
+        home_pk: int | None = None,
+        now: datetime | None = None,
+        member_events: MemberEventsLoader | None = None,
+    ) -> "PlaceEvents":
+        """The events at the places of ``venues``, by their ids; an event at
+        the place of ``home_pk`` does not repeat its name."""
         now = now or timezone.now()
         earliest, latest = today_bounds(now)
-        venues = area_venues(place)
         events = []
         for item in _read_events(list(venues)):
-            # an event at the place itself does not repeat its name
             venue_id = item.venue_id
-            venue = venues.get(venue_id) if venue_id and venue_id != place.pk else None
+            venue = venues.get(venue_id) if venue_id and venue_id != home_pk else None
             start, end = date_range(item.opening_date, item.closing_date)
             events.append(PlaceEvent(item, start, end, venue))
         r = cls()
@@ -167,7 +177,7 @@ class PlaceEvents:
                 r.also_here.append(e)
         for piece in member_events(list(venues), now) if member_events else []:
             venue_id = piece.place_id
-            venue = venues.get(venue_id) if venue_id != place.pk else None
+            venue = venues.get(venue_id) if venue_id != home_pk else None
             e = PlaceEvent(None, piece.first_date, piece.last_date, venue, piece)
             if piece.is_over(now):
                 r.past.append(e)

@@ -60,6 +60,7 @@ from .models import (
     TVShowSchema,
     Work,
 )
+from .models.place import parse_nearby
 from .recommendation import (
     blended_for_discover,
     can_show_reco,
@@ -78,6 +79,7 @@ from .search.utils import (
 from .sites.fedi import FediverseInstance
 
 PAGE_SIZE = 20
+NEARBY_API_RADIUS_M = 2000
 
 
 class SearchResult(Schema):
@@ -862,6 +864,63 @@ def get_performance(request, item_uuid: str, response: HttpResponse):
 )
 def get_performance_production(request, item_uuid: str, response: HttpResponse):
     return _get_item(PerformanceProduction, item_uuid, response)
+
+
+class NearbyPlaceSchema(PlaceSchema):
+    distance: int = Field(description="distance from the given point, in metres")
+
+    @staticmethod
+    def resolve_distance(obj: Place) -> int:
+        return round(obj.distance)
+
+
+class NearbyPlaceList(Schema):
+    data: list[NearbyPlaceSchema]
+    pages: int
+    count: int
+
+
+# declared before /place/{item_uuid}, which would take "nearby" for a uuid
+@api.get(
+    "/place/nearby",
+    response={200: NearbyPlaceList, 400: Result},
+    summary="Places near a point",
+    auth=None,
+    tags=["catalog"],
+)
+def nearby_places(
+    request,
+    lat: str | None = None,
+    lon: str | None = None,
+    radius: str | None = None,
+    limit: str | None = None,
+):
+    """
+    Places within `radius` metres (default 2000, at most 50000) of the point
+    at `lat` and `lon` in decimal degrees, the nearest first, at most `limit`
+    of them (default 20, at most 100), each with its `distance` in metres.
+
+    A missing or bad value is a 400. Deleted and merged places are left out.
+    The point is not stored.
+    """
+    try:
+        latitude, longitude, radius_m, size = parse_nearby(
+            lat, lon, radius, limit, NEARBY_API_RADIUS_M, PAGE_SIZE
+        )
+    except ValueError:
+        return Status(400, {"message": "Invalid parameter"})
+    places = Place.nearby(latitude, longitude, radius_m, size)
+    if places:
+        prefetch_related_objects(
+            places,
+            "within",
+            Item.credits_prefetch(),
+            Item.external_resources_prefetch(),
+        )
+        Rating.attach_to_items(places)
+    return Status(
+        200, {"data": places, "pages": 1 if places else 0, "count": len(places)}
+    )
 
 
 @api.get(

@@ -237,3 +237,62 @@
     display: none;
   }
 }
+
+// a map of places; the map itself is drawn only on request
+.place-map {
+  margin: 0.5rem 0 1rem;
+
+  [hidden] {
+    display: none !important;
+  }
+
+  .place-map-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 1rem;
+
+    button {
+      width: auto;
+      margin: 0;
+      padding: 0.25rem 0.75rem;
+      font-size: 0.9em;
+    }
+
+    label {
+      margin: 0;
+      font-size: 0.9em;
+    }
+  }
+
+  .place-map-error {
+    display: block;
+    color: var(--pico-del-color);
+  }
+
+  .place-map-canvas {
+    height: 20rem;
+    max-height: 60vh;
+    margin: 0.5rem 0 0.25rem;
+    border-radius: var(--pico-border-radius);
+    overflow: hidden;
+  }
+
+  .place-map-marker {
+    font-size: 1.75rem;
+    line-height: 1;
+    color: var(--pico-primary);
+    text-decoration: none;
+    filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff);
+
+    &:focus-visible {
+      outline: 2px solid var(--pico-primary-focus, var(--pico-primary));
+      outline-offset: 2px;
+    }
+  }
+}
+
+.place-distance {
+  color: var(--pico-muted-color);
+  white-space: nowrap;
+}

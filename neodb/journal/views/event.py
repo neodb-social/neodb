@@ -21,6 +21,7 @@ from django.views.decorators.http import require_http_methods
 
 from catalog.models import Item, Place
 from catalog.models.place_events import area_venues
+from catalog.models.place_map import PlaceMap
 from common.models import SiteConfig
 from common.sentry import record_activity
 from common.utils import AuthedHttpRequest, get_uuid_or_404
@@ -272,6 +273,7 @@ def event_retrieve(request: HttpRequest, event_uuid: str) -> HttpResponse:
             "invited": event.invited(identity),
             "atmo_rsvp_url": Event.atmo_rsvp_url(ref),
             "atmosphere": bool(constellation_url()) and ref is not None,
+            "place_map": PlaceMap.of_linked_place(event.shown_place),
         },
     )
 

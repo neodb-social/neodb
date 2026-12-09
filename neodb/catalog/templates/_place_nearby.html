@@ -1,0 +1,20 @@
+{% load i18n %}
+{% load place_map %}
+<div>
+  {% if places %}
+    <ul>
+      {% for place in places %}
+        <li>
+          <a href="{{ place.url }}">{{ place.display_title }}</a>
+          {% if place.display_kind %}<small>{{ place.display_kind }}</small>{% endif %}
+          <small class="place-distance">{{ place.distance|distance }}</small>
+        </li>
+      {% endfor %}
+    </ul>
+  {% else %}
+    <p class="empty">{% trans "Nothing so far." %}</p>
+  {% endif %}
+  <p>
+    <small><a href="{{ more_url }}">{% trans "More places nearby" %}</a></small>
+  </p>
+</div>

@@ -1,6 +1,7 @@
 {% extends "item_base.html" %}
 {% load i18n %}
 {% load l10n %}
+{% load place_map %}
 {% block details %}
   <div>
     {% if item.display_kind %}
@@ -41,6 +42,9 @@
     {% if item.osm_url %}
       <a href="{{ item.osm_url }}" target="_blank" rel="noopener"><i class="fa-solid fa-map"></i> OpenStreetMap</a>
     {% endif %}
+    {% if item.has_coordinates %}
+      <a href="{% url 'catalog:place_nearby' %}?lat={{ item.latitude|unlocalize }}&amp;lon={{ item.longitude|unlocalize }}"><i class="fa-solid fa-compass"></i> {% trans "Nearby" %}</a>
+    {% endif %}
   </div>
   {% if item.has_osm_data %}
     <div>
@@ -76,6 +80,7 @@
   {{ block.super }}
 {% endblock %}
 {% block content %}
+  {% place_map item_map %}
   <p>
     <span class="action inline">
       {% if request.user.is_authenticated %}
@@ -129,4 +134,12 @@
       {% endif %}
     {% endif %}
   {% endwith %}
+  {% if item.has_coordinates %}
+    <h5>{% trans "Nearby" %}</h5>
+    <div hx-get="{% url 'catalog:place_nearby_section' item.uuid %}"
+         hx-trigger="intersect once"
+         hx-swap="outerHTML">
+      <i class="fa-solid fa-compact-disc fa-spin loading"></i>
+    </div>
+  {% endif %}
 {% endblock %}

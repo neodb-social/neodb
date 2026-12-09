@@ -80,6 +80,7 @@ from ..models import (
     item_categories,
 )
 from ..models.people import People, credit_role_label
+from ..models.place_map import PlaceMap
 from ..recommendation import (
     can_show_reco,
     for_you,
@@ -269,6 +270,7 @@ def retrieve(request, item_path, item_uuid):
             "collection_list": collection_list,
             "shelf_actions": shelf_actions,
             "shelf_statuses": shelf_statuses,
+            "item_map": PlaceMap.of_place(item) if isinstance(item, Place) else None,
             "place_events": (
                 PlaceEvents.for_place(
                     item,

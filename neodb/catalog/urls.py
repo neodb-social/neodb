@@ -23,6 +23,12 @@ def _get_all_url_paths():
 
 
 urlpatterns = [
+    path("place/nearby", place_nearby, name="place_nearby"),
+    re_path(
+        r"^place/(?P<item_uuid>[A-Za-z0-9]{21,22})/nearby$",
+        place_nearby_section,
+        name="place_nearby_section",
+    ),
     re_path(
         r"^item/(?P<item_uid>[0-9a-fA-F]{8}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{4}\b-[0-9a-fA-F]{12})$",
         retrieve_by_uuid,

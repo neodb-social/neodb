@@ -2,6 +2,7 @@
 {% load i18n %}
 {% load mastodon %}
 {% load duration %}
+{% load place_map %}
 {% get_current_language as LANGUAGE_CODE %}
 <!DOCTYPE html>
 <html lang="{{ LANGUAGE_CODE }}" class="content-page event-page">
@@ -55,6 +56,7 @@
           <div class="post">
             {% include "_converted_object_card.html" with post=event.latest_post rsvp_on_page=1 %}
           </div>
+          {% place_map place_map %}
         {% else %}
           <p>
             <i class="fa-regular fa-calendar" title="{% trans "Time" %}"></i> {{ when }}

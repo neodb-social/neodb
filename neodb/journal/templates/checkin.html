@@ -1,5 +1,6 @@
 {% load static %}
 {% load i18n %}
+{% load place_map %}
 {% get_current_language as LANGUAGE_CODE %}
 <!DOCTYPE html>
 <html lang="{{ LANGUAGE_CODE }}">
@@ -28,6 +29,7 @@
           <strong>{% trans "Check-in" %}</strong>
         </header>
         {% include "_checkin_card.html" with show_place=True %}
+        {% place_map place_map %}
       </article>
     </main>
     {% include "_footer.html" %}

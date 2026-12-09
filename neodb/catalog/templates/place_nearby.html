@@ -1,0 +1,108 @@
+{% load static %}
+{% load i18n %}
+{% load place_map %}
+{% get_current_language as LANGUAGE_CODE %}
+<!DOCTYPE html>
+<html lang="{{ LANGUAGE_CODE }}" class="classic-page">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="robots" content="noindex">
+    <title>{{ site_name }} - {% trans "Nearby" %}</title>
+    {% include "common_libs.html" %}
+  </head>
+  <body>
+    {% include "_header.html" %}
+    <main>
+      <div class="grid__main place-nearby">
+        <header class="dc-mh">
+          <h1>{% trans "Nearby" %}</h1>
+        </header>
+        <p>
+          <button type="button"
+                  class="outline secondary place-near-me"
+                  data-radius="{{ radius|default:'' }}"
+                  data-error="{% trans 'Your browser did not share its position.' %}"
+                  hidden>
+            <i class="fa-solid fa-location-crosshairs" aria-hidden="true"></i> {% trans "Near me" %}
+          </button>
+          <small class="place-near-me-error" role="alert" hidden></small>
+        </p>
+        <p>
+          <small>{% trans "Near me asks your browser for its position and puts it, rounded to about 100 m, in the address of this page. The site does not store it." %}</small>
+        </p>
+        {% if position %}
+          <nav class="dc-chips" aria-label="{% trans 'Distance' %}">
+            <ul>
+              {% for r, url, current in radius_links %}
+                <li>
+                  {% if current %}
+                    <a class="on" aria-current="page">{{ r|distance }}</a>
+                  {% else %}
+                    <a href="{{ url }}">{{ r|distance }}</a>
+                  {% endif %}
+                </li>
+              {% endfor %}
+            </ul>
+          </nav>
+          {% place_map place_map %}
+          <section>
+            <h5>{% trans "Places" %}</h5>
+            {% if places %}
+              <ul>
+                {% for place in places %}
+                  <li>
+                    <a href="{{ place.url }}">{{ place.display_title }}</a>
+                    {% if place.display_kind %}<small>{{ place.display_kind }}</small>{% endif %}
+                    <small class="place-distance">{{ place.distance|distance }}</small>
+                  </li>
+                {% endfor %}
+              </ul>
+            {% else %}
+              <p class="empty">{% trans "Nothing so far." %}</p>
+            {% endif %}
+          </section>
+          {% if events.on_now %}
+            <section>
+              <h5>{% trans "On now" %}</h5>
+              {% include "_place_events.html" with events=events.on_now %}
+            </section>
+          {% endif %}
+          {% if events.upcoming %}
+            <section>
+              <h5>{% trans "Upcoming" %}</h5>
+              {% include "_place_events.html" with events=events.upcoming %}
+            </section>
+          {% endif %}
+        {% endif %}
+      </div>
+    </main>
+    {% include "_footer.html" %}
+    <script>
+      (function () {
+        let button = document.querySelector('.place-near-me'),
+          error = document.querySelector('.place-near-me-error');
+        if (!button || !navigator.geolocation) return;
+        button.hidden = false;
+        button.addEventListener('click', function () {
+          button.disabled = true;
+          button.setAttribute('aria-busy', 'true');
+          error.hidden = true;
+          navigator.geolocation.getCurrentPosition(function (pos) {
+            let params = new URLSearchParams({
+              lat: pos.coords.latitude.toFixed(3),
+              lon: pos.coords.longitude.toFixed(3)
+            });
+            if (button.dataset.radius) params.set('radius', button.dataset.radius);
+            window.location.search = params.toString();
+          }, function () {
+            button.disabled = false;
+            button.removeAttribute('aria-busy');
+            error.textContent = button.dataset.error;
+            error.hidden = false;
+          }, {enableHighAccuracy: false, timeout: 15000, maximumAge: 300000});
+        });
+      })();
+    </script>
+  </body>
+</html>
