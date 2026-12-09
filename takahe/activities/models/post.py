@@ -14,6 +14,7 @@ from urllib.parse import quote, urlparse
 import httpx
 import urlman
 from api.streaming_events import publish_post
+from core.event_time import event_over_at
 from core.exceptions import ActivityPubFormatError, ActorMismatchError
 from core.html import ContentRenderer, FediverseHtmlParser
 from core.json import json_from_response
@@ -362,17 +363,10 @@ class PostStates(StateGraph):
         domain = instance.author.domain
         if domain and "neodb" in ((domain.nodeinfo or {}).get("protocols") or []):
             return
-        # An event stays until it is over, as a place page may list it
-        if not instance.is_over_event():
-            return
         # It must have no local interactions
         if instance.interactions.filter(identity__local=True).exists():
             return
-        # OK, delete it! Other pieces outlive the prune, matched again by
-        # their AP id when the post is fetched again; an event that is over
-        # leaves the place page
-        if instance.type == Post.Types.event:
-            instance.notify_neodb_deleted()
+        # OK, delete it!
         instance.delete()
         return cls.deleted_fanned_out
 
@@ -2701,26 +2695,13 @@ class Post(StatorModel):
             )
 
     def is_over_event(self, now: datetime.datetime | None = None) -> bool:
-        """False for an Event whose end, or start when it has none, is to
-        come; True for any other post, and for an Event with no readable
-        time."""
-        if self.type != self.Types.event or not isinstance(self.type_data, dict):
+        """False for an Event that is not over, as NeoDB reads it (see
+        core.event_time); True for any other post."""
+        if self.type != self.Types.event:
             return True
-        obj = self.type_data.get("object")
-        if not isinstance(obj, dict):
-            return True
-        for key in ("endTime", "startTime"):
-            value = obj.get(key)
-            if not isinstance(value, str):
-                continue
-            try:
-                when = datetime.datetime.fromisoformat(value)
-            except ValueError:
-                continue
-            if when.tzinfo is None:
-                when = when.replace(tzinfo=datetime.UTC)
-            return when <= (now or timezone.now())
-        return True
+        obj = self.type_data.get("object") if isinstance(self.type_data, dict) else None
+        over_at = event_over_at(obj if isinstance(obj, dict) else {}, self.created)
+        return over_at is None or over_at <= (now or timezone.now())
 
     def perform_remote_deletion(self):
         """

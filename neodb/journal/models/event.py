@@ -20,6 +20,7 @@ from django.core.exceptions import ValidationError
 from django.core.validators import URLValidator
 from django.core.files.base import File
 from django.db import models
+from django.db.models import ExpressionWrapper, F
 from django.db.models.functions import Coalesce
 from django.urls import reverse
 from django.utils import timezone as dj_timezone
@@ -58,6 +59,21 @@ logger = logging.getLogger(__name__)
 
 # events of members read for a place page, upcoming and past each
 PLACE_EVENTS_LIMIT = 200
+# the end of the local start day is at most this long after the start
+_LONGEST_DAY = timedelta(hours=26)
+
+
+def ends_bound() -> Coalesce:
+    """A bound of Event.ends_at in SQL, never before it: the end, or
+    _LONGEST_DAY after the start. The database does not read the zones, which
+    Python and PostgreSQL may not share, so the exact split stays in Python
+    (Event.is_over)."""
+    return Coalesce(
+        "end_time",
+        ExpressionWrapper(
+            F("start_time") + _LONGEST_DAY, output_field=models.DateTimeField()
+        ),
+    )
 
 
 class EventStatus(models.TextChoices):
@@ -396,7 +412,13 @@ class Event(Piece):
 
     @property
     def ends_at(self) -> datetime:
-        return self.end_time or self.start_time
+        """When the event is over: at its end, or without one at the end of
+        its start day in its zone, as its endTime tells peers and as takahe
+        reads a peer's event (common.event_time)."""
+        if self.end_time is not None:
+            return self.end_time
+        day = self.local_start.date()
+        return datetime.combine(day, time(23, 59, 59), self.zone)
 
     def is_over(self, now: datetime | None = None) -> bool:
         return self.ends_at <= (now or dj_timezone.now())
@@ -742,13 +764,14 @@ class Event(Piece):
         viewer: "User | AnonymousUser | None",
         limit: int = PLACE_EVENTS_LIMIT,
     ) -> list[Self]:
-        """Events at the places that ``viewer`` may see: those not over yet,
-        the soonest first, then those over, the latest first; ``limit`` of
-        each, in three queries and those of the visibility rule."""
+        """Events at the places that ``viewer`` may see: those that may not
+        be over yet, the soonest first, then those over, the latest first;
+        ``limit`` of each, in three queries and those of the visibility rule.
+        Event.is_over tells which of the first are over."""
         visible = (
             cls.objects.filter(place_id__in=place_ids)
             .filter(q_piece_visible_to_user(viewer))  # pyrefly: ignore[bad-argument-type]
-            .annotate(ends=Coalesce("end_time", "start_time"))
+            .annotate(ends=ends_bound())
             .select_related("owner")
         )
         events = [

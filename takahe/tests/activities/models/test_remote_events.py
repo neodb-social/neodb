@@ -94,57 +94,78 @@ def test_delete_of_an_unknown_type_is_errored(remote_identity: Identity):
 
 
 @pytest.mark.django_db
-def test_prune_keeps_an_event_until_it_is_over(remote_identity: Identity, monkeypatch):
-    enqueued = _capture_neodb_jobs(monkeypatch)
-    soon = timezone.now() + datetime.timedelta(days=3)
-    running = _old_post(
-        remote_identity,
-        1,
-        startTime=(soon - datetime.timedelta(days=7)).isoformat(),
-        endTime=soon.isoformat(),
-    )
-    upcoming = _old_post(remote_identity, 2, startTime=soon.isoformat())
-    over = _old_post(remote_identity, 3, startTime="2020-01-01T10:00:00")
-    over_pk = over.pk
-    enqueued.clear()
-    assert PostStates.handle_fanned_out(running) is None
-    assert PostStates.handle_fanned_out(upcoming) is None
-    assert PostStates.handle_fanned_out(over) == PostStates.deleted_fanned_out
-    assert set(Post.objects.values_list("pk", flat=True)) == {running.pk, upcoming.pk}
-    assert [job[:2] for job in enqueued] == [
-        ("takahe.ap_handlers.post_deleted", over_pk)
-    ]
-
-
-@pytest.mark.django_db
 def test_prune_command_keeps_an_event_until_it_is_over(
     remote_identity: Identity, monkeypatch
 ):
     enqueued = _capture_neodb_jobs(monkeypatch)
     soon = timezone.now() + datetime.timedelta(days=3)
-    upcoming = _old_post(remote_identity, 1, startTime=soon.isoformat())
-    over = _old_post(remote_identity, 2, endTime="2020-01-01T12:00:00Z")
+    # the oldest posts are events to come: a batch of one still prunes
+    upcoming = [
+        _old_post(remote_identity, n, startTime=soon.isoformat()) for n in (1, 2)
+    ]
+    over = _old_post(
+        remote_identity,
+        3,
+        startTime="2020-01-01T10:00:00Z",
+        endTime="2020-01-01T12:00:00Z",
+    )
+    # an end far ahead counts at most 31 days after the start
+    endless = _old_post(
+        remote_identity,
+        4,
+        startTime="2020-01-01T10:00:00Z",
+        endTime="9000-01-01T00:00:00Z",
+    )
+    ages = ((upcoming[0], 360), (upcoming[1], 355), (over, 300), (endless, 200))
+    for post, days in ages:
+        Post.objects.filter(pk=post.pk).update(
+            created=timezone.now() - datetime.timedelta(days=days)
+        )
     enqueued.clear()
     with pytest.raises(SystemExit):
-        call_command("pruneposts")
-    assert list(Post.objects.values_list("pk", flat=True)) == [upcoming.pk]
+        call_command("pruneposts", number=1)
+    assert not Post.objects.filter(pk=over.pk).exists()
+    with pytest.raises(SystemExit):
+        call_command("pruneposts", number=1)
+    assert set(Post.objects.values_list("pk", flat=True)) == {p.pk for p in upcoming}
     assert [job[:2] for job in enqueued] == [
-        ("takahe.ap_handlers.post_deleted", over.pk)
+        ("takahe.ap_handlers.post_deleted", over.pk),
+        ("takahe.ap_handlers.post_deleted", endless.pk),
     ]
 
 
 def test_is_over_event():
-    now = datetime.datetime(2026, 6, 1, tzinfo=datetime.UTC)
+    now = datetime.datetime(2026, 6, 1, 12, tzinfo=datetime.UTC)
+    created = datetime.datetime(2026, 5, 1, tzinfo=datetime.UTC)
 
-    def post(**obj) -> Post:
-        return Post(type=Post.Types.event, type_data={"object": obj})
+    def over(**obj) -> bool:
+        post = Post(type=Post.Types.event, type_data={"object": obj})
+        post.created = created
+        return post.is_over_event(now)
 
-    assert not post(startTime="2026-06-02T00:00:00Z").is_over_event(now)
-    assert post(startTime="2026-05-31T00:00:00Z").is_over_event(now)
-    assert not post(
-        startTime="2026-05-31T00:00:00Z", endTime="2026-06-01T01:00:00+00:00"
-    ).is_over_event(now)
-    # an unreadable end falls back to the start
-    assert post(startTime="2026-05-31T00:00:00Z", endTime="soon").is_over_event(now)
-    assert post(startTime=["x"]).is_over_event(now)
+    assert not over(startTime="2026-06-02T00:00:00Z")
+    assert over(startTime="2026-05-31T00:00:00Z")
+    # without an end, at the end of its start day in its zone
+    assert not over(startTime="2026-06-01T01:00:00Z")
+    assert not over(startTime="2026-06-01T02:00:00-05:00")
+    assert over(startTime="2026-05-31T20:00:00Z")
+    assert not over(startTime="2026-05-31T20:00:00Z", timezone="Asia/Tokyo")
+    assert not over(
+        startTime="2026-05-31T00:00:00Z", endTime="2026-06-01T13:00:00+00:00"
+    )
+    # an end that cannot be read, or not after the start, is none
+    assert over(startTime="2026-05-31T00:00:00Z", endTime="soon")
+    assert over(startTime="2026-05-31T00:00:00Z", endTime="2026-05-30T00:00:00Z")
+    # the first of a list
+    assert not over(startTime=["2026-06-02T00:00:00Z"])
+    # at most 31 days after the start
+    assert over(startTime="2026-04-30T00:00:00Z", endTime="2026-12-01T00:00:00Z")
+    # no usable start: a year after the post was made
+    assert not over(startTime="next week")
+    post = Post(type=Post.Types.event, type_data={"object": {}})
+    post.created = created - datetime.timedelta(days=366)
+    assert post.is_over_event(now)
+    # a start more than a year after the post is not usable either
+    post.type_data = {"object": {"startTime": "2030-01-01T00:00:00Z"}}
+    assert post.is_over_event(now)
     assert Post(type=Post.Types.note).is_over_event(now)

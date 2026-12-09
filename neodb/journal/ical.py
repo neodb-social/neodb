@@ -5,11 +5,14 @@ from datetime import UTC, datetime, timedelta
 
 from django.conf import settings
 from django.utils import timezone
+from django.utils.text import Truncator
 
 from .models import Event, EventStatus
 
 ICAL_MEDIA_TYPE = "text/calendar; charset=utf-8"
 _LINE_OCTETS = 75
+# a calendar shows a part of a long description; the event page has all
+_DESCRIPTION_CHARS = 2000
 _STATUS = {
     EventStatus.CONFIRMED: "CONFIRMED",
     EventStatus.TENTATIVE: "TENTATIVE",
@@ -69,7 +72,7 @@ def vevent(event: Event, stamp: datetime) -> list[str]:
         if event.end_time:
             lines.append(f"DTEND:{_utc(event.end_time)}")
     lines.append(f"SUMMARY:{escape_text(event.title)}")
-    description = event.plain_content
+    description = Truncator(event.plain_content).chars(_DESCRIPTION_CHARS)
     if description:
         lines.append(f"DESCRIPTION:{escape_text(description)}")
     location = _location(event)

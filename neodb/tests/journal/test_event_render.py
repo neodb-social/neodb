@@ -191,12 +191,15 @@ class TestPlacePageEvents:
             end_time=TODAY + timedelta(hours=1),
         )
         self._at("Old meetup", TODAY - timedelta(days=3))
+        # with no end, it is on until the end of its day in its zone
+        self._at("Started meetup", TODAY - timedelta(hours=2))
         self._at("Secret meetup", TODAY + timedelta(days=1), visibility=2)
         html = self._page(self.city)
         on_now = html.index("<h5>On now</h5>")
         upcoming = html.index("<h5>Upcoming</h5>")
         past = html.index("<h5>Past</h5>")
         assert on_now < html.index("Now meetup") < upcoming
+        assert on_now < html.index("Started meetup") < upcoming
         assert upcoming < html.index("Soon meetup") < past
         assert upcoming < html.index(">Show</a>") < past
         assert past < html.index("Old meetup")
@@ -343,3 +346,37 @@ class TestICalendar:
         self.user.identity.save()
         url = reverse("journal:user_events_ics", args=[self.user.username])
         assert Client().get(url).status_code == 404
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_feed_lists_events_to_come_first(monkeypatch):
+    user = User.register(email="evfeed@test.com", username="evfeed")
+    place = Place.objects.create(localized_title=[{"lang": "en", "text": "Hall"}])
+    monkeypatch.setattr("journal.views.event.FEED_LIMIT", 2)
+    monkeypatch.setattr("journal.views.event.FEED_PAST_LIMIT", 1)
+    now = timezone.now()
+    for days in (-30, -20, -10, -5):
+        Event.update_local_event(
+            user.identity,
+            title=f"Past {days}",
+            start_time=now + timedelta(days=days),
+            timezone="UTC",
+            place=place,
+        )
+    for days in (5, 10, 20):
+        Event.update_local_event(
+            user.identity,
+            title=f"Soon {days}",
+            body="x" * 5000,
+            start_time=now + timedelta(days=days),
+            timezone="UTC",
+            place=place,
+        )
+    text = Client().get(reverse("journal:place_events_ics", args=[place.uuid]))
+    text = text.content.decode().replace("\r\n ", "")
+    titles = [line[8:] for line in text.split("\r\n") if line.startswith("SUMMARY:")]
+    assert titles == ["Soon 5", "Soon 10", "Past -5"]
+    descriptions = [
+        line for line in text.split("\r\n") if line.startswith("DESCRIPTION:")
+    ]
+    assert all(len(line) <= len("DESCRIPTION:") + 2000 for line in descriptions)

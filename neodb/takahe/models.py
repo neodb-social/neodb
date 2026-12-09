@@ -6,10 +6,9 @@ import ssl
 import time
 from collections.abc import Iterable
 from datetime import date, timedelta
-from functools import cached_property, lru_cache, partial
+from functools import cached_property, partial
 from typing import TYPE_CHECKING, Any, ClassVar, Optional
 from urllib.parse import quote, urlparse
-from zoneinfo import ZoneInfo, available_timezones
 
 import httpx
 import urlman
@@ -29,6 +28,7 @@ from django.utils.text import Truncator
 from django.utils.translation import gettext_lazy as _
 from lxml import etree
 
+from common.event_time import read_event_times
 from common.models import SiteConfig
 from common.utils import json_ld_dumps
 from common.validators import is_valid_url
@@ -87,19 +87,6 @@ def _url_host(url: str | None) -> str | None:
         return urlparse(url).hostname
     except ValueError:
         return None
-
-
-def _as_datetime(value: Any) -> datetime.datetime | None:
-    value = _as_first(value)
-    if not isinstance(value, str):
-        return None
-    try:
-        dt = datetime.datetime.fromisoformat(value)
-    except ValueError:
-        return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=datetime.UTC)
-    return dt
 
 
 def _as_duration(value: Any) -> int | None:
@@ -163,44 +150,28 @@ _EVENT_STATUS_LABELS = {
 
 
 # not functools.cache: takahe.utils star-imports this module after its own cache
-_time_zone_names = lru_cache(maxsize=1)(available_timezones)
-
-
-def _event_zone(value: Any) -> ZoneInfo | None:
-    name = _as_first(value)
-    if not isinstance(name, str) or name not in _time_zone_names():
-        return None
-    return ZoneInfo(name)
-
-
 def _event_details(obj: dict[str, Any]) -> dict[str, Any]:
     """Time, status and places of an AS Event, local or remote.
 
-    Times are shown in the zone of the event when it names one, else in the
-    offset of startTime. An all-day event (FEP-8a8e) has dates only, and an
-    end with displayEndTime false is not shown.
+    Times are read as the mirror and the prune read them (common.event_time):
+    in the zone of the event when it names one, else in the offset of
+    startTime. An all-day event (FEP-8a8e) has dates only, and an end with
+    displayEndTime false is not shown.
     """
     details: dict[str, Any] = {}
-    start = _as_datetime(obj.get("startTime"))
-    end = _as_datetime(obj.get("endTime"))
-    zone = _event_zone(obj.get("timezone"))
-    if start:
-        try:
-            start = start.astimezone(zone) if zone else start
-            # one offset label covers the whole range
-            end = end.astimezone(start.tzinfo) if end and end > start else None
-        except OverflowError:
-            end = None
+    times = read_event_times(obj)
+    if times is not None:
+        start, end = times.start, times.end
         details["start"] = start
         details["zone_abbr"] = start.tzname() or ""
-        if obj.get("isAllDayEvent") is True:
+        if times.all_day:
             details["all_day"] = True
             details["start_date"] = start.date()
             details["end_date"] = end.date() if end else start.date()
-        elif end and obj.get("displayEndTime") is not False:
+        elif end and times.end_shown:
             details["end"] = end
             details["end_same_day"] = end.date() == start.date()
-        details["over"] = (end or start) < timezone.now()
+        details["over"] = times.over_at <= timezone.now()
     status = ap_event_status(obj)
     if status in _EVENT_STATUS_LABELS:
         details["status"] = status

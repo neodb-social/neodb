@@ -5,7 +5,6 @@ from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import QuerySet
-from django.db.models.functions import Coalesce
 from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -21,6 +20,7 @@ from users.models import APIdentity, User
 from ..forms import EventForm, post_language_initial
 from ..ical import ICAL_MEDIA_TYPE, calendar
 from ..models import Event, q_piece_visible_to_user, zone_of
+from ..models.event import ends_bound
 from .article import _parse_tags
 
 
@@ -175,9 +175,10 @@ def event_cancel(request: AuthedHttpRequest, event_uuid: str) -> HttpResponse:
     return redirect(event.url)
 
 
-# a feed lists the events that ended at most this long ago, and later ones
+# a feed lists events to come, then those that ended at most FEED_PAST ago
 FEED_PAST = timedelta(days=90)
 FEED_LIMIT = 200
+FEED_PAST_LIMIT = 50
 
 
 def _ics_response(text: str, filename: str) -> HttpResponse:
@@ -188,15 +189,19 @@ def _ics_response(text: str, filename: str) -> HttpResponse:
 
 def _public_feed(events: QuerySet[Event]) -> list[Event]:
     """Public events only, as an anonymous viewer sees them: a feed takes
-    no token."""
-    since = timezone.now() - FEED_PAST
-    return list(
+    no token. Those to come first, so that old ones never crowd them out."""
+    now = timezone.now()
+    public = (
         events.filter(q_piece_visible_to_user(None))  # pyrefly: ignore[bad-argument-type]
-        .annotate(ends=Coalesce("end_time", "start_time"))
-        .filter(ends__gte=since)
+        .annotate(ends=ends_bound())
         .select_related("owner", "place")
-        .order_by("start_time", "pk")[:FEED_LIMIT]
     )
+    return [
+        *public.filter(ends__gt=now).order_by("start_time", "pk")[:FEED_LIMIT],
+        *public.filter(ends__lte=now, ends__gte=now - FEED_PAST).order_by(
+            "-start_time", "-pk"
+        )[:FEED_PAST_LIMIT],
+    ]
 
 
 @require_http_methods(["GET", "HEAD"])

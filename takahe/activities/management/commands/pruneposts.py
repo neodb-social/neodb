@@ -9,6 +9,14 @@ from django.utils import timezone
 from activities.models import Post
 
 
+def running_event_ids(cutoff: datetime.datetime) -> list[int]:
+    """Remote Event posts made before ``cutoff`` that are not over."""
+    events = Post.objects.filter(
+        local=False, created__lt=cutoff, type=Post.Types.event
+    ).only("id", "type", "type_data", "created")
+    return [post.id for post in events.iterator() if not post.is_over_event()]
+
+
 class Command(BaseCommand):
     help = "Prunes posts that are old, not local and have no local interaction"
 
@@ -25,14 +33,17 @@ class Command(BaseCommand):
         if not settings.SETUP.REMOTE_PRUNE_HORIZON:
             print("Pruning has been disabled as REMOTE_PRUNE_HORIZON=0")
             sys.exit(2)
+        cutoff = timezone.now() - datetime.timedelta(
+            days=settings.SETUP.REMOTE_PRUNE_HORIZON
+        )
+        # Events that are not over stay, as a place page may list them; they
+        # are left out of the query so that a batch always makes progress
+        running = running_event_ids(cutoff)
         # Find a set of posts that match the initial criteria
         print(f"Running query to find up to {number} old posts...")
         posts = (
-            Post.objects.filter(
-                local=False,
-                created__lt=timezone.now()
-                - datetime.timedelta(days=settings.SETUP.REMOTE_PRUNE_HORIZON),
-            )
+            Post.objects.filter(local=False, created__lt=cutoff)
+            .exclude(pk__in=running)
             .exclude(
                 Q(interactions__identity__local=True)
                 | Q(visibility=Post.Visibilities.mentioned)
@@ -71,21 +82,14 @@ class Command(BaseCommand):
         )
         print(f"  narrowed down to {len(final_post_ids)}")
 
-        # Keep events that are not over: a place page may list them
-        print("Excluding events that are not over...")
-        events = list(Post.objects.filter(id__in=final_post_ids, type=Post.Types.event))
-        running = {post.id for post in events if not post.is_over_event()}
-        final_post_ids = [pk for pk in final_post_ids if pk not in running]
-        print(f"  narrowed down to {len(final_post_ids)}")
-
         # Delete them
         if not final_post_ids:
             sys.exit(0)
 
         print("Deleting...")
-        for post in events:
-            if post.id not in running:
-                post.notify_neodb_deleted()
+        # NeoDB removes the piece it keeps of an event
+        for post in Post.objects.filter(id__in=final_post_ids, type=Post.Types.event):
+            post.notify_neodb_deleted()
         _, deleted = Post.objects.filter(id__in=final_post_ids).delete()
         print("Deleted:")
         for model, model_deleted in deleted.items():

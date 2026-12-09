@@ -2,9 +2,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 import pytest
+from django.core.management import call_command
 from django.test import Client
+from django.utils import timezone
 
 from catalog.models import Edition, IdType, Place
 from journal.models import Event, EventStatus
@@ -392,3 +395,42 @@ class TestEventInbound:
         )
         self._fetch(obj)
         assert Event.objects.get(owner=self.identity).online_url == ""
+
+    def test_card_and_mirror_read_times_alike(self):
+        # the first of a list, and an end not after the start, which is none
+        obj = self._obj(
+            location={"type": "Place", "id": self.place.absolute_url},
+            startTime=["2026-12-12T19:00:00-05:00"],
+            endTime="2026-12-12T18:00:00-05:00",
+        )
+        post = self._fetch(obj)
+        event = Event.objects.get(owner=self.identity)
+        details = post.converted_details
+        assert details is not None
+        assert details["start"] == event.start_time
+        assert event.end_time is None and "end" not in details
+        # over at the end of its start day in its zone, for both
+        day_end = datetime(2026, 12, 12, 23, 59, 59, tzinfo=ZoneInfo(event.timezone))
+        assert event.ends_at == day_end
+
+    def test_prune_keeps_events_until_over_and_removes_mirrors(self, settings):
+        over_obj = self._obj(
+            location={"type": "Place", "id": self.place.absolute_url},
+            startTime="2025-01-10T19:00:00Z",
+            endTime="2025-01-10T21:00:00Z",
+        )
+        soon = timezone.now() + timedelta(days=3)
+        running_obj = self._obj(
+            location={"type": "Place", "id": self.place.absolute_url},
+            startTime=soon.isoformat(),
+        )
+        over = self._fetch(over_obj)
+        running = self._fetch(running_obj)
+        Post.objects.filter(pk__in=[over.pk, running.pk]).update(
+            created=timezone.now() - timedelta(days=200)
+        )
+        assert Event.objects.count() == 2
+        with pytest.raises(SystemExit):
+            call_command("prune", number=1)
+        assert list(Post.objects.filter(pk__in=[over.pk, running.pk])) == [running]
+        assert [e.latest_post_id for e in Event.objects.all()] == [running.pk]

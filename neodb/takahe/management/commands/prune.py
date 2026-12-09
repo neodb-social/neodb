@@ -5,10 +5,28 @@ from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 from tqdm import tqdm
 
+from common.event_time import event_over_at
 from common.management.base import SiteCommand
 from common.models import SiteConfig
+from journal.models import cleanup_deleted_post
 from takahe.models import Domain, Post
 from takahe.utils import Takahe
+
+
+def running_event_ids(cutoff: datetime.datetime) -> list[int]:
+    """Remote Event posts made before ``cutoff`` whose event is not over, read
+    as takahe reads it (common.event_time)."""
+    now = timezone.now()
+    events = Post.objects.filter(
+        local=False, created__lt=cutoff, type=Post.Types.event
+    ).values_list("pk", "type_data", "created")
+    running = []
+    for pk, type_data, created in events.iterator():
+        obj = type_data.get("object") if isinstance(type_data, dict) else None
+        over_at = event_over_at(obj if isinstance(obj, dict) else {}, created)
+        if over_at is not None and over_at > now:
+            running.append(pk)
+    return running
 
 
 class Command(SiteCommand):
@@ -48,12 +66,15 @@ class Command(SiteCommand):
             self.stdout.write("Excluding ones that are replies to local posts...")
             self.stdout.write(f"Excluding ones from: {' '.join(remote_peers)} ...")
             self.stdout.write("Finding posts...", ending="")
+        # events that are not over stay, as a place page may list them; they
+        # are left out of the query so that a batch always makes progress
+        running = running_event_ids(timezone.now() - datetime.timedelta(days=horizon))
         num = number
         c = 1
         t = tqdm(total=number)
         while c > 0 and num > 0:
             n = min(num, 1000)
-            c = self.run_once(n, dry_run, verbose, horizon, all_nodes)
+            c = self.run_once(n, dry_run, verbose, horizon, all_nodes, running)
             t.update(c)
             num -= c
         t.close()
@@ -67,6 +88,7 @@ class Command(SiteCommand):
         verbose: bool,
         horizon: int,
         all_nodes: list[str],
+        running: list[int],
     ) -> int:
         # Find a set of posts that match the initial criteria
 
@@ -76,6 +98,7 @@ class Command(SiteCommand):
                 created__lt=timezone.now() - datetime.timedelta(days=horizon),
             )
             .exclude(author__domain__in=all_nodes)
+            .exclude(pk__in=running)
             .exclude(
                 Q(interactions__identity__local=True)
                 | Q(visibility=Post.Visibilities.mentioned)
@@ -112,6 +135,10 @@ class Command(SiteCommand):
 
         if verbose:
             self.stdout.write("Deleting...", ending="")
+        # the piece of an event that is over leaves the place page
+        events = Post.objects.filter(pk__in=post_ids, type=Post.Types.event)
+        for pk in events.values_list("pk", flat=True):
+            cleanup_deleted_post(pk)
         _, deleted = Post.objects.filter(pk__in=post_ids).delete()
 
         if verbose:
