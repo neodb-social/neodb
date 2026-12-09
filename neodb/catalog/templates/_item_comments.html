@@ -53,7 +53,7 @@
           {% include "action_reply_piece.html" with post=comment.latest_post piece=comment %}
           {% include "action_like_post.html" with post=comment.latest_post %}
           {% include "action_boost_post.html" with post=comment.latest_post %}
-          {% if request.user.is_authenticated and translate_enabled %}
+          {% if translate_enabled and comment.latest_post.language|translatable_for:request.user %}
             <span>
               <a title="{% trans "Translate" %}"
                  hx-post="{% url 'journal:comment_translate' comment.uuid %}"

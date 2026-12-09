@@ -1,9 +1,27 @@
+import re
+
 from django import template
+from django.contrib.auth.models import AnonymousUser
 
 from journal.models.mark import Mark
 from takahe.utils import Takahe
+from users.models.user import User
 
 register = template.Library()
+
+
+@register.filter
+def translatable_for(language: str | None, user: User | AnonymousUser) -> bool:
+    """Whether to offer translation of a post in ``language`` to ``user``.
+
+    Only the primary subtag is compared, since remote posts store no more than
+    that; a post of unknown language still offers it.
+    """
+    if not isinstance(user, User):
+        return False
+    if not language:
+        return True
+    return re.split("[-_]", language)[0].lower() != user.macrolanguage
 
 
 @register.simple_tag(takes_context=True)

@@ -41,7 +41,7 @@
                   {% include "action_like_post.html" with post=mark.shelfmember.latest_post %}
                   {% include "action_boost_post.html" with post=mark.shelfmember.latest_post %}
                 {% endif %}
-                {% if mark.comment and request.user.is_authenticated and translate_enabled %}
+                {% if mark.comment and translate_enabled and mark.comment.latest_post.language|translatable_for:request.user %}
                   <span>
                     <a title="{% trans "Translate" %}"
                        hx-post="{% url 'journal:comment_translate' mark.comment.uuid %}"
