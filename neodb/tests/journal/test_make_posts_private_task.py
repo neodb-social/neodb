@@ -9,6 +9,7 @@ from catalog.models import Edition, Place
 from journal.jobs.make_private import MakePostsPrivate
 from journal.models import (
     Checkin,
+    Event,
     Collection,
     Comment,
     Mark,
@@ -379,3 +380,27 @@ def test_views_start_stop_and_report(user, fake_queue):
     )
     assert status["HX-Retarget"] == "#make-private-section"
     assert "Cancelled." in status.content.decode()
+
+
+def test_an_old_event_goes_private(user, fake_queue):
+    old = Event.update_local_event(
+        user.identity,
+        title="Old meetup",
+        start_time=timezone.now() - OLD,
+        timezone="UTC",
+    )
+    Event.objects.filter(pk=old.pk).update(created_time=timezone.now() - OLD)
+    _age(Post.objects.get(pk=old.latest_post_id))
+    new = Event.update_local_event(
+        user.identity, title="Next meetup", start_time=timezone.now(), timezone="UTC"
+    )
+    settle_posts(user.identity.pk)
+
+    task = _run(MakePostsPrivate.start(user, "1y"))
+
+    assert task.state == MakePostsPrivate.States.complete
+    assert Event.objects.get(pk=old.pk).visibility == 2
+    assert Event.objects.get(pk=new.pk).visibility == 0
+    private = Takahe.Visibilities.mentioned
+    assert Post.objects.get(pk=old.latest_post_id).visibility == private
+    assert Post.objects.get(pk=new.latest_post_id).visibility != private

@@ -99,7 +99,7 @@
             This webhook was disabled after repeated delivery failures; save again to re-enable it.
             <br>
           {% endif %}
-          When your marks, reviews, notes, collections, articles or check-ins change, a JSON document with
+          When your marks, reviews, notes, collections, articles, check-ins or events change, a JSON document with
           <code>{"version": 1, "username": ..., "changes": [{"type": "mark", "action": "update", "object": {...}}]}</code>
           is POSTed to this URL; <code>object</code> is the API response for the piece.
           See <a href="https://neodb.net/api/" target="_blank" rel="noopener">API documentation</a> for the JSON schema.

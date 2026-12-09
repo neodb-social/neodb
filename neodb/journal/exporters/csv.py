@@ -9,6 +9,7 @@ from catalog.models import Edition, Item, ItemCategory
 from common.storage import generate_media_key, media_file_writer
 from journal.models import (
     Checkin,
+    Event,
     Note,
     PiecePost,
     Review,
@@ -59,6 +60,26 @@ _checkin_heading = [
     "content",
     "related_links",
     "source",
+]
+
+# times are instants in ISO 8601; the zone tells how the organizer reads them
+_event_heading = [
+    "title",
+    "start_time",
+    "end_time",
+    "timezone",
+    "all_day",
+    "status",
+    "place_title",
+    "place_info",
+    "place_links",
+    "location_name",
+    "address",
+    "online_url",
+    "related_links",
+    "timestamp",
+    "tags",
+    "content",
 ]
 
 
@@ -141,6 +162,44 @@ class CsvExporter(Task):
                         checkin.content,
                         self.get_item_links(related) if related else "",
                         self.get_checkin_source(checkin),
+                    ]
+                )
+        return count
+
+    def write_events(self, path: str) -> int:
+        events = (
+            Event.objects.filter(owner=self.user.identity, local=True)
+            .select_related("place")
+            .order_by("start_time")
+        )
+        if not events.exists():
+            return 0
+        count = 0
+        with open(path, "w") as csvfile:
+            writer = csv.writer(csvfile)
+            writer.writerow(_event_heading)
+            for event in events:
+                count += 1
+                place = event.shown_place
+                related = event.shown_related_item
+                writer.writerow(
+                    [
+                        event.title,
+                        event.start_time.isoformat(),
+                        event.end_time.isoformat() if event.end_time else "",
+                        event.timezone,
+                        "1" if event.all_day else "",
+                        event.status,
+                        place.display_title if place else "",
+                        self.get_item_info(place) if place else "",
+                        self.get_item_links(place) if place else "",
+                        event.location_name,
+                        event.address,
+                        event.online_url,
+                        self.get_item_links(related) if related else "",
+                        event.created_time.isoformat(),
+                        "|".join(event.normalized_tags),
+                        event.body,
                     ]
                 )
         return count
@@ -245,6 +304,7 @@ class CsvExporter(Task):
                     writer.writerow(line)
             if category == ItemCategory.Place:
                 total += self.write_checkins(csv_file_path + "_checkin.csv")
+        total += self.write_events(os.path.join(temp_folder_path, "event.csv"))
 
         key = generate_media_key(settings.EXPORT_FILE_PATH_ROOT, f"{self.filename}.zip")
         with media_file_writer(key) as filename:

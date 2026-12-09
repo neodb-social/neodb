@@ -1,9 +1,10 @@
 import pytest
 from django.test import Client
 from django.urls import reverse
+from django.utils import timezone
 
 from catalog.models import Movie, Place
-from journal.models import Checkin, Mark, ShelfType
+from journal.models import Checkin, Event, Mark, ShelfType
 from takahe.models import Post, TimelineEvent
 from users.models import User
 
@@ -172,3 +173,25 @@ def test_mark_with_checkin_notification_is_of_the_mark():
     content = client.get(reverse("social:events")).content.decode()
     assert "liked your mark on" in content
     assert "your check-in" not in content
+
+
+def test_event_notifications():
+    user, client = _member("organizer")
+    fan = User.register(email="eventfan@example.com", username="eventfan")
+    event = Event.update_local_event(
+        user.identity, title="Film night", start_time=timezone.now(), timezone="UTC"
+    )
+    post = event.latest_post
+    assert post is not None
+    _notify(user, fan, TimelineEvent.Types.liked, post)
+    _notify(user, fan, TimelineEvent.Types.boosted, post)
+    reply = _post_by(fan, "count me in", reply_to=post)
+    _notify(user, fan, TimelineEvent.Types.mentioned, reply)
+
+    r = client.get(reverse("social:events"))
+    assert r.status_code == 200
+    content = r.content.decode()
+    for action in ("liked", "boosted", "replied to"):
+        assert f"{action} your event" in content
+    assert content.count(event.url) >= 3
+    assert "count me in" in content

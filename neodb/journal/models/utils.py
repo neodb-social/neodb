@@ -105,7 +105,7 @@ def remove_uploaded_files_by_identity(owner: APIdentity) -> int:
     for attachment in Attachment.objects.filter(owner=owner):
         attachment.delete_files()
         count += 1
-    for model in (Article, Collection):
+    for model in (Article, Collection, Event):
         for piece in model.objects.filter(owner=owner).exclude(cover=""):
             if is_missing_cover(piece.cover):
                 continue
@@ -161,6 +161,7 @@ def remove_data_by_identity(owner: APIdentity):
     Collection.objects.filter(owner=owner).delete()
     FeaturedCollection.objects.filter(owner=owner).delete()
     Article.objects.filter(owner=owner).delete()
+    Event.objects.filter(owner=owner).delete()
     Like.objects.filter(owner=owner).delete()
     # Debris holds the ap_object of pieces this identity already deleted, so
     # it outlives every row above and must go with them.

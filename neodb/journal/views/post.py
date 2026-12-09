@@ -504,7 +504,12 @@ def _post_last_modified(request, handle: str, post_pk: int):
     # Article/Review/Collection posts redirect to the canonical piece URL;
     # never let a 304 short-circuit that 302.
     piece = post.piece
-    if piece is not None and piece.classname in ("article", "review", "collection"):
+    if piece is not None and piece.classname in (
+        "article",
+        "review",
+        "collection",
+        "event",
+    ):
         return None
     return post.updated
 
@@ -547,6 +552,7 @@ def post_view(request, handle: str, post_pk: int):
                 "article",
                 "review",
                 "collection",
+                "event",
             ):
                 return redirect(piece.url)
             quotes_count = (

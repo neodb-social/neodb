@@ -20,6 +20,7 @@ from journal.models import (
     Checkin,
     Collection,
     Comment,
+    Event,
     Note,
     PiecePost,
     Rating,
@@ -295,6 +296,36 @@ class NdjsonExporter(Task):
                     "cover": self._bundle_cover(art.cover),
                 }
                 images = self._bundle_body_images(art.body)
+                if images:
+                    o["images"] = images
+                f.write(json.dumps(o, default=str) + "\n")
+
+            # events keep their own fields, as the times of the AS Event are
+            # rounded for peers
+            for ev in Event.objects.filter(owner=user.identity, local=True):
+                total += 1
+                place = ev.shown_place
+                related = ev.shown_related_item
+                o = {
+                    "type": "Event",
+                    "content": ev.ap_object,
+                    "visibility": ev.visibility,
+                    "metadata": ev.metadata,
+                    "language": ev.language,
+                    "start_time": ev.start_time.isoformat(),
+                    "end_time": ev.end_time.isoformat() if ev.end_time else None,
+                    "timezone": ev.timezone,
+                    "all_day": ev.all_day,
+                    "status": ev.status,
+                    "location_name": ev.location_name,
+                    "address": ev.address,
+                    "online_url": ev.online_url,
+                    "place": self.ref(place) if place else None,
+                    "related_item": self.ref(related) if related else None,
+                    "sequence": ev.sequence,
+                    "cover": self._bundle_cover(ev.cover),
+                }
+                images = self._bundle_body_images(ev.body)
                 if images:
                     o["images"] = images
                 f.write(json.dumps(o, default=str) + "\n")

@@ -72,3 +72,38 @@ POST_TERMS = {
         )
     },
 }
+
+FEP_8A8E = "https://w3id.org/fep/8a8e/"
+SCHEMA = "http://schema.org/"
+XSD_BOOLEAN = "http://www.w3.org/2001/XMLSchema#boolean"
+
+# Event terms with the IRIs of FEP-8a8e, under the key names that Mobilizon
+# and Gancio read. Mobilizon maps the same timezone and joinMode keys to its
+# own namespace, but it reads keys, not IRIs.
+EVENT_TERMS = {
+    "timezone": FEP_8A8E + "timezone",
+    "eventStatus": {"@id": FEP_8A8E + "eventStatus", "@type": "@vocab"},
+    "EventScheduled": FEP_8A8E + "EventScheduled",
+    "EventTentative": FEP_8A8E + "EventTentative",
+    "EventCancelled": FEP_8A8E + "EventCancelled",
+    "isAllDayEvent": {"@id": FEP_8A8E + "isAllDayEvent", "@type": XSD_BOOLEAN},
+    "displayEndTime": {"@id": FEP_8A8E + "displayEndTime", "@type": XSD_BOOLEAN},
+    "joinMode": FEP_8A8E + "joinMode",
+    # Mobilizon reads its status from the prefixed key ical:status; a bare
+    # "status" would clash with the term of NeoDB pieces
+    "ical": "http://www.w3.org/2002/12/cal/ical#",
+}
+
+# Places of an event, from Schema.org as FEP-8a8e says. In the trusted inbound
+# context they apply within "location" only, so a generic "address" elsewhere
+# stays undefined.
+LOCATION_TERMS = {
+    "VirtualLocation": SCHEMA + "VirtualLocation",
+    "PostalAddress": SCHEMA + "PostalAddress",
+    "address": SCHEMA + "address",
+    "streetAddress": SCHEMA + "streetAddress",
+    "addressLocality": SCHEMA + "addressLocality",
+    "addressRegion": SCHEMA + "addressRegion",
+    "postalCode": SCHEMA + "postalCode",
+    "addressCountry": SCHEMA + "addressCountry",
+}

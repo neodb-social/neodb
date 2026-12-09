@@ -25,6 +25,7 @@ from journal.models import (
     Checkin,
     Collection,
     Comment,
+    Event,
     Mark,
     Note,
     Rating,
@@ -545,6 +546,83 @@ class NdjsonImporter(BaseImporter):
             logger.exception("Error importing article")
             return "failed"
 
+    def import_event(self, data: Dict[str, Any]) -> BaseImporter.ImportResult:
+        """Import an event from NDJSON data; its post is sent again."""
+        try:
+            owner = self.user.identity
+            content_data = data.get("content", {}) or {}
+            published_dt = self.parse_datetime(content_data.get("published"))
+            updated_dt = self._archive_updated(content_data)
+            # an event may well be in the future
+            start = BaseImporter.parse_datetime(self, data.get("start_time"))
+            end = BaseImporter.parse_datetime(self, data.get("end_time"))
+            if start is None:
+                raise ValueError("event without a start")
+            title = (content_data.get("name") or "")[:500]
+            source = content_data.get("source") or {}
+            if source.get("mediaType") == "text/markdown":
+                body = source.get("content") or ""
+            else:
+                body = content_data.get("content", "") or ""
+            tags = [
+                (t.get("name") or "").lstrip("#")
+                for t in content_data.get("tag", []) or []
+                if isinstance(t, dict) and t.get("type") == "Hashtag"
+            ]
+            place = self.items.get(data.get("place") or "")
+            related = self.items.get(data.get("related_item") or "")
+            existing = Event.objects.filter(
+                owner=owner, title=title, created_time=published_dt
+            ).first()
+            if existing and self._is_current(existing, updated_dt, published_dt):
+                return "skipped"
+            body = self._restore_body_images(body, data)
+            cover_src = self._store_path(data.get("cover"))
+            cover_media = sniff_media(cover_src) if cover_src else None
+            cover_fh = open(cover_src, "rb") if cover_src and cover_media else None
+            try:
+                event = Event.update_local_event(
+                    owner,
+                    title=title,
+                    body=body,
+                    start_time=start,
+                    end_time=end,
+                    timezone=data.get("timezone") or "UTC",
+                    all_day=bool(data.get("all_day")),
+                    status=data.get("status") or "confirmed",
+                    place=place if isinstance(place, Place) else None,
+                    location_name=data.get("location_name") or "",
+                    address=data.get("address") or "",
+                    online_url=data.get("online_url") or "",
+                    related_item=None if isinstance(related, Place) else related,
+                    visibility=self._visibility(data),
+                    language=data.get("language") or "",
+                    tags=[t for t in tags if t],
+                    cover=File(cover_fh, name=f"cover.{cover_media[0]}")
+                    if cover_fh and cover_media
+                    else None,
+                    event=existing,
+                )
+            finally:
+                if cover_fh is not None:
+                    cover_fh.close()
+            event.metadata = {**event.metadata, **(data.get("metadata") or {})}
+            sequence = data.get("sequence")
+            if isinstance(sequence, int) and sequence > event.sequence:
+                event.sequence = sequence
+            fields = ["metadata", "sequence"]
+            if published_dt:
+                event.created_time = published_dt
+                fields.append("created_time")
+            event.save(
+                update_fields=fields, post_when_save=False, index_when_save=False
+            )
+            self._restore_edited_time(event, updated_dt)
+            return "imported"
+        except Exception:
+            logger.exception("Error importing event")
+            return "failed"
+
     def import_review(self, data: Dict[str, Any]) -> BaseImporter.ImportResult:
         """Import a review from NDJSON data."""
         try:
@@ -958,6 +1036,7 @@ class NdjsonImporter(BaseImporter):
             "post": self.import_post,
             "Post": self.import_post,
             "Article": self.import_article,
+            "Event": self.import_event,
         }
 
     def process_journal(self, file_path: str) -> None:

@@ -21,6 +21,7 @@ from journal.models import (
     Checkin,
     Collection,
     Comment,
+    Event,
     Note,
     Piece,
     Review,
@@ -40,6 +41,7 @@ INDEXABLE_PIECE_CLASSES: list[type[Piece]] = [
     Note,
     Article,
     Checkin,
+    Event,
 ]
 
 

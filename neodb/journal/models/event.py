@@ -10,6 +10,7 @@ import mimetypes
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from functools import cache
 from typing import Any
+from urllib.parse import urlparse
 from zoneinfo import ZoneInfo, available_timezones
 
 from django.core.exceptions import ValidationError
@@ -85,6 +86,25 @@ def local_times(
         return start.astimezone(UTC), None
     end = datetime.combine(end_date or start_date, end_clock, zone)
     return start.astimezone(UTC), end.astimezone(UTC)
+
+
+AP_EVENT_STATUS = {
+    EventStatus.CONFIRMED: "EventScheduled",
+    EventStatus.TENTATIVE: "EventTentative",
+    EventStatus.CANCELLED: "EventCancelled",
+}
+_POSTAL_KEYS = (
+    ("street", "streetAddress"),
+    ("locality", "addressLocality"),
+    ("region", "addressRegion"),
+    ("postal_code", "postalCode"),
+    ("country", "addressCountry"),
+)
+
+
+def _postal_address(address: dict[str, str]) -> dict[str, str] | None:
+    postal = {prop: address[key] for key, prop in _POSTAL_KEYS if address.get(key)}
+    return {"type": "PostalAddress", **postal} if postal else None
 
 
 class Event(Piece):
@@ -367,8 +387,8 @@ class Event(Piece):
             event.sequence += 1
         event.title = title.strip()[:500]
         event.body = sanitize_md_images(body or "")
-        event.start_time = start_time
-        event.end_time = end_time
+        event.start_time = start_time.astimezone(UTC)
+        event.end_time = end_time.astimezone(UTC) if end_time else None
         event.timezone = timezone
         event.all_day = all_day
         event.status = status
@@ -429,10 +449,13 @@ class Event(Piece):
 
     @property
     def ap_location(self) -> list[dict[str, Any]]:
+        """The places of the event as FEP-8a8e locations: a Place, then a
+        VirtualLocation for the online link."""
         locations: list[dict[str, Any]] = []
         place = self.shown_place
         if place is not None:
             d: dict[str, Any] = {
+                "id": place.absolute_url,
                 "type": "Place",
                 "name": place.display_title,
                 "url": place.absolute_url,
@@ -440,37 +463,81 @@ class Event(Piece):
             if place.has_coordinates:
                 d["latitude"] = place.latitude
                 d["longitude"] = place.longitude
-            if place.display_address:
-                d["address"] = place.display_address
+            postal = _postal_address(place.address or {})
+            if postal:
+                d["address"] = postal
+            if place.osm_url:
+                d["alsoKnownAs"] = [place.osm_url]
             locations.append(d)
         elif self.location_name or self.address:
             d = {"type": "Place", "name": self.location_name or self.address}
             if self.address:
                 d["address"] = self.address
             locations.append(d)
+        if self.online_url:
+            locations.append(
+                {
+                    "type": "VirtualLocation",
+                    "name": urlparse(self.online_url).hostname or self.online_url,
+                    "url": self.online_url,
+                }
+            )
         return locations
 
     @property
+    def ap_end_time(self) -> tuple[datetime, bool]:
+        """The endTime that FEP-8a8e asks for, and whether to show it: the
+        last second of the last day of an all-day event, and the last second
+        of the first day for an event with no end, which Mobilizon reads as no
+        end."""
+        if self.all_day:
+            end = self.local_end or self.local_start + timedelta(days=1)
+            return end - timedelta(seconds=1), True
+        if self.local_end is not None:
+            return self.local_end, True
+        start = self.local_start
+        end = datetime.combine(start.date(), time(23, 59, 59), self.zone)
+        return end, False
+
+    @property
     def ap_object(self) -> dict[str, Any]:
-        # no id: this is merged into the object of the post, as for an article
+        """The Event of FEP-8a8e, also read back by an import.
+
+        No id: this is merged into the object of the post, as for an article.
+        joinMode none tells peers that this event takes no Join.
+        """
+        end, display_end = self.ap_end_time
+        tags: list[dict[str, Any]] = [
+            {"type": "Hashtag", "name": f"#{t}"} for t in self.normalized_tags
+        ]
+        item = self.shown_related_item
+        if item is not None:
+            tags.append(item.ap_object_ref)
         d: dict[str, Any] = {
             "type": "Event",
             "name": self.title,
             "content": self.html_content,
             "source": {"content": self.body, "mediaType": "text/markdown"},
             "startTime": self.local_start.isoformat(),
+            "endTime": end.isoformat(),
+            "timezone": self.timezone,
+            "eventStatus": AP_EVENT_STATUS[EventStatus(self.status)],
+            "ical:status": self.status.upper(),
+            "joinMode": "none",
             "published": self.created_time.isoformat(),
             "updated": self.edited_time.isoformat(),
             "attributedTo": self.owner.actor_uri,
             "href": self.absolute_url,
-            "tag": [{"type": "Hashtag", "name": f"#{t}"} for t in self.normalized_tags],
+            "tag": tags,
         }
-        end = self.local_end
-        if end:
-            d["endTime"] = end.isoformat()
+        if self.all_day:
+            d["isAllDayEvent"] = True
+        if not display_end:
+            d["displayEndTime"] = False
         locations = self.ap_location
         if locations:
-            d["location"] = locations[0] if len(locations) == 1 else locations
+            # Mobilizon reads an online location from a list only
+            d["location"] = locations if self.online_url else locations[0]
         image = self._ap_image_object()
         if image:
             d["image"] = image
@@ -478,7 +545,14 @@ class Event(Piece):
         return d
 
     def get_ap_data(self) -> dict[str, Any]:
-        return {"object": dict(self.ap_object)}
+        obj = dict(self.ap_object)
+        # Mastodon shows the name, the summary and the link of an Event
+        obj["summary"] = escape(self.when_and_where_text())
+        if self.language:
+            # the post builds contentMap from its own content, which also
+            # tells the time and the link
+            obj["contentMap"] = {self.language: obj["content"]}
+        return {"object": obj}
 
     def to_post_params(self) -> dict[str, Any]:
         line = escape(self.when_and_where_text())
@@ -495,6 +569,12 @@ class Event(Piece):
             "sensitive": False,
             "language": self.language or "",
         }
+
+    def to_crosspost_params(self) -> dict[str, Any]:
+        # ##obj## is the title, a link on Bluesky; the URL follows it on
+        # Mastodon and Threads
+        content = f"##obj##\n{self.when_and_where_text()}\n##obj_link_if_plain##"
+        return {"content": content, "obj": self}
 
     def to_indexable_doc(self) -> dict[str, Any]:
         items = [i for i in (self.place, self.related_item) if i is not None]

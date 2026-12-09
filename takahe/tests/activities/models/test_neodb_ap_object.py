@@ -890,3 +890,149 @@ def test_origin_copy_with_blank_node_pieces_queues_no_second_fetch(
 
     assert "edited" in Post.objects.get(object_uri=obj["id"]).content
     assert _origin_refreshes() == [obj["id"]]
+
+
+_EVENT_AP = {
+    "type": "Event",
+    "name": "Book club",
+    "summary": "Cancelled: Sat, Dec. 12, 2026 7 p.m. (EST) \u00b7 Cafe Lalo",
+    "content": "<p>We read it.</p>",
+    "source": {"content": "We read it.", "mediaType": "text/markdown"},
+    "startTime": "2026-12-12T19:00:00-05:00",
+    "endTime": "2026-12-12T23:59:59-05:00",
+    "displayEndTime": False,
+    "isAllDayEvent": False,
+    "timezone": "America/New_York",
+    "eventStatus": "EventCancelled",
+    "ical:status": "CANCELLED",
+    "joinMode": "none",
+    "href": "https://neodb.example.com/event/01ABC",
+    "tag": [
+        {"type": "Hashtag", "name": "#books"},
+        {"type": "Edition", "href": _ITEM_URL, "name": "A book"},
+    ],
+    "location": [
+        {
+            "id": _PLACE_URL,
+            "type": "Place",
+            "name": "Cafe Lalo",
+            "url": _PLACE_URL,
+            "latitude": 40.78,
+            "longitude": -73.97,
+            "address": {
+                "type": "PostalAddress",
+                "streetAddress": "201 W 83rd St",
+                "addressLocality": "New York",
+                "addressCountry": "US",
+            },
+            "alsoKnownAs": "https://www.openstreetmap.org/node/1",
+        },
+        {
+            "type": "VirtualLocation",
+            "name": "meet.example",
+            "url": "https://meet.example/room",
+        },
+    ],
+}
+
+
+def _undefined_terms(expanded: object) -> set[str]:
+    """Keys and types that only the catch-all vocabulary maps."""
+    found: set[str] = set()
+
+    def walk(node: object) -> None:
+        if isinstance(node, list):
+            for item in node:
+                walk(item)
+        elif isinstance(node, dict):
+            types = node.get("@type", [])
+            for t in [types] if isinstance(types, str) else types:
+                if t.startswith("_:"):
+                    found.add(t)
+            for key, value in node.items():
+                if key.startswith("_:"):
+                    found.add(key)
+                walk(value)
+
+    walk(expanded)
+    return found
+
+
+@pytest.mark.django_db
+def test_event_terms_reach_the_wire(identity: Identity, config_system):
+    """The Event of a NeoDB member carries FEP-8a8e and Schema.org terms with
+    their IRIs, so that no key falls to the catch-all vocabulary."""
+    post = Post.create_local(author=identity, content="<p>Book club</p>")
+    post.type = Post.Types.event
+    post.type_data = {"object": _EVENT_AP}
+    post.save()
+    fep = "https://w3id.org/fep/8a8e/"
+    sc = "http://schema.org/"
+    as_ns = "https://www.w3.org/ns/activitystreams#"
+    xsd_boolean = "http://www.w3.org/2001/XMLSchema#boolean"
+    outbox = {"type": "OrderedCollection", "orderedItems": [post.to_ap()]}
+    for document in (post.to_create_ap(), post.to_update_ap(), outbox):
+        wire = canonicalise(copy.deepcopy(document), include_security=True)
+        expanded = jsonld.expand(copy.deepcopy(wire))
+        assert _undefined_terms(expanded) == set()
+        # ActivityStreams consumers can use the JSON-LD 1.0 processor
+        assert (
+            jsonld.expand(copy.deepcopy(wire), {"processingMode": "json-ld-1.0"})
+            == expanded
+        )
+        if document is outbox:
+            obj = expanded[0][as_ns + "items"][0]["@list"][0]
+        else:
+            obj = expanded[0][as_ns + "object"][0]
+        assert obj["@type"] == [as_ns + "Event"]
+        assert obj[fep + "timezone"] == [{"@value": "America/New_York"}]
+        assert obj[fep + "eventStatus"] == [{"@id": fep + "EventCancelled"}]
+        assert obj[fep + "joinMode"] == [{"@value": "none"}]
+        assert obj[fep + "displayEndTime"] == [{"@value": False, "@type": xsd_boolean}]
+        assert obj["http://www.w3.org/2002/12/cal/ical#status"] == [
+            {"@value": "CANCELLED"}
+        ]
+        place, online = obj[as_ns + "location"]
+        assert place["@id"] == _PLACE_URL
+        address = place[sc + "address"][0]
+        assert address["@type"] == [sc + "PostalAddress"]
+        assert address[sc + "streetAddress"] == [{"@value": "201 W 83rd St"}]
+        assert online["@type"] == [sc + "VirtualLocation"]
+        assert online[as_ns + "url"] == [{"@id": "https://meet.example/room"}]
+        types = [t["@type"] for t in obj[as_ns + "tag"]]
+        assert ["https://neodb.net/ns#Edition"] in types
+        for trusted in (False, True):
+            received = canonicalise(
+                copy.deepcopy(wire), outbound=False, trusted=trusted
+            )
+            if document is outbox:
+                received = received["orderedItems"][0]
+            event = received.get("object", received)
+            for key in (
+                "timezone",
+                "eventStatus",
+                "ical:status",
+                "joinMode",
+                "displayEndTime",
+                "startTime",
+                "endTime",
+            ):
+                assert event[key] == _EVENT_AP[key], (trusted, key)
+            assert event["location"] == _EVENT_AP["location"], trusted
+            assert event["tag"][1] == _EVENT_AP["tag"][1]
+
+
+@pytest.mark.django_db
+def test_event_address_stays_undefined_outside_a_location(config_system):
+    """The trusted context gives address its Schema.org IRI within a location
+    only."""
+    document = {
+        "@context": ["https://www.w3.org/ns/activitystreams"],
+        "id": "https://remote.test/notes/1",
+        "type": "Note",
+        "address": "Somewhere",
+        "timezone": "Europe/Rome",
+    }
+    received = canonicalise(document, outbound=False, trusted=True)
+    assert "address" not in received
+    assert "timezone" not in received

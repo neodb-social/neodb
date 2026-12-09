@@ -1,4 +1,5 @@
 import json
+import re
 from datetime import timedelta
 
 import pytest
@@ -31,6 +32,8 @@ from tests.conftest import mark_member
 from users.models import User
 
 pytestmark = pytest.mark.django_db(databases="__all__")
+
+_PRIVATE_CHECKED = re.compile(r'name="place_private"\s+checked')
 
 
 @pytest.fixture
@@ -78,7 +81,7 @@ def test_mark_dialog_has_the_place(user, movie, amc):
     html = client.get(url).content.decode()
     assert f'name="place" value="{amc.uuid}"' in html
     assert "AMC Lincoln Square" in html
-    assert 'name="place_private"\n           checked' in html
+    assert _PRIVATE_CHECKED.search(html)
     # a mark of a place is not at another place
     html = client.get(reverse("journal:mark", args=[amc.uuid])).content.decode()
     assert "place_shown" not in html
@@ -97,11 +100,7 @@ def test_private_place_choice_on_a_private_mark(user, movie, amc):
     )
     # the mark becomes public, with the form as the dialog shows it
     html = client.get(url).content.decode()
-    shown = (
-        {"place_private": "on"}
-        if 'name="place_private"\n           checked' in html
-        else {}
-    )
+    shown = {"place_private": "on"} if _PRIVATE_CHECKED.search(html) else {}
     _mark(client, movie, visibility=0, place_shown="1", place=amc.uuid, **shown)
     member = mark_member(user, movie)
     post = member.latest_post

@@ -120,6 +120,38 @@ def _as_place_address(address: Any) -> str:
     return _as_text(address)
 
 
+_EVENT_STATUSES = {
+    "EventScheduled",
+    "EventTentative",
+    "EventCancelled",
+    "EventMovedOnline",
+    "EventPostponed",
+    "EventRescheduled",
+}
+_ICAL_EVENT_STATUSES = {
+    "CONFIRMED": "EventScheduled",
+    "TENTATIVE": "EventTentative",
+    "CANCELLED": "EventCancelled",
+}
+
+
+def _event_status(obj: dict[str, Any]) -> str:
+    """The FEP-8a8e status of an AS Event, from eventStatus or from the
+    iCalendar status that Mobilizon sends; "" when it tells none."""
+    value = _as_first(obj.get("eventStatus"))
+    if isinstance(value, dict):
+        value = value.get("id")
+    if isinstance(value, str):
+        name = re.split(r"[/#:]", value)[-1]
+        if name in _EVENT_STATUSES:
+            return name
+    for key in ("ical:status", "status"):
+        value = obj.get(key)
+        if isinstance(value, str) and value.upper() in _ICAL_EVENT_STATUSES:
+            return _ICAL_EVENT_STATUSES[value.upper()]
+    return ""
+
+
 class Snowflake:
     """
     Snowflake ID generator and parser.
@@ -2077,6 +2109,8 @@ class Post(models.Model):
             )
             if body:
                 data["reviewBody"] = body
+        elif self.type == self.Types.event:
+            data = self._event_schema_org()
         else:
             data = {
                 "@context": "https://schema.org",
@@ -2125,6 +2159,44 @@ class Post(models.Model):
         replies = self.stats.get("replies", 0) if self.stats else 0
         if replies:
             data["commentCount"] = replies
+        return data
+
+    def _event_schema_org(self) -> dict[str, Any]:
+        """A schema.org Event from the AS Event of the post."""
+        obj = self.type_data.get("object") if isinstance(self.type_data, dict) else None
+        obj = obj if isinstance(obj, dict) else {}
+        data: dict[str, Any] = {"@context": "https://schema.org", "@type": "Event"}
+        name = _as_text(obj.get("name"))
+        if name:
+            data["name"] = name
+        if self.content:
+            data["description"] = self.content_plain_text
+        details = self.converted_details or {}
+        if details.get("start"):
+            data["startDate"] = details["start"].isoformat()
+        if details.get("end"):
+            data["endDate"] = details["end"].isoformat()
+        locations: list[dict[str, Any]] = []
+        if details.get("venue") or details.get("address"):
+            place: dict[str, Any] = {"@type": "Place"}
+            if details.get("venue"):
+                place["name"] = details["venue"]
+            if details.get("address"):
+                place["address"] = details["address"]
+            locations.append(place)
+        if details.get("online_url"):
+            locations.append({"@type": "VirtualLocation", "url": details["online_url"]})
+        if locations:
+            data["location"] = locations[0] if len(locations) == 1 else locations
+        status = _event_status(obj)
+        # schema.org has no tentative status
+        if status and status != "EventTentative":
+            data["eventStatus"] = "https://schema.org/" + status
+        data["organizer"] = {
+            "@type": "Person",
+            "name": self.author.name or self.author.username,
+            "url": self.author.absolute_profile_uri(),
+        }
         return data
 
     def to_schema_org_json(self) -> str:

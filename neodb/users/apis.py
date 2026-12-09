@@ -137,7 +137,8 @@ def get_webhook(request):
     """
     Each application (the one this access token belongs to) may register one
     webhook URL per user. Changes to the user's marks, reviews, notes,
-    collections, articles and check-ins are POSTed to it as a JSON document:
+    collections, articles, check-ins and events are POSTed to it as a JSON
+    document:
     `{"version": 1, "site": ..., "time": ..., "username": ...,
     "changes": [{"type": "mark", "action": "update", "object": {...}}]}`,
     where `object` is the API response for the piece (only its uuid on

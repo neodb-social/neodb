@@ -15,6 +15,7 @@ from journal.models import (
     Checkin,
     Collection,
     Comment,
+    Event,
     Note,
     Piece,
     Rating,
@@ -75,6 +76,7 @@ class MakePostsPrivate(Task):
         Comment,
         Rating,
         Checkin,
+        Event,
     )
     PIECES_PER_STEP = 25
     # comments and ratings of marks are fetched, then left to their mark

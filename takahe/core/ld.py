@@ -10,7 +10,7 @@ from dateutil import parser
 from pyld import jsonld
 
 from core.exceptions import ActivityPubFormatError
-from core.neodb_context import JOURNAL_TERMS, POST_TERMS
+from core.neodb_context import EVENT_TERMS, JOURNAL_TERMS, LOCATION_TERMS, POST_TERMS
 
 logger = logging.getLogger(__name__)
 
@@ -734,6 +734,9 @@ TRUSTED_INBOUND_CONTEXT = [
         # the "value" on a profile field still belongs to schema.org.
         **POST_TERMS,
         "relatedWith": {**POST_TERMS["relatedWith"], "@context": JOURNAL_TERMS},
+        # event terms within an Event, and address terms within its location
+        "Event": {"@id": "as:Event", "@context": EVENT_TERMS},
+        "location": {"@id": "as:location", "@type": "@id", "@context": LOCATION_TERMS},
         # sent both as a tag: URI string and as an IRI
         "conversation": "ostatus:conversation",
         "@vocab": None,
@@ -748,6 +751,14 @@ def _has_neodb_pieces(value) -> bool:
         return "relatedWith" in value or any(map(_has_neodb_pieces, value.values()))
     if isinstance(value, list):
         return any(map(_has_neodb_pieces, value))
+    return False
+
+
+def _has_events(value) -> bool:
+    if isinstance(value, dict):
+        return value.get("type") == "Event" or any(map(_has_events, value.values()))
+    if isinstance(value, list):
+        return any(map(_has_events, value))
     return False
 
 
@@ -782,6 +793,9 @@ def canonicalise(
             # Property-scoped contexts are JSON-LD 1.1 only. An AS2
             # consumer in 1.0 mode must be able to read the whole post.
             context.append({**JOURNAL_TERMS, **POST_TERMS})
+        if outbound and _has_events(json_data):
+            # flat, as for the pieces: also an event tags an item
+            context.append({**POST_TERMS, **EVENT_TERMS, **LOCATION_TERMS})
 
     if include_security:
         context.append("https://w3id.org/security/v1")

@@ -59,6 +59,7 @@ class JournalQueryParser(QueryParser):
         "note",
         "article",
         "checkin",
+        "event",
     }
     sort_values = {"date": "created:desc", "rating": "rating:desc"}
     default_search_params = {

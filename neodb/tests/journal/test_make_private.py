@@ -3,11 +3,13 @@ from datetime import timedelta
 import pytest
 from django.test import Client
 from django.urls import reverse
+from django.utils import timezone
 from lxml import html
 
 from catalog.models import Edition, Place
 from journal.models import (
     Checkin,
+    Event,
     Collection,
     Comment,
     Mark,
@@ -387,3 +389,17 @@ def test_make_private_view_withdraws_piece_crossposts(user, book, clients, withd
     assert withdrawn == [review.pk]
     review.refresh_from_db()
     assert review.visibility == 2
+
+
+def test_an_event_post_makes_the_event_private(user):
+    event = Event.update_local_event(
+        user.identity, title="Film night", start_time=timezone.now(), timezone="UTC"
+    )
+    settle_posts(user.identity.pk)
+    post = latest_post(event)
+
+    assert make_post_private(post) == [post.pk]
+
+    post.refresh_from_db()
+    assert post.visibility == Takahe.Visibilities.mentioned
+    assert Event.objects.get(pk=event.pk).visibility == 2
