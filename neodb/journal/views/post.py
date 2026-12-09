@@ -313,8 +313,14 @@ def post_unlike(request: AuthedHttpRequest, post_id: int):
 def post_rsvp(request: AuthedHttpRequest, post_id: int):
     """Give, change or, with an empty answer, take back an answer to an
     event post; renders the answers of the card again."""
-    post = _get_viewable_post(request, post_id)
     answer = request.POST.get("answer") or None
+    if answer is None:
+        # an answer is taken back also by one who can no longer see the event
+        post = Takahe.get_post(post_id)
+        if post is None:
+            raise BadRequest(_("Invalid parameter"))
+    else:
+        post = _get_viewable_post(request, post_id)
     refusal = rsvp_refusal(post, request.user.identity.pk, answer)
     if refusal:
         raise BadRequest(refusal)

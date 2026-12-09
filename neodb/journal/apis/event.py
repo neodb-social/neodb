@@ -450,11 +450,13 @@ def _rsvp_result(event: Event, identity_pk: int) -> dict[str, Any]:
     }
 
 
-def _answerable(request, event_uuid: str) -> tuple[Event, Any] | Status:
+def _answerable(
+    request, event_uuid: str, check_visibility: bool = True
+) -> tuple[Event, Any] | Status:
     e = Event.get_by_url(event_uuid)
     if not e:
         return Status(404, {"message": "Event not found"})
-    if not e.is_visible_to(request.user):
+    if check_visibility and not e.is_visible_to(request.user):
         return Status(403, {"message": "Permission denied"})
     post = e.latest_post
     if post is None:
@@ -495,9 +497,10 @@ def rsvp_event(request, event_uuid: str, a_in: RsvpInSchema):
 )
 def unrsvp_event(request, event_uuid: str):
     """
-    Take back the answer of the current user to an event.
+    Take back the answer of the current user to an event, also one the user
+    can no longer see.
     """
-    r = _answerable(request, event_uuid)
+    r = _answerable(request, event_uuid, check_visibility=False)
     if isinstance(r, Status):
         return r
     event, post = r

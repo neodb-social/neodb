@@ -342,6 +342,8 @@ def user_post_list(request: AuthedHttpRequest, user_name, tab: str = "posts"):
         prefetch_pieces_for_posts(posts, viewer)
         if viewer_pk:
             Takahe.prefetch_interaction_flags(posts, viewer_pk)
+        else:
+            Takahe.prefetch_rsvp(posts, None)
     titles = {
         "posts": _("Posts"),
         "boosts": _("Boosts"),

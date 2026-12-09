@@ -4,8 +4,12 @@ what a member here sends to a peer's event, and what neither may change."""
 import copy
 import datetime
 import json
+import re
+from collections.abc import Callable
 
 import pytest
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from pyld import jsonld
 from pytest_httpx import HTTPXMock
@@ -238,10 +242,16 @@ def test_join_is_accepted_with_the_join_embedded(
     assert body["object"]["id"] == "https://remote.test/join/7"
     # a duplicate changes nothing and is not accepted again
     assert _receive(message) == "processed"
+    assert FanOut.objects.filter(subject_post_interaction=row).count() == 1
+    # the same answer with a new id is kept under that id and accepted again
     join2 = dict(message, id="https://remote.test/join/8")
     assert _receive(join2) == "processed"
     assert _rows(post).count() == 1
-    assert FanOut.objects.filter(subject_post_interaction=row).count() == 1
+    row = _run(_live(post, remote_identity))
+    assert row.object_uri == "https://remote.test/join/8"
+    first, second = _sent(row)
+    assert second["object"]["id"] == "https://remote.test/join/8"
+    assert second["id"] != first["id"]
 
 
 @pytest.mark.django_db
@@ -836,3 +846,227 @@ def test_nothing_sent_without_an_event_object(identity, remote_identity, config_
 )
 def test_join_mode_forms(obj, dialect):
     assert rsvp_dialect(obj) == dialect
+
+
+# --- order, repeats and races ---
+
+
+def _locks(fn: Callable[[], object]) -> list[str]:
+    """The tables of posts and answers whose rows fn locks, in order."""
+    with CaptureQueriesContext(connection) as ctx:
+        fn()
+    tables = []
+    for query in ctx.captured_queries:
+        sql = query["sql"]
+        if sql.startswith("UPDATE") or "FOR UPDATE" in sql or "FOR NO KEY" in sql:
+            match = re.search(r'(?:FROM|UPDATE) "(\w+)"', sql)
+            if match and match.group(1) in (
+                "activities_post",
+                "activities_postinteraction",
+            ):
+                tables.append(match.group(1))
+    return tables
+
+
+@pytest.mark.django_db
+def test_post_is_locked_before_the_answer(identity, remote_identity, config_system):
+    post = _local_event(identity)
+    join = {
+        "type": "Join",
+        "id": "https://remote.test/answers/1",
+        "actor": remote_identity.actor_uri,
+        "object": post.object_uri,
+    }
+    assert _locks(lambda: _receive(join))[0] == "activities_post"
+    row = _live(post, remote_identity)
+    assert _locks(lambda: _run(row))[:2] == [
+        "activities_post",
+        "activities_postinteraction",
+    ]
+    leave = dict(join, type="Leave", id="https://remote.test/answers/2")
+    assert _locks(lambda: _receive(leave)) == [
+        "activities_post",
+        "activities_postinteraction",
+    ]
+    remote = _remote_event(remote_identity, joinMode="restricted")
+    mine = _set(identity, remote, "going")
+    accept = {
+        "type": "Accept",
+        "id": "https://remote.test/accept/1",
+        "actor": remote_identity.actor_uri,
+        "object": {"type": "Join", "id": mine.object_uri},
+    }
+    assert _locks(lambda: _receive(accept))[:2] == [
+        "activities_post",
+        "activities_postinteraction",
+    ]
+
+
+@pytest.mark.django_db
+def test_leave_and_undo_from_a_second_uri(
+    identity, remote_identity, remote_identity2, config_system
+):
+    post = _local_event(identity)
+    # remote_identity2 turned out to be a second URI of remote_identity
+    Identity.objects.filter(pk=remote_identity2.pk).update(canonical=remote_identity)
+    _answer(remote_identity, post, "Join", post.object_uri, 1)
+    leave = {
+        "type": "Leave",
+        "id": "https://remote2.test/leave/1",
+        "actor": remote_identity2.actor_uri,
+        "object": post.object_uri,
+    }
+    assert _receive(leave) == "processed"
+    assert _live(post, remote_identity) is None
+    _answer(remote_identity, post, "Accept", post.object_uri, 2)
+    undo = {
+        "type": "Undo",
+        "id": "https://remote2.test/undo/1",
+        "actor": remote_identity2.actor_uri,
+        "object": {
+            "type": "Accept",
+            "id": "https://remote.test/answers/2",
+            "actor": remote_identity2.actor_uri,
+            "object": post.object_uri,
+        },
+    }
+    assert _receive(undo) == "processed"
+    assert _live(post, remote_identity) is None
+
+
+@pytest.mark.django_db
+def test_late_reply_to_a_replaced_join(identity, remote_identity, config_system):
+    post = _remote_event(remote_identity, joinMode="restricted")
+    first = _set(identity, post, "going").object_uri
+    _set(identity, post, None)
+    row = _set(identity, post, "going")
+    assert row.object_uri != first
+    assert row.metadata["approval"] == RSVP_PENDING
+    for n, kind in enumerate(("Accept", "Reject")):
+        late = {
+            "type": kind,
+            "id": f"https://remote.test/replies/{n}",
+            "actor": remote_identity.actor_uri,
+            "object": {
+                "type": "Join",
+                "id": first,
+                "actor": identity.actor_uri,
+                "object": post.object_uri,
+            },
+        }
+        assert _receive(late) == "processed"
+        assert (
+            PostInteraction.objects.get(pk=row.pk).metadata["approval"] == RSVP_PENDING
+        )
+
+
+@pytest.mark.django_db
+def test_repeated_and_late_answers(identity, remote_identity, config_system):
+    post = _local_event(identity)
+
+    def answer(kind: str, n: int, published: str) -> str:
+        return _receive(
+            {
+                "type": kind,
+                "id": f"https://remote.test/answers/{n}",
+                "actor": remote_identity.actor_uri,
+                "object": post.object_uri,
+                "published": published,
+            }
+        )
+
+    assert answer("Accept", 1, "2026-12-01T10:00:00Z") == "processed"
+    assert answer("Accept", 2, "2026-12-01T11:00:00Z") == "processed"
+    row = _live(post, remote_identity)
+    assert row.value == "going"
+    assert row.object_uri == "https://remote.test/answers/2"
+    assert answer("TentativeAccept", 3, "2026-12-01T12:00:00Z") == "processed"
+    # a copy of an answer older than the one kept changes nothing
+    assert answer("Reject", 4, "2026-12-01T09:00:00Z") == "processed"
+    row = _live(post, remote_identity)
+    assert row.value == "maybe"
+    assert row.object_uri == "https://remote.test/answers/3"
+    assert _rows(post).count() == 1
+
+
+@pytest.mark.django_db
+def test_answer_taken_back_stays_until_delivered(
+    identity, remote_identity, config_system
+):
+    post = _remote_event(remote_identity, joinMode="free")
+    _set(identity, post, "going")
+    row = _set(identity, post, None)
+    assert row.state == "undone_fanned_out"
+    like = PostInteraction.objects.create(
+        type=PostInteraction.Types.like, identity=identity, post=post
+    )
+    like.transition_perform(PostInteractionStates.undone_fanned_out)
+    PostInteraction.objects.filter(pk__in=[row.pk, like.pk]).update(
+        state_changed=timezone.now() - datetime.timedelta(days=2),
+        state_next_attempt=None,
+    )
+    PostInteraction.transition_delete_due()
+    # the Leave is still being tried: the row and its fan-outs stay
+    assert PostInteraction.objects.filter(pk=row.pk).exists()
+    assert not PostInteraction.objects.filter(pk=like.pk).exists()
+    FanOut.objects.filter(subject_post_interaction=row).update(state="failed")
+    PostInteraction.transition_delete_due()
+    assert not PostInteraction.objects.filter(pk=row.pk).exists()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("named", ["string", "list", "map"])
+def test_join_answered_by_the_organizer_of_a_group_event(
+    identity, remote_identity, remote_identity2, config_system, named
+):
+    organizer = remote_identity2.actor_uri
+    value = {
+        "string": organizer,
+        "list": ["https://remote.test/someone/", organizer],
+        "map": {"type": "Person", "id": organizer},
+    }[named]
+    post = _remote_event(remote_identity, joinMode="restricted", organizer=value)
+    row = _set(identity, post, "going")
+    accept = {
+        "type": "Accept",
+        "id": "https://remote2.test/accept/1",
+        "actor": organizer,
+        "object": {
+            "type": "Join",
+            "id": row.object_uri,
+            "actor": identity.actor_uri,
+            "object": post.object_uri,
+        },
+    }
+    assert _receive(accept) == "processed"
+    assert PostInteraction.objects.get(pk=row.pk).metadata["approval"] == RSVP_ACCEPTED
+
+
+@pytest.mark.django_db
+def test_post_or_answer_gone_before_the_lock(
+    identity, remote_identity, config_system, monkeypatch
+):
+    post = _local_event(identity)
+    stale = Post.objects.get(pk=post.pk)
+    Post.objects.filter(pk=post.pk).delete()
+    monkeypatch.setattr(PostInteraction, "local_event", staticmethod(lambda uri: stale))
+    assert _answer(remote_identity, stale, "Join", stale.object_uri) == "processed"
+    assert not PostInteraction.objects.filter(type=RSVP).exists()
+    monkeypatch.undo()
+
+    remote = _remote_event(remote_identity, joinMode="restricted")
+    row = _set(identity, remote, "going")
+    check = PostInteraction.is_organizer
+
+    def deleted_meanwhile(self: PostInteraction, actor_uri: str | None) -> bool:
+        PostInteraction.objects.filter(pk=self.pk).delete()
+        return check(self, actor_uri)
+
+    monkeypatch.setattr(PostInteraction, "is_organizer", deleted_meanwhile)
+    accept = {
+        "type": "Accept",
+        "id": "https://remote.test/accept/1",
+        "actor": remote_identity.actor_uri,
+        "object": {"type": "Join", "id": row.object_uri},
+    }
+    assert _receive(accept) == "processed"

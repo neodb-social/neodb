@@ -8,6 +8,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from journal.models import Event, EventStatus
+from takahe.models import Identity as TakaheIdentity
 from takahe.models import Post, PostInteraction
 from takahe.utils import Takahe
 from tests.journal.test_shelf_federation import _make_remote_identity
@@ -192,6 +193,31 @@ class TestEventRsvp:
         Takahe.unmute(self.viewer.identity.pk, self.member.identity.pk)
         Takahe.block(self.member.identity.pk, self.viewer.identity.pk)
         assert "@rsvpmem@" not in _client(self.viewer).get(event.url).content.decode()
+
+    def test_take_back_by_one_who_no_longer_sees_it(self):
+        event = self._event()
+        post_id = event.latest_post_id
+        assert post_id
+        self._answer(self.member, post_id, "going")
+        Post.objects.filter(pk=post_id).update(state="fanned_out")
+        assert event.make_private()[0]
+        assert self._answer(self.member, post_id, "maybe").status_code == 403
+        assert self._live(post_id, self.member) is not None
+        assert self._answer(self.member, post_id, "").status_code == 200
+        assert self._live(post_id, self.member) is None
+
+    def test_deleted_member_is_not_counted(self):
+        event = self._event()
+        post_id = event.latest_post_id
+        assert post_id
+        self._answer(self.member, post_id, "going")
+        self._answer(self.other, post_id, "maybe")
+        TakaheIdentity.objects.filter(pk=self.member.identity.pk).update(
+            deleted=timezone.now()
+        )
+        summary = Takahe.rsvp_summaries([post_id], None)[post_id]
+        assert summary["going"] == 0
+        assert summary["maybe"] == 1
 
     def test_made_private_keeps_answers_for_the_organizer(self):
         event = self._event()
@@ -388,6 +414,23 @@ class TestEventRsvpApi:
             "post", f"/api/event/{uuid}/rsvp", self.member, {"answer": "going"}
         )
         assert r.status_code == 400
+
+    def test_take_back_after_the_event_is_hidden(self):
+        uuid = self.event.uuid
+        r = self._call(
+            "post", f"/api/event/{uuid}/rsvp", self.member, {"answer": "going"}
+        )
+        assert r.status_code == 200
+        post_id = self.event.latest_post_id
+        Post.objects.filter(pk=post_id).update(state="fanned_out")
+        assert self.event.make_private()[0]
+        r = self._call(
+            "post", f"/api/event/{uuid}/rsvp", self.member, {"answer": "maybe"}
+        )
+        assert r.status_code == 403
+        r = self._call("delete", f"/api/event/{uuid}/rsvp", self.member)
+        assert r.status_code == 200
+        assert r.json()["answer"] is None
 
     def test_create_with_rsvp_off(self):
         body = {

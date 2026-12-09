@@ -1357,6 +1357,7 @@ def discover_popular_posts(request):
         if viewer:
             Takahe.prefetch_interaction_flags(posts, viewer.pk)
         else:
+            Takahe.prefetch_rsvp(posts, None)
             # a quoted post gets the same checks as the post itself; the
             # template falls back to the quote link when it is dropped
             hidden_authors |= _hidden_from_guests(

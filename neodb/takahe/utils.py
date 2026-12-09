@@ -1171,7 +1171,10 @@ class Takahe:
         if answer is not None and answer not in Takahe.RSVP_ANSWERS:
             raise ValueError(f"Unknown answer {answer}")
         with transaction.atomic(using="takahe"):
-            post = Post.objects.select_for_update().filter(pk=post_pk).first()
+            # the post first, then the row, as the stator locks them
+            post = (
+                Post.objects.select_for_update(no_key=True).filter(pk=post_pk).first()
+            )
             if post is None:
                 return None
             row = (
@@ -1218,7 +1221,10 @@ class Takahe:
         if not post_pks:
             return summaries
         live = PostInteraction.objects.filter(
-            post_id__in=post_pks, type="rsvp", state__in=Takahe._LIVE_INTERACTION
+            post_id__in=post_pks,
+            type="rsvp",
+            state__in=Takahe._LIVE_INTERACTION,
+            identity__deleted__isnull=True,
         )
         counts = (
             live.filter(value__in=["going", "maybe"])
