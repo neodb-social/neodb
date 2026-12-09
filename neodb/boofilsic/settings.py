@@ -750,9 +750,8 @@ if SENTRY_DSN:
     import sentry_sdk
     from sentry_sdk.integrations.django import DjangoIntegration
     from sentry_sdk.integrations.logging import ignore_logger
-    from sentry_sdk.scrubber import DEFAULT_DENYLIST, EventScrubber
 
-    from common.sentry import SENTRY_EXTRA_DENYLIST, before_breadcrumb, before_send
+    from common.sentry import sentry_options
 
     ignore_logger("podcastparser")
     # A bad Host header is a client error, not a bug. The null handler in
@@ -770,17 +769,9 @@ if SENTRY_DSN:
             DjangoIntegration(),
         ],
         release=NEODB_VERSION,
-        send_default_pii=True,
-        event_scrubber=EventScrubber(
-            denylist=[*DEFAULT_DENYLIST, *SENTRY_EXTRA_DENYLIST],
-            recursive=True,
-            send_default_pii=True,
-        ),
-        before_send=before_send,
-        before_send_transaction=before_send,
-        before_breadcrumb=before_breadcrumb,
         traces_sample_rate=SENTRY_SAMPLE_RATE,
         _experiments={"enable_logs": True},
+        **sentry_options(),
     )
 
 SKIP_MIGRATIONS = env("SKIP_MIGRATIONS")
