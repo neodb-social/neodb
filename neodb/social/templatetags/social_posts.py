@@ -1,6 +1,8 @@
 import re
+from datetime import datetime
 
 from django import template
+from django.utils import timezone
 from django.utils.safestring import SafeString, mark_safe
 
 from takahe.models import Post
@@ -48,3 +50,13 @@ def note_content_parts(post: Post) -> tuple[SafeString, SafeString]:
     if not m:
         return mark_safe(html), mark_safe("")
     return mark_safe(html[: m.start()]), mark_safe(m.group(0))
+
+
+@register.filter
+def viewer_time(value: datetime | None) -> datetime | None:
+    """The time in the zone of the viewer, when its clock differs from the
+    offset the time is given in; else None."""
+    if not isinstance(value, datetime) or value.tzinfo is None:
+        return None
+    local = timezone.localtime(value)
+    return local if local.utcoffset() != value.utcoffset() else None

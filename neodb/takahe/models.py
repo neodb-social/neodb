@@ -6,9 +6,10 @@ import ssl
 import time
 from collections.abc import Iterable
 from datetime import date, timedelta
-from functools import cached_property, partial
+from functools import cached_property, lru_cache, partial
 from typing import TYPE_CHECKING, Any, ClassVar, Optional
 from urllib.parse import quote, urlparse
+from zoneinfo import ZoneInfo, available_timezones
 
 import httpx
 import urlman
@@ -150,6 +151,83 @@ def _event_status(obj: dict[str, Any]) -> str:
         if isinstance(value, str) and value.upper() in _ICAL_EVENT_STATUSES:
             return _ICAL_EVENT_STATUSES[value.upper()]
     return ""
+
+
+_EVENT_STATUS_LABELS = {
+    "EventTentative": _("Tentative"),
+    "EventCancelled": _("Cancelled"),
+    "EventMovedOnline": _("Moved online"),
+    "EventPostponed": _("Postponed"),
+    "EventRescheduled": _("Rescheduled"),
+}
+
+
+# not functools.cache: takahe.utils star-imports this module after its own cache
+_time_zone_names = lru_cache(maxsize=1)(available_timezones)
+
+
+def _event_zone(value: Any) -> ZoneInfo | None:
+    name = _as_first(value)
+    if not isinstance(name, str) or name not in _time_zone_names():
+        return None
+    return ZoneInfo(name)
+
+
+def _event_details(obj: dict[str, Any]) -> dict[str, Any]:
+    """Time, status and places of an AS Event, local or remote.
+
+    Times are shown in the zone of the event when it names one, else in the
+    offset of startTime. An all-day event (FEP-8a8e) has dates only, and an
+    end with displayEndTime false is not shown.
+    """
+    details: dict[str, Any] = {}
+    start = _as_datetime(obj.get("startTime"))
+    end = _as_datetime(obj.get("endTime"))
+    zone = _event_zone(obj.get("timezone"))
+    if start:
+        try:
+            start = start.astimezone(zone) if zone else start
+            # one offset label covers the whole range
+            end = end.astimezone(start.tzinfo) if end and end > start else None
+        except OverflowError:
+            end = None
+        details["start"] = start
+        details["zone_abbr"] = start.tzname() or ""
+        if obj.get("isAllDayEvent") is True:
+            details["all_day"] = True
+            details["start_date"] = start.date()
+            details["end_date"] = end.date() if end else start.date()
+        elif end and obj.get("displayEndTime") is not False:
+            details["end"] = end
+            details["end_same_day"] = end.date() == start.date()
+        details["over"] = (end or start) < timezone.now()
+    status = _event_status(obj)
+    if status in _EVENT_STATUS_LABELS:
+        details["status"] = status
+        details["status_label"] = _EVENT_STATUS_LABELS[status]
+    locations = obj.get("location")
+    if not isinstance(locations, list):
+        locations = [locations]
+    places = [p for p in locations if isinstance(p, dict)]
+    online = next((p for p in places if p.get("type") == "VirtualLocation"), None)
+    if online and _as_http_url(online.get("url")):
+        details["online_url"] = _as_http_url(online.get("url"))
+    places = [p for p in places if p.get("type") != "VirtualLocation"]
+    place = next((p for p in places if p.get("type") == "Place"), None)
+    place = place or (places[0] if places else None)
+    if place:
+        venue = _as_text(place.get("name"))
+        if _as_http_url(venue):
+            details.setdefault("online_url", venue)
+        elif venue:
+            details["venue"] = venue
+            url = _as_http_url(place.get("url")) or _as_http_url(place.get("id"))
+            if url and url.startswith(settings.SITE_INFO["site_url"] + "/"):
+                details["venue_url"] = url
+        address = _as_place_address(place.get("address"))
+        if address and address != venue:
+            details["address"] = address
+    return details
 
 
 class Snowflake:
@@ -1923,34 +2001,7 @@ class Post(models.Model):
             return None
         details: dict[str, Any] = {}
         if self.type == self.Types.event:
-            start = _as_datetime(obj.get("startTime"))
-            end = _as_datetime(obj.get("endTime"))
-            if start:
-                details["start"] = start
-                if end and end > start:
-                    # one offset label covers the whole range
-                    try:
-                        end = end.astimezone(start.tzinfo)
-                    except OverflowError:
-                        end = None
-                if end and end > start:
-                    details["end"] = end
-                    details["end_same_day"] = end.date() == start.date()
-            locations = obj.get("location")
-            if not isinstance(locations, list):
-                locations = [locations]
-            places = [p for p in locations if isinstance(p, dict)]
-            place = next((p for p in places if p.get("type") == "Place"), None)
-            place = place or (places[0] if places else None)
-            if place:
-                venue = _as_text(place.get("name"))
-                if _as_http_url(venue):
-                    details["online_url"] = venue
-                elif venue:
-                    details["venue"] = venue
-                address = _as_place_address(place.get("address"))
-                if address and address != venue:
-                    details["address"] = address
+            details.update(_event_details(obj))
         elif self.type == self.Types.video:
             duration = _as_duration(_as_first(obj.get("duration")))
             if duration:
@@ -1983,6 +2034,17 @@ class Post(models.Model):
                     details["community"] = f"{name}@{community_host}"
                     details["community_url"] = community_url
         return details or None
+
+    @property
+    def converted_text(self) -> str:
+        """The plain text of a converted object, such as the description of
+        an Event, without what the post content adds around it."""
+        if self.type not in self.CONVERTED_TYPES or not isinstance(
+            self.type_data, dict
+        ):
+            return ""
+        obj = self.type_data.get("object")
+        return _as_text(obj.get("content")) if isinstance(obj, dict) else ""
 
     @cached_property
     def local_community(self) -> "Identity | None":

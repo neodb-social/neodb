@@ -9,13 +9,14 @@ import logging
 import mimetypes
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from functools import cache
-from typing import Any
+from typing import TYPE_CHECKING, Any, Self
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo, available_timezones
 
 from django.core.exceptions import ValidationError
 from django.core.files.base import File
 from django.db import models
+from django.db.models.functions import Coalesce
 from django.urls import reverse
 from django.utils import timezone as dj_timezone
 from django.utils.formats import date_format, time_format
@@ -27,15 +28,25 @@ from catalog.models import Item, Place
 from catalog.models.utils import piece_cover_path
 from common.models.misc import MISSING_COVER
 from common.utils import get_default_cover_image_url, get_file_absolute_url
+from takahe.utils import Takahe
 from users.models import APIdentity
+
+if TYPE_CHECKING:
+    from django.contrib.auth.models import AnonymousUser
+
+    from users.models import User
 
 from .article import _normalize_tags
 from .attachment import link_attachments_to_piece
-from .common import Piece, VisibilityType
+from .common import Piece, VisibilityType, q_piece_visible_to_user
 from .renderers import cached_body_property, render_md, sanitize_md_images
 from .tag import Tag as TagModel
 
 logger = logging.getLogger(__name__)
+
+
+# events of members read for a place page, upcoming and past each
+PLACE_EVENTS_LIMIT = 200
 
 
 class EventStatus(models.TextChoices):
@@ -575,6 +586,30 @@ class Event(Piece):
         # Mastodon and Threads
         content = f"##obj##\n{self.when_and_where_text()}\n##obj_link_if_plain##"
         return {"content": content, "obj": self}
+
+    @classmethod
+    def visible_at(
+        cls,
+        place_ids: list[int],
+        now: datetime,
+        viewer: "User | AnonymousUser | None",
+        limit: int = PLACE_EVENTS_LIMIT,
+    ) -> list[Self]:
+        """Events at the places that ``viewer`` may see: those not over yet,
+        the soonest first, then those over, the latest first; ``limit`` of
+        each, in three queries and those of the visibility rule."""
+        visible = (
+            cls.objects.filter(place_id__in=place_ids)
+            .filter(q_piece_visible_to_user(viewer))  # pyrefly: ignore[bad-argument-type]
+            .annotate(ends=Coalesce("end_time", "start_time"))
+            .select_related("owner")
+        )
+        events = [
+            *visible.filter(ends__gt=now).order_by("start_time", "pk")[:limit],
+            *visible.filter(ends__lte=now).order_by("-start_time", "-pk")[:limit],
+        ]
+        Takahe.prefetch_takahe_identities([e.owner for e in events])
+        return events
 
     def to_indexable_doc(self) -> dict[str, Any]:
         items = [i for i in (self.place, self.related_item) if i is not None]

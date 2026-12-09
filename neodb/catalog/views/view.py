@@ -50,6 +50,7 @@ from journal.models import (
     Checkin,
     Collection,
     Comment,
+    Event,
     Mark,
     Note,
     Rating,
@@ -269,7 +270,12 @@ def retrieve(request, item_path, item_uuid):
             "shelf_actions": shelf_actions,
             "shelf_statuses": shelf_statuses,
             "place_events": (
-                PlaceEvents.for_place(item) if isinstance(item, Place) else None
+                PlaceEvents.for_place(
+                    item,
+                    member_events=partial(Event.visible_at, viewer=request.user),
+                )
+                if isinstance(item, Place)
+                else None
             ),
         },
     )

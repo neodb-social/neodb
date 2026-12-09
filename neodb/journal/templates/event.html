@@ -30,13 +30,7 @@
     <main class="container">
       <article class="event-detail">
         <header>
-          <h3>
-            {{ event.title }}
-            {% if event.status != "confirmed" %}<small class="event-status event-status-{{ event.status }}">{{ event.status_label }}</small>{% endif %}
-            {% if is_over and not event.is_cancelled %}
-              <small class="event-status">{% trans "Past" %}</small>
-            {% endif %}
-          </h3>
+          <h3>{{ event.title }}</h3>
           <div>
             <a href="{{ event.owner.url }}" class="nickname">
               <img class="avatar"
@@ -54,37 +48,23 @@
                src="{{ event.display_cover_image_url }}"
                alt="{{ event.title }}">
         {% endif %}
-        <p class="event-when">
-          <i class="fa-regular fa-calendar" title="{% trans "Time" %}"></i>
-          <time datetime="{{ event.start_time|date:'c' }}">{{ when }}</time>
-          {% if event_when %}
-            <br>
-            <small>{% blocktrans %}Local time of the event: {{ event_when }}{% endblocktrans %}</small>
-          {% endif %}
-        </p>
-        {% with place=event.shown_place %}
-          {% if place %}
-            <p class="event-where">
-              <i class="fa-solid fa-location-dot" title="{% trans "Location" %}"></i>
-              <a href="{{ place.url }}">{{ place.display_title }}</a>
-              {% if place.display_address %}<small>{{ place.display_address }}</small>{% endif %}
-            </p>
-          {% elif event.location_name or event.address %}
-            <p class="event-where">
-              <i class="fa-solid fa-location-dot" title="{% trans "Location" %}"></i>
-              {{ event.location_name }}
-              {% if event.address %}<small>{{ event.address }}</small>{% endif %}
-            </p>
-          {% endif %}
-        {% endwith %}
-        {% if event.online_url %}
-          <p class="event-where">
-            <i class="fa-solid fa-video" title="{% trans "Location" %}"></i>
-            <a href="{{ event.online_url }}"
-               target="_blank"
-               rel="nofollow noopener noreferrer">{% trans "Online" %}</a>
+        {% if event.latest_post %}
+          <div class="post">{% include "_converted_object_card.html" with post=event.latest_post %}</div>
+        {% else %}
+          <p>
+            <i class="fa-regular fa-calendar" title="{% trans "Time" %}"></i> {{ when }}
           </p>
         {% endif %}
+        <p>
+          <span class="action inline">
+            <a href="{% url 'journal:event_ics' event.uuid %}"
+               download><i class="fa-regular fa-calendar-plus"></i> {% trans "Add to calendar" %}</a>
+            {% if event.owner.local and event.owner.anonymous_viewable %}
+              <a href="{% url 'journal:user_events_ics' event.owner.username %}"
+                 title="{% trans 'Public events of the organizer, for a calendar app' %}"><i class="fa-regular fa-calendar"></i> {% trans "Calendar feed" %}</a>
+            {% endif %}
+          </span>
+        </p>
         {% if request.user.is_authenticated or event.owner.anonymous_viewable %}
           <div class="markdown-content">{{ event.html_content|safe }}</div>
         {% else %}

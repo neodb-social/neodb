@@ -87,6 +87,16 @@ urlpatterns = [
         event_retrieve,
         name="event_retrieve",
     ),
+    re_path(
+        r"^event/(?P<event_uuid>[A-Za-z0-9]{21,22})\.ics$",
+        event_ics,
+        name="event_ics",
+    ),
+    re_path(
+        r"^event/place/(?P<place_uuid>[A-Za-z0-9]{21,22})\.ics$",
+        place_events_ics,
+        name="place_events_ics",
+    ),
     path("article/compose", article_edit, name="article_compose"),
     path("article/edit/<str:article_uuid>", article_edit, name="article_edit"),
     path("article/delete/<str:piece_uuid>", piece_delete, name="article_delete"),
@@ -308,6 +318,11 @@ urlpatterns = [
     ),
     path("users/<str:username>/feed/reviews/", ReviewFeed(), name="review_feed"),
     path("users/<str:username>/feed/articles/", ArticleFeed(), name="article_feed"),
+    path(
+        "users/<str:user_name>/feed/events.ics",
+        user_events_ics,
+        name="user_events_ics",
+    ),
     path("wrapped/", wrapped_year, name="wrapped_current_year"),
     path("wrapped/<int:year>/", wrapped_year, name="wrapped"),
     path("wrapped/<int:year>/generate", wrapped_generate, name="wrapped_generate"),

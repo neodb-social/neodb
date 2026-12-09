@@ -7,6 +7,7 @@ from django.contrib.auth.models import AnonymousUser
 from django.template.loader import render_to_string
 from django.test import RequestFactory
 from django.utils import translation
+from django.utils.timezone import now as timezone_now
 
 from takahe.models import Post, PreviewCard
 from users.models import User
@@ -103,6 +104,8 @@ def test_gancio_event():
     tz = timezone(timedelta(hours=-5))
     assert details == {
         "start": datetime(2026, 11, 14, 16, 0, tzinfo=tz),
+        "zone_abbr": "UTC-05:00",
+        "over": details["start"] < timezone_now(),
         "venue": "St. Anne's Parish Hall",
         "address": "651 Dufferin Street",
     }
@@ -182,9 +185,10 @@ def test_event_empty_name_and_malformed_times():
     bad = dict(obj, location={"type": "Place", "name": "<a" * 1000, "address": "Hall"})
     assert _post(bad).converted_details == {"address": "Hall"}
     obj["startTime"] = ["2026-11-14T16:00:00Z"]
-    assert _post(obj).converted_details == {
-        "start": datetime(2026, 11, 14, 16, 0, tzinfo=UTC)
-    }
+    details = _post(obj).converted_details
+    assert details is not None
+    assert details["start"] == datetime(2026, 11, 14, 16, 0, tzinfo=UTC)
+    assert "venue" not in details and "end" not in details
 
 
 def test_naive_event_time_is_utc():

@@ -1,21 +1,26 @@
+from datetime import timedelta
 from typing import Any
 
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.http import HttpRequest, HttpResponse
+from django.db.models import QuerySet
+from django.db.models.functions import Coalesce
+from django.http import Http404, HttpRequest, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.translation import gettext as _
 from django.views.decorators.http import require_http_methods
 
 from catalog.models import Item, Place
+from catalog.models.place_events import area_venues
 from common.sentry import record_activity
 from common.utils import AuthedHttpRequest, get_uuid_or_404
-from users.models import User
+from users.models import APIdentity, User
 
 from ..forms import EventForm, post_language_initial
-from ..models import Event, zone_of
+from ..ical import ICAL_MEDIA_TYPE, calendar
+from ..models import Event, q_piece_visible_to_user, zone_of
 from .article import _parse_tags
 
 
@@ -152,16 +157,10 @@ def event_retrieve(request: HttpRequest, event_uuid: str) -> HttpResponse:
         raise PermissionDenied(_("Insufficient permission"))
     if request.method == "HEAD":
         return HttpResponse()
-    zone = timezone.get_current_timezone()
     return render(
         request,
         "event.html",
-        {
-            "event": event,
-            "when": event.when_text(zone),
-            "event_when": event.when_text() if event.shows_other_zone(zone) else "",
-            "is_over": event.is_over(),
-        },
+        {"event": event, "when": event.when_text(timezone.get_current_timezone())},
     )
 
 
@@ -174,3 +173,66 @@ def event_cancel(request: AuthedHttpRequest, event_uuid: str) -> HttpResponse:
     event.cancel()
     record_activity("event_cancel", "web")
     return redirect(event.url)
+
+
+# a feed lists the events that ended at most this long ago, and later ones
+FEED_PAST = timedelta(days=90)
+FEED_LIMIT = 200
+
+
+def _ics_response(text: str, filename: str) -> HttpResponse:
+    response = HttpResponse(text, content_type=ICAL_MEDIA_TYPE)
+    response["Content-Disposition"] = f'attachment; filename="{filename}"'
+    return response
+
+
+def _public_feed(events: QuerySet[Event]) -> list[Event]:
+    """Public events only, as an anonymous viewer sees them: a feed takes
+    no token."""
+    since = timezone.now() - FEED_PAST
+    return list(
+        events.filter(q_piece_visible_to_user(None))  # pyrefly: ignore[bad-argument-type]
+        .annotate(ends=Coalesce("end_time", "start_time"))
+        .filter(ends__gte=since)
+        .select_related("owner", "place")
+        .order_by("start_time", "pk")[:FEED_LIMIT]
+    )
+
+
+@require_http_methods(["GET", "HEAD"])
+def event_ics(request: HttpRequest, event_uuid: str) -> HttpResponse:
+    event = get_object_or_404(
+        Event.objects.select_related("owner", "place"),
+        uid=get_uuid_or_404(event_uuid),
+    )
+    viewer = request.user if isinstance(request.user, User) else None
+    if not event.is_visible_to(viewer):
+        raise PermissionDenied(_("Insufficient permission"))
+    return _ics_response(calendar([event]), f"event-{event.uuid}.ics")
+
+
+@require_http_methods(["GET", "HEAD"])
+def place_events_ics(request: HttpRequest, place_uuid: str) -> HttpResponse:
+    place = Item.get_by_url(place_uuid, resolve_merge=True)
+    if not isinstance(place, Place) or place.is_deleted:
+        raise Http404(_("Item not found"))
+    venues = area_venues(place)
+    events = _public_feed(Event.objects.filter(place_id__in=list(venues)))
+    return _ics_response(
+        calendar(events, place.display_title), f"place-{place.uuid}.ics"
+    )
+
+
+@require_http_methods(["GET", "HEAD"])
+def user_events_ics(request: HttpRequest, user_name: str) -> HttpResponse:
+    try:
+        owner = APIdentity.get_by_handle(user_name)
+    except APIdentity.DoesNotExist:
+        raise Http404(_("User not found"))
+    if not owner.local or not owner.anonymous_viewable:
+        raise Http404(_("User not found"))
+    events = _public_feed(Event.objects.filter(owner=owner))
+    return _ics_response(
+        calendar(events, owner.display_name or owner.username or ""),
+        f"events-{owner.username}.ics",
+    )

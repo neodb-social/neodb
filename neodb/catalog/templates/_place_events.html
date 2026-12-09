@@ -1,12 +1,16 @@
 <ul>
   {% for event in events %}
     <li>
-      <a href="{{ event.item.url }}">{{ event.item.display_title }}</a>
+      <a href="{{ event.url }}">{{ event.title }}</a>
       {% if event.kind %}<small>{{ event.kind }}</small>{% endif %}
       {% if event.period %}<small>{{ event.period }}</small>{% endif %}
       {% if event.venue %}
         <small><a href="{{ event.venue.url }}">{{ event.venue.display_title }}</a></small>
       {% endif %}
+      {% if event.organizer %}
+        <small><a href="{{ event.organizer.url }}">{{ event.organizer.display_name }}</a></small>
+      {% endif %}
+      {% if event.piece.is_cancelled %}<small>{{ event.piece.status_label }}</small>{% endif %}
     </li>
   {% endfor %}
 </ul>

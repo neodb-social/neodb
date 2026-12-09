@@ -1,5 +1,7 @@
-"""What is held at a place: its exhibitions and shows, grouped by date."""
+"""What is held at a place: its exhibitions and shows, and the events of
+members there, grouped by date."""
 
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
 from datetime import timezone as dt_timezone
@@ -47,21 +49,55 @@ def _date_text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+# reads the events of members at the places of the given ids that the viewer
+# may see, at a time; it lives in the journal app
+MemberEventsLoader = Callable[[list[int], datetime], Iterable[Any]]
+
+
 @dataclass
 class PlaceEvent:
-    item: Item
+    item: Item | None
     start: date | None
     end: date | None
     venue: Place | None
+    # the journal Event of a member, instead of an item
+    piece: Any = None
+
+    @property
+    def _item(self) -> Item:
+        assert self.item is not None
+        return self.item
+
+    @property
+    def url(self) -> str:
+        return self.piece.url if self.piece is not None else self._item.url
+
+    @property
+    def title(self) -> str:
+        if self.piece is not None:
+            return self.piece.title
+        return self._item.display_title
+
+    @property
+    def organizer(self) -> Any:
+        return self.piece.owner if self.piece is not None else None
+
+    @property
+    def start_ts(self) -> float:
+        return self.piece.start_time.timestamp() if self.piece is not None else 0
 
     @property
     def kind(self) -> str:
+        if self.piece is not None:
+            return str(_("event"))
         if isinstance(self.item, Exhibition):
             return self.item.display_kind
         return str(_("performance"))
 
     @property
     def period(self) -> str:
+        if self.piece is not None:
+            return self.piece.when_text(timezone.get_current_timezone())
         opening = _date_text(getattr(self.item, "opening_date", None))
         closing = _date_text(getattr(self.item, "closing_date", None))
         if opening and closing:
@@ -95,14 +131,21 @@ class PlaceEvents:
         return self.also_here_count > len(self.also_here)
 
     @classmethod
-    def for_place(cls, place: Place, now: datetime | None = None) -> "PlaceEvents":
+    def for_place(
+        cls,
+        place: Place,
+        now: datetime | None = None,
+        member_events: MemberEventsLoader | None = None,
+    ) -> "PlaceEvents":
         """The events at a place and at the places within it.
 
         Each level of places within costs one query and each event type one
-        more, so the count does not grow with the number of events.
+        more, so the count does not grow with the number of events. The
+        events of members come from ``member_events``, by their exact times.
         """
+        now = now or timezone.now()
         earliest, latest = today_bounds(now)
-        venues = _venues(place)
+        venues = area_venues(place)
         events = []
         for item in _read_events(list(venues)):
             # an event at the place itself does not repeat its name
@@ -122,10 +165,20 @@ class PlaceEvents:
                 r.on_now.append(e)
             else:
                 r.also_here.append(e)
-        r.on_now.sort(key=lambda e: (e.end, e.item.display_title))
-        r.upcoming.sort(key=lambda e: (e.start, e.item.display_title))
-        r.past.sort(key=lambda e: (e.end, e.start or e.end), reverse=True)
-        r.also_here.sort(key=lambda e: e.item.display_title)
+        for piece in member_events(list(venues), now) if member_events else []:
+            venue_id = piece.place_id
+            venue = venues.get(venue_id) if venue_id != place.pk else None
+            e = PlaceEvent(None, piece.first_date, piece.last_date, venue, piece)
+            if piece.is_over(now):
+                r.past.append(e)
+            elif piece.start_time > now:
+                r.upcoming.append(e)
+            else:
+                r.on_now.append(e)
+        r.on_now.sort(key=lambda e: (e.end, e.start_ts, e.title))
+        r.upcoming.sort(key=lambda e: (e.start, e.start_ts, e.title))
+        r.past.sort(key=lambda e: (e.end, e.start or e.end, e.start_ts), reverse=True)
+        r.also_here.sort(key=lambda e: e.title)
         r.past_count, r.past = len(r.past), r.past[:PAST_EVENTS_SHOWN]
         r.also_here_count = len(r.also_here)
         r.also_here = r.also_here[:UNDATED_EVENTS_SHOWN]
@@ -135,7 +188,7 @@ class PlaceEvents:
         return bool(self.on_now or self.upcoming or self.past or self.also_here)
 
 
-def _venues(place: Place) -> dict[int, Place]:
+def area_venues(place: Place) -> dict[int, Place]:
     """The place and the live places within it, a few levels down."""
     venues = {place.pk: place}
     level = [place.pk]

@@ -142,7 +142,7 @@ class TestPlaceEvents:
         events = PlaceEvents.for_place(venue, TODAY)
         assert events.past_count == PAST_EVENTS_SHOWN + 2
         assert len(events.past) == PAST_EVENTS_SHOWN
-        assert events.past[0].item.display_title == f"Old {PAST_EVENTS_SHOWN + 1:02d}"
+        assert events.past[0].title == f"Old {PAST_EVENTS_SHOWN + 1:02d}"
         html = _page(venue)
         assert f"Only the most recent {PAST_EVENTS_SHOWN} are shown." in html
 
@@ -161,7 +161,7 @@ class TestPlaceEvents:
             "At the venue",
             "In the room",
         ]
-        by_title = {e.item.display_title: e for e in events.also_here}
+        by_title = {e.title: e for e in events.also_here}
         assert by_title["At the city"].venue is None
         assert by_title["At the venue"].venue == venue
         events = PlaceEvents.for_place(country, TODAY)

@@ -76,13 +76,15 @@
   {{ block.super }}
 {% endblock %}
 {% block content %}
-  {% if request.user.is_authenticated %}
-    <p>
-      <span class="action inline">
+  <p>
+    <span class="action inline">
+      {% if request.user.is_authenticated %}
         <a href="{% url 'journal:event_compose' %}?place={{ item.uuid }}"><i class="fa-regular fa-calendar-plus"></i> {% trans "New event here" %}</a>
-      </span>
-    </p>
-  {% endif %}
+      {% endif %}
+      <a href="{% url 'journal:place_events_ics' item.uuid %}"
+         title="{% trans 'Public events here, for a calendar app' %}"><i class="fa-regular fa-calendar"></i> {% trans "Calendar feed" %}</a>
+    </span>
+  </p>
   {% if place_events.on_now %}
     <h5>{% trans "On now" %}</h5>
     {% include "_place_events.html" with events=place_events.on_now %}
