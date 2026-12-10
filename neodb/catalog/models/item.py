@@ -1035,6 +1035,7 @@ class Item(PolymorphicModel):
         unconditionally) should additionally call ``Item.prefetch_edition_works``.
         """
         from .performance import PerformanceProduction
+        from .place import Place
         from .podcast import PodcastEpisode
         from .tv import TVEpisode, TVSeason
 
@@ -1042,6 +1043,7 @@ class Item(PolymorphicModel):
         tvepisodes: list[TVEpisode] = []
         podcastepisodes: list[PodcastEpisode] = []
         performanceproductions: list[PerformanceProduction] = []
+        places: list[Place] = []
 
         for i in items:
             if isinstance(i, TVSeason):
@@ -1052,6 +1054,8 @@ class Item(PolymorphicModel):
                 podcastepisodes.append(i)
             elif isinstance(i, PerformanceProduction):
                 performanceproductions.append(i)
+            elif isinstance(i, Place):
+                places.append(i)
 
         if tvseasons:
             prefetch_related_objects(tvseasons, "show")
@@ -1061,6 +1065,9 @@ class Item(PolymorphicModel):
             prefetch_related_objects(podcastepisodes, "program")
         if performanceproductions:
             prefetch_related_objects(performanceproductions, "show")
+        if places:
+            # PlaceSchema reads the direct parent
+            prefetch_related_objects(places, "within")
 
     @staticmethod
     def prefetch_latest_episodes(items: "Iterable[Item]") -> None:

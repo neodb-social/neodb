@@ -322,6 +322,33 @@ _SHELF_LABELS = [
         "",
     ],
     [
+        ItemCategory.Place,
+        ShelfType.WISHLIST,
+        _("Places to go"),
+        _("want to go"),
+        _("wants to go to {item}"),
+        _("to go"),
+    ],
+    # a place has no progress, and is not dropped
+    [ItemCategory.Place, ShelfType.PROGRESS, "", "", "", ""],
+    [
+        ItemCategory.Place,
+        ShelfType.COMPLETE,
+        _("Places been to"),
+        _("been there"),
+        _("has been to {item}"),
+        _("been there"),
+    ],
+    [ItemCategory.Place, ShelfType.DROPPED, "", "", "", ""],
+    [
+        ItemCategory.Place,
+        _REVIEWED,
+        _("Places reviewed"),
+        _("review"),
+        _("wrote a review of {item}"),
+        "",
+    ],
+    [
         ItemCategory.People,
         ShelfType.PROGRESS,
         _("People following"),
@@ -331,6 +358,9 @@ _SHELF_LABELS = [
     ],
 ]
 # grammatically problematic, for translation only
+
+
+_REFUSE_DISABLED_SHELVES = frozenset({ItemCategory.Place})
 
 
 class ShelfMemberManager(PolymorphicManager):
@@ -404,6 +434,9 @@ class ShelfMember(ListMember):
         cls, owner: APIdentity, item: Item, obj: dict, post, crosspost=None
     ):
         if post.local:  # ignore local user updating their post via Mastodon API
+            return
+        if not ShelfManager.accepts_shelf(obj.get("status", ""), item.category):
+            logger.warning(f"ignored {obj.get('status')} status of {item} from {owner}")
             return
         p = cls.objects.filter(owner=owner, item=item).first()
         updated = obj.get("updated") or obj["published"]
@@ -903,7 +936,9 @@ class Shelf(List[ShelfMember]):
             existing_members = {m.item_id: m for m in shelf.members.all()}
             kept: set[int] = set()
             for pos, it in enumerate(resolved, start=1):
-                if it.pk in kept:
+                if it.pk in kept or not ShelfManager.accepts_shelf(
+                    shelf.shelf_type, getattr(it, "category", None)
+                ):
                     continue
                 kept.add(it.pk)
                 m = existing_members.get(it.pk)
@@ -1088,6 +1123,21 @@ class ShelfManager:
         ]
 
     @classmethod
+    def accepts_shelf(
+        cls, shelf_type: ShelfType | str, item_category: ItemCategory | None
+    ) -> bool:
+        """Whether a mark of the category may be put on the shelf.
+
+        A shelf with an empty label above is disabled for its category. Only
+        the categories in _REFUSE_DISABLED_SHELVES refuse it: Performance hides
+        its progress shelf but keeps accepting it, as shipped clients set it.
+        """
+        if item_category not in _REFUSE_DISABLED_SHELVES:
+            return True
+        st = str(shelf_type)
+        return any(n[2] for n in _SHELF_LABELS if n[0] == item_category and n[1] == st)
+
+    @classmethod
     def get_label(cls, shelf_type: ShelfType | str, item_category: ItemCategory) -> str:
         st = str(shelf_type)
         sts = [n[2] for n in _SHELF_LABELS if n[0] == item_category and n[1] == st]
@@ -1200,6 +1250,7 @@ class ShelfManager:
                         "game",
                         "podcast",
                         "performance",
+                        "place",
                     ]:
                         typ = "other"
                     if typ not in calendar_data[date]["items"]:

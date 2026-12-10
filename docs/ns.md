@@ -97,12 +97,16 @@ to as `tag` entries of these types, with `href`, `name` and `image`.
 | `PerformanceProduction`{#PerformanceProduction} | A production of a performance |
 | `People`{#People} | A person or an organization |
 
+A place item uses the ActivityStreams core type
+[`Place`](https://www.w3.org/TR/activitystreams-vocabulary/#dfn-place), not a
+term of this vocabulary, both as a `tag` entry and in its item document.
+
 ## Catalog item fields
 
 A catalog item URL serves JSON-LD for `application/activity+json` and for the
 ActivityStreams profile of `application/ld+json`. Its context sets `@vocab` to
 `https://neodb.net/ns#`, so each field of the item expands under this
 namespace. Only `id`, `type`, `url` and `name` keep their ActivityStreams
-meaning. The fields follow the item schema of the [NeoDB API](api.md), and this
+meaning, and so do `latitude` and `longitude`, which only a place has. The fields follow the item schema of the [NeoDB API](api.md), and this
 page does not list them. For example, the `actor` of a movie is a credit name,
 not an ActivityStreams actor.

@@ -56,6 +56,9 @@
       <a href="{% url 'catalog:create' 'Performance' %}?title={{ request.GET.q | default:'' | urlencode }}">{% trans "Add performance or theater pieces" %}</a>
     </li>
     <li>
+      <a href="{% url 'catalog:create' 'Place' %}?title={{ request.GET.q | default:'' | urlencode }}">{% trans "Add places" %}</a>
+    </li>
+    <li>
       <a href="{% url 'catalog:create' 'People' %}?title={{ request.GET.q | default:'' | urlencode }}">{% trans "Add a person or organization" %}</a>
     </li>
   </ul>

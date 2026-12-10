@@ -27,6 +27,7 @@ from catalog.models import (
     Movie,
     Performance,
     PerformanceProduction,
+    Place,
     Podcast,
     TVEpisode,
     TVSeason,
@@ -68,6 +69,7 @@ class FediverseInstance(AbstractSite):
         "podcast": Podcast,
         "performance": Performance,
         "performanceproduction": PerformanceProduction,
+        "place": Place,
     }
     request_header = {
         "User-Agent": settings.NEODB_USER_AGENT,

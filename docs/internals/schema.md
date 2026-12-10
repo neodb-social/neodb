@@ -6,7 +6,7 @@ Notation: `T?` is nullable, `T[]` is a list, and **deprecated** fields, struck t
 
 ## Common item fields
 
-Emitted for `Edition`, `Movie`, `TVShow`, `TVSeason`, `TVEpisode`, `Album`, `Game`, `Podcast`, `PodcastEpisode`, `Performance`, `PerformanceProduction`, and `Work`:
+Emitted for `Edition`, `Movie`, `TVShow`, `TVSeason`, `TVEpisode`, `Album`, `Game`, `Podcast`, `PodcastEpisode`, `Performance`, `PerformanceProduction`, `Place`, and `Work`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -15,7 +15,7 @@ Emitted for `Edition`, `Movie`, `TVShow`, `TVSeason`, `TVEpisode`, `Album`, `Gam
 | `uuid` | string | Base62 item UUID |
 | `url` | string | Relative web URL |
 | `api_url` | string | Relative API URL |
-| `category` | string | `book`, `movie`, `tv`, `music`, `game`, `podcast`, or `performance` |
+| `category` | string | `book`, `movie`, `tv`, `music`, `game`, `podcast`, `performance`, or `place` |
 | `parent_uuid` | string? | Parent Work, show, season, podcast, or performance UUID |
 | `title` | string | Locale-selected display title |
 | `description` | string | Locale-selected description |
@@ -234,6 +234,42 @@ Each type below includes the common fields unless stated otherwise.
 | `actor` | `CrewMember[]` |
 | `crew` | `CrewMember[]` |
 | `official_site` | string? |
+
+### Place (`category: place`)
+
+| Field | Type |
+| --- | --- |
+| `kind` | `country`, `region`, `city`, `district`, or `venue` |
+| `place_type` | string? (for a venue: `cinema`, `theater`, `museum`, `gallery`, `library`, `bookstore`, `music_venue`, `convention_center`, `cafe`, `restaurant`, `bar`, `park`, `landmark`, or `other`) |
+| `latitude` | number? |
+| `longitude` | number? |
+| `address` | `PlaceAddress?` |
+| `within` | `PlaceRef?` |
+| `official_site` | string? |
+| `opening_hours` | string? (OpenStreetMap `opening_hours` syntax) |
+
+#### PlaceAddress
+
+| Field | Type |
+| --- | --- |
+| `street` | string? |
+| `locality` | string? |
+| `region` | string? |
+| `postal_code` | string? |
+| `country` | string? (ISO 3166-1 alpha-2, upper case) |
+
+#### PlaceRef
+
+The place this one is in, for example the city of a venue.
+
+| Field | Type |
+| --- | --- |
+| `id` | string |
+| `uuid` | string |
+| `url` | string |
+| `api_url` | string |
+| `title` | string |
+| `kind` | string |
 
 ### People
 

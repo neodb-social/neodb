@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 
 import pytest
 
-from catalog.common import ParseError
+from catalog.common import ParseError, ResourceContent
 from catalog.common.downloaders import (
     BasicDownloader,
     DownloadError,
@@ -21,6 +21,9 @@ from catalog.models import (
     Movie,
     People,
     Performance,
+    Place,
+    PlaceKind,
+    PlaceType,
     Podcast,
     PodcastEpisode,
     TVEpisode,
@@ -159,6 +162,148 @@ def test_multiple_entity_types():
     assert_entity_type_mapping(
         "Q53236", [WikidataTypes.TV_PROGRAM, WikidataTypes.TV_SERIES], TVShow
     )
+
+
+def test_place_types():
+    assert_entity_type_mapping("Q142", WikidataTypes.COUNTRY, Place)
+    assert_entity_type_mapping("Q142", WikidataTypes.SOVEREIGN_STATE, Place)
+    assert_entity_type_mapping("Q60", WikidataTypes.CITY, Place)
+    assert_entity_type_mapping("Q19675", WikidataTypes.ART_MUSEUM, Place)
+    assert_entity_type_mapping("Q1809902", WikidataTypes.MOVIE_THEATER, Place)
+    assert_entity_type_mapping("Q193639", WikidataTypes.CONCERT_HALL, Place)
+    # a direct class of another model wins over a place class, in any order
+    for types in (
+        [WikidataTypes.BUSINESS_ENTERPRISE, WikidataTypes.LIBRARY],
+        [WikidataTypes.LIBRARY, WikidataTypes.BUSINESS_ENTERPRISE],
+        [WikidataTypes.THEATRE_BUILDING, WikidataTypes.THEATER_COMPANY],
+    ):
+        assert_entity_type_mapping("Q999981", types, People)
+
+
+def test_art_museum_and_publishing_house_stays_people():
+    # the Metropolitan Museum of Art, P31 as on Wikidata
+    met = [WikidataTypes.ART_MUSEUM, WikidataTypes.PUBLISHER, "Q11396960", "Q163740"]
+    assert_entity_type_mapping("Q160236", met, People)
+    assert_entity_type_mapping("Q160236", list(reversed(met)), People)
+
+
+def test_art_museum_alone_is_a_place():
+    site = site_for("Q999984")
+    museum = entity("Q999984", instance_of=[WikidataTypes.ART_MUSEUM])
+    with patch.object(site, "_fetch_entity_by_id", side_effect=AssertionError):
+        assert site._determine_entity_type(museum) == Place
+        data = ResourceContent(metadata={})
+        site._extract_place_metadata(museum, data)
+    assert data.metadata["kind"] == PlaceKind.VENUE
+    assert data.metadata["place_type"] == PlaceType.MUSEUM
+
+
+def test_subclass_of_a_place_class_is_not_a_place():
+    # Project Gutenberg is a digital library, a subclass of library
+    site = site_for("Q22673")
+    graph = {
+        "Q212805": v1_payload(
+            "Q212805", subclass_of=["Q7094076", WikidataTypes.LIBRARY]
+        ),
+        "Q7094076": v1_payload("Q7094076"),
+        WikidataTypes.LIBRARY: v1_payload(WikidataTypes.LIBRARY),
+    }
+    gutenberg = entity("Q22673", instance_of=["Q212805"])
+    with patch.object(site, "_fetch_entity_by_id", side_effect=graph.get):
+        with pytest.raises(ParseError):
+            site._determine_entity_type(gutenberg)
+    # nor through a metropolis, as Paris is typed
+    site = site_for("Q90")
+    graph = {"Q200250": v1_payload("Q200250", subclass_of=[WikidataTypes.CITY])}
+    paris = entity("Q90", instance_of=["Q200250"])
+    with patch.object(site, "_fetch_entity_by_id", side_effect=graph.get):
+        with pytest.raises(ParseError):
+            site._determine_entity_type(paris)
+
+
+def test_place_class_order_is_fixed():
+    site = site_for("Q999985")
+    for types in (
+        [WikidataTypes.CITY, WikidataTypes.MUSEUM],
+        [WikidataTypes.MUSEUM, WikidataTypes.CITY],
+    ):
+        assert site._determine_entity_type(entity("Q999985", instance_of=types)) == (
+            Place
+        )
+        assert site._place_class(types) == (PlaceKind.CITY, None)
+    assert site._place_class(["Q212805"]) is None
+
+
+def test_place_class_and_coordinates():
+    site = site_for("Q90")
+    paris = entity(
+        "Q90",
+        instance_of=[WikidataTypes.CITY],
+        statements={
+            "P625": [
+                v1_statement(
+                    {
+                        "latitude": 48.856666,
+                        "longitude": 2.352222,
+                        "precision": 0.0003,
+                        "globe": "http://www.wikidata.org/entity/Q2",
+                    }
+                )
+            ],
+            "P402": [v1_statement("7444")],
+            "P11693": [v1_statement("17807753")],
+        },
+    )
+    assert site._determine_entity_type(paris) == Place
+    assert site._extract_coordinates(paris) == (48.856666, 2.352222)
+    # a relation is preferred to the node of the same place
+    assert {
+        "id_type": IdType.OpenStreetMap,
+        "id_value": "relation/7444",
+    } in site._extract_external_ids(paris)
+    assert (
+        len(
+            [
+                r
+                for r in site._extract_external_ids(paris)
+                if r["id_type"] == IdType.OpenStreetMap
+            ]
+        )
+        == 1
+    )
+
+    crater = entity(
+        "Q999983",
+        instance_of=[WikidataTypes.MUSEUM],
+        statements={
+            "P625": [
+                v1_statement(
+                    {
+                        "latitude": 1.0,
+                        "longitude": 2.0,
+                        "globe": "http://www.wikidata.org/entity/Q111",
+                    }
+                )
+            ]
+        },
+    )
+    assert site._extract_coordinates(crater) is None
+
+
+def test_osm_qid_lookup_property():
+    requests: list[str] = []
+
+    def download(self):
+        requests.append(self.url)
+        raise DownloadError(self)
+
+    with patch.object(BasicDownloader, "download", download):
+        assert WikiData.lookup_qid_by_external_id(IdType.OpenStreetMap, "way/1") is None
+        assert (
+            WikiData.lookup_qid_by_external_id(IdType.OpenStreetMap, "area/1") is None
+        )
+    assert len(requests) == 1
+    assert "wdt%3AP10689+%221%22" in requests[0]
 
 
 # Group 3: Parent type lookup tests
@@ -690,6 +835,34 @@ def test_openlibrary_author_id_detection():
     assert OpenLibrary.guess_id_type("OL34184A") == IdType.OpenLibrary_Author
     assert OpenLibrary.guess_id_type("OL8694710W") == IdType.OpenLibrary_Work
     assert OpenLibrary.guess_id_type("OL7353617M") == IdType.OpenLibrary
+
+
+class TestWikiDataPlace:
+    @patch(
+        "catalog.sites.wikidata.WIKIDATA_PREFERRED_LANGS",
+        ["en", "fr", "zh"],
+    )
+    @use_local_response
+    def test_scrape_museum(self):
+        content = WikiData(url="https://www.wikidata.org/wiki/Q19675").scrape()
+        m = content.metadata
+        assert m["preferred_model"] == "Place"
+        assert m["title"] == "Louvre Museum"
+        assert {"lang": "fr", "text": "Musée du Louvre"} in m["localized_title"]
+        assert m["kind"] == "venue"
+        assert m["place_type"] == "museum"
+        assert m["latitude"] == pytest.approx(48.8611111)
+        assert m["longitude"] == pytest.approx(2.3358333)
+        assert m["official_site"] == "https://www.louvre.fr/"
+        assert content.lookup_ids[IdType.OpenStreetMap] == "relation/7515426"
+
+    @use_local_response
+    def test_scrape_cinema(self):
+        content = WikiData(url="https://www.wikidata.org/wiki/Q1809902").scrape()
+        m = content.metadata
+        assert m["preferred_model"] == "Place"
+        assert m["place_type"] == "cinema"
+        assert content.lookup_ids[IdType.OpenStreetMap] == "node/690982176"
 
 
 class TestWikiDataPerson:

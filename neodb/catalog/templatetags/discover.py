@@ -18,7 +18,8 @@ PRIMARY_CREDIT_ROLES: dict[ItemCategory, tuple[str, ...]] = {
     ItemCategory.Performance: ("playwright", "director", "composer"),
 }
 
-SQUARE_COVER_CATEGORIES = {ItemCategory.Music, ItemCategory.Podcast}
+# a place picture is usually a landscape photo, which crops better to a square
+SQUARE_COVER_CATEGORIES = {ItemCategory.Music, ItemCategory.Podcast, ItemCategory.Place}
 
 
 def primary_credit_entry(item: Item) -> ItemCredit | None:
@@ -57,5 +58,5 @@ def primary_credit(item: Item) -> str:
 
 @register.filter
 def cover_shape(item: Item) -> str:
-    """CSS class for the cover box: albums and podcasts are square, the rest 2:3."""
+    """CSS class for the cover box: albums, podcasts and places are square, the rest 2:3."""
     return "sq" if item.category in SQUARE_COVER_CATEGORIES else "tall"

@@ -1,0 +1,72 @@
+{% extends "item_base.html" %}
+{% load i18n %}
+{% load l10n %}
+{% block details %}
+  <div>
+    {% if item.display_kind %}
+      {% trans "type" %}: <span>{{ item.display_kind }}</span>
+    {% endif %}
+  </div>
+  {% with item.ancestors as ancestors %}
+    {% if ancestors %}
+      <div>
+        {% trans "within" %}:
+        {% for place in ancestors reversed %}
+          <a href="{{ place.url }}">{{ place.display_title }}</a>
+          {% if not forloop.last %}<span aria-hidden="true">›</span>{% endif %}
+        {% endfor %}
+      </div>
+    {% endif %}
+  {% endwith %}
+  <div>
+    {% if item.display_address %}
+      {% trans "address" %}: <span>{{ item.display_address }}</span>
+    {% endif %}
+  </div>
+  <div>
+    {% if item.opening_hours %}
+      {% trans "opening hours" %}: <span>{{ item.opening_hours }}</span>
+    {% endif %}
+  </div>
+  <div>
+    {% if item.official_site %}
+      {% trans "website" %}: <span>{{ item.official_site|urlizetrunc:24 }}</span>
+    {% endif %}
+  </div>
+  <div>
+    {% if item.geo_uri %}
+      <a href="{{ item.geo_uri }}"
+         title="{{ item.latitude|unlocalize }}, {{ item.longitude|unlocalize }}"><i class="fa-solid fa-location-dot"></i> {% trans "Open in maps" %}</a>
+    {% endif %}
+    {% if item.osm_url %}
+      <a href="{{ item.osm_url }}" target="_blank" rel="noopener"><i class="fa-solid fa-map"></i> OpenStreetMap</a>
+    {% endif %}
+  </div>
+  {% if item.has_osm_data %}
+    <div>
+      <small>© <a href="https://www.openstreetmap.org/copyright"
+                  target="_blank"
+                  rel="noopener">OpenStreetMap contributors</a></small>
+    </div>
+  {% endif %}
+{% endblock %}
+{% block content %}
+  {% with item.contained_place_list as places %}
+    {% if places %}
+      <h5>{% trans "Places here" %}</h5>
+      <ul>
+        {% for place in places %}
+          <li>
+            <a href="{{ place.url }}">{{ place.display_title }}</a>
+            {% if place.display_kind %}<small>{{ place.display_kind }}</small>{% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+      {% if item.contained_place_count > places|length %}
+        <p>
+          <small>{% blocktranslate with shown=places|length count counter=item.contained_place_count %}{{ shown }} of {{ counter }} place shown.{% plural %}{{ shown }} of {{ counter }} places shown.{% endblocktranslate %}</small>
+        </p>
+      {% endif %}
+    {% endif %}
+  {% endwith %}
+{% endblock %}

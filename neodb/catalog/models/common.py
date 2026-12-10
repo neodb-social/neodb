@@ -63,6 +63,7 @@ class SiteName(models.TextChoices):
     MangaUpdates = "mangaupdates", _("MangaUpdates")
     TVDB = "tvdb", _("TheTVDB")
     BnF = "bnf", _("BnF")
+    OpenStreetMap = "osm", _("OpenStreetMap")
 
 
 class IdType(models.TextChoices):  # values must be in lowercase
@@ -150,6 +151,8 @@ class IdType(models.TextChoices):  # values must be in lowercase
     TVDB_Episode = "tvdb_episode", _("TheTVDB Episode")
     TVDB_Movie = "tvdb_movie", _("TheTVDB Movie")
     TVDB_Person = "tvdb_person", _("TheTVDB Person")
+    # "node/123", "way/123" or "relation/123", the path of the OSM element
+    OpenStreetMap = "osm", _("OpenStreetMap")
 
 
 IdealIdTypes = [
@@ -184,6 +187,7 @@ class ItemType(models.TextChoices):
     Performance = "performance", _("Performance")
     PerformanceProduction = "production", _("Production")
     Exhibition = "exhibition", _("Exhibition")
+    Place = "place", _("Place")
     Collection = "collection", _("Collection")
     # Person = "person", _("Person")
     # Organization = "organization", _("Organization")
@@ -200,6 +204,7 @@ class ItemCategory(models.TextChoices):
     Performance = "performance", _("Performance")
     # FanFic = "fanfic", _("FanFic")
     # Exhibition = "exhibition", _("Exhibition")
+    Place = "place", _("Place")
     People = "people", _("Person / Organization")
     Collection = "collection", _("Collection")
 
@@ -212,6 +217,7 @@ class AvailableItemCategory(models.TextChoices):
     Game = "game", _("Game")
     Podcast = "podcast", _("Podcast")
     Performance = "performance", _("Performance")
+    Place = "place", _("Place")
 
 
 class LocalizedLabelSchema(Schema):
