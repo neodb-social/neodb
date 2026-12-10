@@ -11,8 +11,8 @@ Tiers, fetched in this order:
   needs no query
 - venues: museums, theatres, cinemas, concert halls, libraries, bookshops and
   convention centres with coordinates and a minimum number of sitelinks, the
-  most linked first, from one query, or one query a class if that one runs
-  out of time
+  most linked first, from one query a class, as one query of all of them
+  runs out of time
 
 Each entity goes through the Wikidata site as a URL a member pastes does, so
 its item, names, cover, coordinates and the join with an OpenStreetMap place
@@ -24,8 +24,16 @@ subclasses, and leave out the other models.
 
 An entity whose Wikidata resource is already linked to an item is skipped
 without a request, so a run can be repeated, and picks up where a failed or
-stopped one ended. Nothing links a place to the city or country it is in:
-neither site fills Place.within.
+stopped one ended.
+
+A place with no "within" is put in the first of these that is a place in the
+catalog already, of a broader kind (country, region, city, district, venue,
+broadest first): the city the curated list names, then its direct P131
+(located in) values, then its P17 (country). The claims come from the
+entity this run fetched; nothing is fetched to link, and a place that was
+present already gets only the city of the curated list, as its stored
+metadata holds no claims. A "within" set already is never changed. The order
+of the tiers puts the broader places in first.
 
 Politeness, after the User-Agent policy
 (https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_User-Agent_Policy),
@@ -61,6 +69,7 @@ from typing import Any, NamedTuple, TypeVar
 import httpx
 from auditlog.context import set_actor
 from django.conf import settings
+from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.core.management.base import CommandParser
 
@@ -72,6 +81,7 @@ from catalog.common.downloaders import (
     get_mock_mode,
 )
 from catalog.models import ExternalResource, IdType, Item, Place, PlaceKind
+from catalog.models.place import place_from_ref
 from catalog.sites.wikidata import WikiData, WikidataTypes
 from common.management.base import CommandError, SiteCommand
 from common.models.misc import is_missing_cover
@@ -131,64 +141,77 @@ CURATED_CITIES: list[tuple[str, str]] = [
     ("Sydney", "Q3130"),
 ]
 
-CURATED_VENUES: list[tuple[str, str]] = [
+_CITY = dict(CURATED_CITIES)
+
+# The third value is the city of the venue when that city is in the list, so a
+# run puts the venue in it. Each was checked on Wikidata: the venue's P131
+# chain reaches the city, or, for the London venues (whose chain ends in
+# Greater London), the Sydney Opera House and COEX, its location, borough,
+# description and coordinates place it there.
+CURATED_VENUES: list[tuple[str, str, str | None]] = [
     # museums
-    ("Louvre Museum", "Q19675"),
-    ("Museum of Modern Art", "Q188740"),
-    ("Tate Modern", "Q193375"),
-    ("Museo del Prado", "Q160112"),
-    ("Uffizi Gallery", "Q51252"),
-    ("Rijksmuseum", "Q190804"),
-    ("The Palace Museum", "Q2047427"),
-    ("National Palace Museum", "Q540668"),
-    ("Tokyo National Museum", "Q653433"),
-    ("M+", "Q10851500"),
-    ("São Paulo Museum of Art", "Q82941"),
-    ("National Museum of Anthropology", "Q524249"),
-    ("Egyptian Museum", "Q201219"),
-    ("Zeitz Museum of Contemporary Art Africa", "Q28003638"),
+    ("Louvre Museum", "Q19675", _CITY["Paris"]),
+    ("Museum of Modern Art", "Q188740", _CITY["New York City"]),
+    ("Tate Modern", "Q193375", _CITY["London"]),
+    ("Museo del Prado", "Q160112", None),
+    ("Uffizi Gallery", "Q51252", None),
+    ("Rijksmuseum", "Q190804", None),
+    ("The Palace Museum", "Q2047427", _CITY["Beijing"]),
+    ("National Palace Museum", "Q540668", _CITY["Taipei"]),
+    ("Tokyo National Museum", "Q653433", _CITY["Tokyo"]),
+    ("M+", "Q10851500", None),
+    ("São Paulo Museum of Art", "Q82941", _CITY["São Paulo"]),
+    ("National Museum of Anthropology", "Q524249", _CITY["Mexico City"]),
+    ("Egyptian Museum", "Q201219", _CITY["Cairo"]),
+    ("Zeitz Museum of Contemporary Art Africa", "Q28003638", None),
     # theatres and opera houses
-    ("Sydney Opera House", "Q45178"),
-    ("Palais Garnier", "Q187840"),
-    ("La Scala", "Q5471"),
-    ("Royal Opera House", "Q55018"),
-    ("Vienna State Opera", "Q209937"),
-    ("Teatro Colón", "Q827401"),
-    ("Shakespeare's Globe", "Q7725501"),
-    ("La MaMa Experimental Theatre Club", "Q118287657"),
-    ("National Centre for the Performing Arts", "Q860188"),
-    ("Esplanade Theatres on the Bay", "Q559113"),
-    ("Sejong Center", "Q496974"),
+    ("Sydney Opera House", "Q45178", _CITY["Sydney"]),
+    ("Palais Garnier", "Q187840", _CITY["Paris"]),
+    ("La Scala", "Q5471", None),
+    ("Royal Opera House", "Q55018", _CITY["London"]),
+    ("Vienna State Opera", "Q209937", None),
+    ("Teatro Colón", "Q827401", None),
+    ("Shakespeare's Globe", "Q7725501", _CITY["London"]),
+    ("La MaMa Experimental Theatre Club", "Q118287657", _CITY["New York City"]),
+    ("National Centre for the Performing Arts", "Q860188", _CITY["Beijing"]),
+    ("Esplanade Theatres on the Bay", "Q559113", None),
+    ("Sejong Center", "Q496974", _CITY["Seoul"]),
     # concert halls
-    ("Royal Albert Hall", "Q193639"),
-    ("Walt Disney Concert Hall", "Q474326"),
-    ("Elbphilharmonie", "Q673223"),
-    ("Musikverein", "Q686720"),
-    ("Suntory Hall", "Q948552"),
-    ("Sala São Paulo", "Q3243994"),
+    ("Royal Albert Hall", "Q193639", _CITY["London"]),
+    ("Walt Disney Concert Hall", "Q474326", None),
+    ("Elbphilharmonie", "Q673223", None),
+    ("Musikverein", "Q686720", None),
+    ("Suntory Hall", "Q948552", _CITY["Tokyo"]),
+    ("Sala São Paulo", "Q3243994", _CITY["São Paulo"]),
     # cinemas
-    ("Le Grand Rex", "Q1809902"),
-    ("Grauman's Chinese Theatre", "Q1122565"),
-    ("Castro Theatre", "Q2941518"),
-    ("Raj Mandir Cinema", "Q7285323"),
-    ("BFI Southbank", "Q683076"),
+    ("Le Grand Rex", "Q1809902", _CITY["Paris"]),
+    ("Grauman's Chinese Theatre", "Q1122565", None),
+    ("Castro Theatre", "Q2941518", None),
+    ("Raj Mandir Cinema", "Q7285323", None),
+    ("BFI Southbank", "Q683076", _CITY["London"]),
     # libraries
-    ("Library of Congress", "Q131454"),
-    ("British Library", "Q23308"),
-    ("National Library of China", "Q732353"),
-    ("Bibliotheca Alexandrina", "Q501851"),
-    ("Tianjin Binhai Library", "Q47088811"),
-    ("Vasconcelos Library", "Q6294156"),
+    ("Library of Congress", "Q131454", None),
+    ("British Library", "Q23308", _CITY["London"]),
+    ("National Library of China", "Q732353", _CITY["Beijing"]),
+    ("Bibliotheca Alexandrina", "Q501851", None),
+    ("Tianjin Binhai Library", "Q47088811", None),
+    ("Vasconcelos Library", "Q6294156", _CITY["Mexico City"]),
     # bookshops
-    ("Libreria Acqua Alta", "Q139964350"),
+    ("Libreria Acqua Alta", "Q139964350", None),
     # convention centres
-    ("Jacob K. Javits Convention Center", "Q564793"),
-    ("Tokyo Big Sight", "Q1359125"),
-    ("ExCeL London", "Q826480"),
-    ("COEX Convention & Exhibition Center", "Q485389"),
+    ("Jacob K. Javits Convention Center", "Q564793", _CITY["New York City"]),
+    ("Tokyo Big Sight", "Q1359125", _CITY["Tokyo"]),
+    ("ExCeL London", "Q826480", _CITY["London"]),
+    ("COEX Convention & Exhibition Center", "Q485389", _CITY["Seoul"]),
 ]
 
-CURATED: list[tuple[str, str]] = CURATED_CITIES + CURATED_VENUES
+CURATED: list[tuple[str, str]] = CURATED_CITIES + [
+    (name, qid) for name, qid, _city in CURATED_VENUES
+]
+# QID of a curated place: QID of the curated place it is in
+CURATED_WITHIN: dict[str, str] = {
+    qid: city for _name, qid, city in CURATED_VENUES if city
+}
 
 _QID_URI = re.compile(r"^https?://www\.wikidata\.org/entity/(Q[1-9]\d*)$")
 
@@ -198,6 +221,8 @@ class SeedEntry(NamedTuple):
     label: str
     # population or sitelinks, by which the query ranks it
     rank: float = 0
+    # QID of the place it is in, as the curated list names it
+    within: str | None = None
 
 
 class SparqlError(Exception):
@@ -274,12 +299,11 @@ def venue_classes() -> list[str]:
     return _classes_of(PlaceKind.VENUE)
 
 
-def venues_query(classes: list[str], min_sitelinks: int, limit: int) -> str:
+def venues_query(class_id: str, min_sitelinks: int, limit: int) -> str:
     limit = max(1, min(limit, HARD_CAPS["venues"]))
-    # an entity of two of the classes is one row
+    # an entity with two coordinates is one row
     return f"""SELECT DISTINCT ?item ?label ?rank WHERE {{
-  VALUES ?class {{ {_values(classes)} }}
-  ?item wdt:P31 ?class ;
+  ?item wdt:P31 wd:{class_id} ;
         wdt:P625 [] ;
         wikibase:sitelinks ?rank .
   FILTER(?rank >= {max(0, min_sitelinks)}){_common_filters(PlaceKind.VENUE)}
@@ -409,6 +433,65 @@ def present_entities(qids: Iterable[str]) -> dict[str, Present]:
     return found
 
 
+_QID = re.compile(r"Q[1-9]\d*")
+# the broadest kind first
+_KIND_ORDER: dict[str | None, int] = {kind.value: n for n, kind in enumerate(PlaceKind)}
+
+
+class _SeedSite(WikiData):
+    """The Wikidata site, keeping the claims of the entity it scrapes, so
+    that the run reads where the place is without another request."""
+
+    statements: dict[str, list] | None = None
+
+    def _fetch_entity_by_id(self, entity_id: str) -> dict:
+        data = super()._fetch_entity_by_id(entity_id)
+        if entity_id == self.id_value and isinstance(data, dict):
+            self.statements = self._normalize_entity(data)["statements"]
+        return data
+
+    def located_in(self) -> list[str]:
+        """QIDs of the direct P131 values, then of the P17 values."""
+        statements = self.statements or {}
+        return [
+            q
+            for prop in ("P131", "P17")
+            for q in statements.get(prop, [])
+            if isinstance(q, str) and _QID.fullmatch(q)
+        ]
+
+
+def _broader(parent: Place, place: Place) -> bool:
+    parent_rank = _KIND_ORDER.get(parent.kind)
+    rank = _KIND_ORDER.get(place.kind)
+    return parent_rank is not None and rank is not None and parent_rank < rank
+
+
+def put_within(place: Place, candidates: Iterable[str]) -> Place | None:
+    """Put a place with no "within" in the first candidate QID that is a
+    place in the catalog of a broader kind; that place, or None. Nothing is
+    fetched, and a "within" set already is kept."""
+    if place.within_id is not None:
+        return None
+    for qid in dict.fromkeys(candidates):
+        parent = place_from_ref(
+            {"external_resources": [{"url": WikiData.id_to_url(qid)}]}
+        )
+        if parent is None or parent.pk == place.pk or not _broader(parent, place):
+            continue
+        place.within = parent
+        try:
+            # the check the edit form makes, a cycle included
+            place.clean()
+        except ValidationError:
+            place.within = None
+            continue
+        # only the link: a crawl job may be merging into the place right now
+        place.save(update_fields=["within"])
+        return parent
+    return None
+
+
 def _headers() -> dict[str, str]:
     """The headers of the downloader, with a User-Agent that names the site."""
     return {**BasicDownloader.headers, "User-Agent": settings.NEODB_USER_AGENT}
@@ -460,6 +543,8 @@ class Tally:
     # in a tier before this one in the same run: fetched, listed or failed
     earlier: int = 0
     covers_added: int = 0
+    # put in the place they are in
+    linked: int = 0
     failed: list[str] = field(default_factory=list)
     no_cover: list[str] = field(default_factory=list)
     error: str = ""
@@ -602,28 +687,22 @@ class Command(QueueWaitMixin, SiteCommand):
         self, tier: str, limit: int | None, options: dict[str, Any], tally: Tally
     ) -> list[SeedEntry]:
         if tier == "curated":
-            entries = [SeedEntry(qid, name) for name, qid in CURATED]
+            entries = [
+                SeedEntry(qid, name, 0, CURATED_WITHIN.get(qid))
+                for name, qid in CURATED
+            ]
             return entries[:limit] if limit else entries
         cap = min(limit or DEFAULT_LIMITS[tier], HARD_CAPS[tier])
         if tier == "countries":
             return self._query(countries_query(cap), cap)
         if tier == "cities":
             return self._query(cities_query(options["city_population"], cap), cap)
-        classes = venue_classes()
         sitelinks = options["venue_sitelinks"]
-        try:
-            return self._query(venues_query(classes, sitelinks, cap), cap)
-        except SparqlError as e:
-            if not e.timed_out:
-                raise
-        self.stdout.write(
-            self.style.WARNING("  the query ran out of time; one query a class")
-        )
         by_qid: dict[str, SeedEntry] = {}
         failed: list[str] = []
-        for class_id in classes:
+        for class_id in venue_classes():
             try:
-                entries = self._query(venues_query([class_id], sitelinks, cap), cap)
+                entries = self._query(venues_query(class_id, sitelinks, cap), cap)
             except SparqlError as e:
                 if e.refused:
                     raise
@@ -689,6 +768,13 @@ class Command(QueueWaitMixin, SiteCommand):
                 if known.missing_cover and known.cover_image_url:
                     # a picture an earlier run could not download
                     self._add_cover(entry, tally)
+                if entry.within and not self.dry_run:
+                    # the stored metadata holds no claims, so only the list
+                    place = place_from_ref(
+                        {"external_resources": [{"url": WikiData.id_to_url(qid)}]}
+                    )
+                    if place is not None:
+                        self._link(place, [entry.within], tally)
                 continue
             self.seen.add(qid)
             if self.dry_run:
@@ -699,10 +785,20 @@ class Command(QueueWaitMixin, SiteCommand):
             if result is None:
                 continue
             tally.fetched += 1
-            title, no_cover = result
-            self.stdout.write(f"  {title}")
+            place, located_in, no_cover = result
+            self.stdout.write(f"  {place.display_title}")
             if no_cover:
                 tally.no_cover.append(f"{qid} {entry.label}: {no_cover}")
+            candidates = [entry.within] if entry.within else []
+            self._link(place, candidates + located_in, tally)
+
+    def _link(self, place: Place, candidates: list[str], tally: Tally) -> None:
+        parent = put_within(place, candidates)
+        if parent is not None:
+            tally.linked += 1
+            self.stdout.write(
+                f"  {place.display_title} is now in {parent.display_title}"
+            )
 
     def _add_cover(self, entry: SeedEntry, tally: Tally) -> None:
         self.seen.add(entry.qid)
@@ -762,10 +858,11 @@ class Command(QueueWaitMixin, SiteCommand):
                 self.interval = min(self.interval * 2, MAX_ENTITY_INTERVAL)
         raise AssertionError("unreachable")
 
-    def _fetch(self, qid: str) -> tuple[str, str]:
-        """Fetch one entity as a place, with its picture; its title, and why
-        it has no cover when it has none. Raises when it fails."""
-        site = WikiData(id_value=qid)
+    def _fetch(self, qid: str) -> tuple[Place, list[str], str]:
+        """Fetch one entity as a place, with its picture; the place, the
+        QIDs it is located in, and why it has no cover when it has none.
+        Raises when it fails."""
+        site = _SeedSite(id_value=qid)
         site.request_headers = _headers()
         content = self._paced(site.scrape)
         model = content.metadata.get("preferred_model")
@@ -803,7 +900,7 @@ class Command(QueueWaitMixin, SiteCommand):
             no_cover = "the picture could not be downloaded; a run again adds it"
         else:
             no_cover = "Wikidata has no picture"
-        return item.display_title, no_cover
+        return item, site.located_in(), no_cover
 
     def _download_cover(self, qid: str) -> bool | None:
         """Download the picture of a fetched place that has no cover; None
@@ -839,6 +936,8 @@ class Command(QueueWaitMixin, SiteCommand):
                 line += f", {tally.earlier} in an earlier tier"
             if tally.covers_added:
                 line += f", {tally.covers_added} covers added"
+            if tally.linked:
+                line += f", {tally.linked} put in the place they are in"
             if tally.no_cover:
                 line += f", {len(tally.no_cover)} without a cover"
             if tally.error:

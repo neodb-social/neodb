@@ -28,6 +28,7 @@ from catalog.management.commands.seed_places import (
     CURATED,
     CURATED_CITIES,
     CURATED_VENUES,
+    CURATED_WITHIN,
     HARD_CAPS,
     SeedEntry,
     SparqlError,
@@ -35,6 +36,7 @@ from catalog.management.commands.seed_places import (
     countries_query,
     download_picture,
     parse_bindings,
+    put_within,
     run_query,
     venue_classes,
     venues_query,
@@ -53,7 +55,7 @@ class TestCuratedList:
     def test_shape(self):
         assert len(CURATED_CITIES) == 16
         assert len(CURATED_VENUES) == 47
-        assert CURATED == CURATED_CITIES + CURATED_VENUES
+        assert CURATED == CURATED_CITIES + [(n, q) for n, q, _c in CURATED_VENUES]
         for name, qid in CURATED:
             assert name.strip() == name and name, qid
             assert re.fullmatch(r"Q[1-9]\d*", qid), name
@@ -64,8 +66,18 @@ class TestCuratedList:
         names = [name for name, _qid in CURATED]
         assert len(names) == len(set(names))
 
+    def test_venues_name_a_curated_city(self):
+        cities = {qid for _name, qid in CURATED_CITIES}
+        assert len(CURATED_WITHIN) == 28
+        assert set(CURATED_WITHIN.values()) <= cities
+        assert set(CURATED_WITHIN) <= {qid for _name, qid, _city in CURATED_VENUES}
+        assert CURATED_WITHIN[MOMA] == CURATED_WITHIN[LA_MAMA] == "Q60"
+        assert CURATED_WITHIN["Q19675"] == "Q90"
+        # in Madrid, which is not in the list
+        assert "Q160112" not in CURATED_WITHIN
+
     def test_feature_venues_are_in(self):
-        qids = {qid for _name, qid in CURATED_VENUES}
+        qids = {qid for _name, qid, _city in CURATED_VENUES}
         assert {MOMA, LA_MAMA, JAVITS} <= qids
 
     def test_urls_resolve_to_wikidata(self):
@@ -110,6 +122,12 @@ def _excluded(query: str) -> list[str]:
     return m[1].split()
 
 
+def _venue_class(query: str) -> str:
+    m = re.search(r"\?item wdt:P31 wd:(Q\d+) ;", query)
+    assert m is not None
+    return m[1]
+
+
 def _selected(query: str) -> list[str]:
     m = re.search(r"VALUES \?class \{([^}]*)\}", query)
     assert m is not None
@@ -149,11 +167,10 @@ class TestQueries:
         assert WikidataTypes.CONVENTION_CENTER in classes
         assert WikidataTypes.CITY not in classes
         assert WikidataTypes.SOVEREIGN_STATE not in classes
-        q = venues_query(classes, 40, 500)
+        q = venues_query(WikidataTypes.MUSEUM, 40, 500)
         assert q.startswith("SELECT DISTINCT ?item ?label ?rank")
-        assert _selected(q) == [f"wd:{c}" for c in classes]
-        q = venues_query([WikidataTypes.MUSEUM], 40, 500)
-        assert _selected(q) == [f"wd:{WikidataTypes.MUSEUM}"]
+        assert _venue_class(q) == WikidataTypes.MUSEUM
+        assert "VALUES ?class" not in q
         assert "wdt:P625 []" in q
         assert "FILTER(?rank >= 40)" in q
         excluded = _excluded(q)
@@ -170,12 +187,12 @@ class TestQueries:
     def test_limits_are_capped(self):
         assert countries_query(10_000).endswith(f"LIMIT {HARD_CAPS['countries']}")
         assert cities_query(1, 10_000).endswith(f"LIMIT {HARD_CAPS['cities']}")
-        assert venues_query([WikidataTypes.MUSEUM], 0, 10_000).endswith(
+        assert venues_query(WikidataTypes.MUSEUM, 0, 10_000).endswith(
             f"LIMIT {HARD_CAPS['venues']}"
         )
         assert countries_query(0).endswith("LIMIT 1")
         assert "?population >= 0)" in cities_query(-5, 1)
-        assert "?rank >= 0)" in venues_query([WikidataTypes.MUSEUM], -5, 1)
+        assert "?rank >= 0)" in venues_query(WikidataTypes.MUSEUM, -5, 1)
 
 
 class TestParse:
@@ -421,8 +438,9 @@ def clock(monkeypatch) -> list[float]:
 
 @pytest.fixture
 def curated(monkeypatch):
-    def set_list(*entries: tuple[str, str]) -> None:
+    def set_list(*entries: tuple[str, str], within: dict | None = None) -> None:
         monkeypatch.setattr(seed_places, "CURATED", list(entries))
+        monkeypatch.setattr(seed_places, "CURATED_WITHIN", within or {})
 
     return set_list
 
@@ -457,8 +475,15 @@ def _run(*args: str) -> str:
     return out.getvalue()
 
 
-def _place_with_qid(qid: str, title: str, metadata: dict | None = None) -> Place:
-    place = Place.objects.create(localized_title=[{"lang": "en", "text": title}])
+def _place_with_qid(
+    qid: str,
+    title: str,
+    metadata: dict | None = None,
+    kind: str = PlaceKind.VENUE,
+) -> Place:
+    place = Place.objects.create(
+        localized_title=[{"lang": "en", "text": title}], kind=kind
+    )
     ExternalResource.objects.create(
         item=place,
         id_type=IdType.WikiData,
@@ -541,7 +566,7 @@ class TestSeedCommand:
         ) in out
 
     def test_a_failed_entity_is_not_asked_again_in_a_later_tier(
-        self, monkeypatch, fake_queue, requests_made, no_sleep, curated
+        self, monkeypatch, fake_queue, requests_made, no_sleep, clock, curated
     ):
         asked = _failing(monkeypatch, "Q1")
         curated(("Broken", "Q1"))
@@ -820,7 +845,7 @@ class TestSeedCommand:
         assert caps == [2000]
         caps.clear()
         _run("--tier", "venues", "--limit", "7", "--dry-run")
-        assert caps == [7]
+        assert caps == [7] * len(venue_classes())
         curated(("A", "Q1"), ("B", "Q2"), ("C", "Q3"))
         out = _run("--limit", "2", "--dry-run")
         assert "curated: 2 would fetch" in out
@@ -836,9 +861,7 @@ class TestSeedCommand:
         _run("--tier", "countries", "--tier", "cities", "--dry-run")
         assert no_sleep == [seed_places.QUERY_INTERVAL]
 
-    def test_venues_split_by_class_on_timeout(
-        self, monkeypatch, fake_queue, no_sleep, clock
-    ):
+    def test_venues_one_query_a_class(self, monkeypatch, fake_queue, no_sleep, clock):
         answers = {
             WikidataTypes.MUSEUM: [SeedEntry("Q1", "a", 50), SeedEntry("Q2", "b", 45)],
             WikidataTypes.ART_MUSEUM: [
@@ -846,26 +869,23 @@ class TestSeedCommand:
                 SeedEntry("Q3", "c", 90),
             ],
         }
-        queries: list[list[str]] = []
+        queries: list[str] = []
 
         def fake_query(query: str, cap: int) -> list[SeedEntry]:
-            classes = [c[3:] for c in _selected(query)]
-            queries.append(classes)
-            if len(classes) > 1:
-                raise SparqlError("the query ran out of time on the server", True)
-            if classes[0] == WikidataTypes.LIBRARY:
+            class_id = _venue_class(query)
+            queries.append(class_id)
+            if class_id == WikidataTypes.LIBRARY:
                 raise SparqlError("HTTP 502")
-            return answers.get(classes[0], [])
+            return answers.get(class_id, [])
 
         monkeypatch.setattr(seed_places, "run_query", fake_query)
         out = _run("--tier", "venues", "--limit", "2", "--dry-run")
-        assert queries == [venue_classes()] + [[c] for c in venue_classes()]
-        assert "one query a class" in out
+        assert queries == venue_classes()
         # merged, each once, the most linked first
         listed = re.findall(r"would fetch (Q\d+)", out)
         assert listed == ["Q3", "Q1"]
         # a minute between two queries
-        assert no_sleep == [seed_places.QUERY_INTERVAL] * len(venue_classes())
+        assert no_sleep == [seed_places.QUERY_INTERVAL] * (len(venue_classes()) - 1)
         # a class whose query fails is left out, and asked again next run
         assert f"query of class {WikidataTypes.LIBRARY} failed: HTTP 502" in out
         assert (
@@ -873,31 +893,204 @@ class TestSeedCommand:
             f"query failed for class {WikidataTypes.LIBRARY}"
         ) in out
 
-    def test_venues_do_not_split_on_other_errors(
-        self, monkeypatch, fake_queue, no_sleep, clock
-    ):
-        queries = _answer(monkeypatch, SparqlError("HTTP 500"))
-        out = _run("--tier", "venues", "--dry-run")
-        assert len(queries) == 1
-        assert "query failed: HTTP 500" in out
-
-    def test_venues_stop_splitting_when_refused(
-        self, monkeypatch, fake_queue, no_sleep, clock
-    ):
+    def test_venues_stop_when_refused(self, monkeypatch, fake_queue, no_sleep, clock):
         queries = _answer(
             monkeypatch,
-            SparqlError("the query ran out of time on the server", True),
+            [SeedEntry("Q1", "a", 50)],
             SparqlError("the service refused the request (HTTP 403)", refused=True),
         )
         out = _run("--tier", "venues", "--dry-run")
+        # no class is asked after the refusal
         assert len(queries) == 2
         assert "query failed: the service refused the request (HTTP 403)" in out
+        assert "would fetch Q" not in out
 
     def test_bad_options(self):
         with pytest.raises(CommandError):
             _run("--limit", "0")
         with pytest.raises(CommandError):
             _run("--city-population", "-1")
+
+
+REX = "Q1809902"
+# Le Grand Rex in the local response: P131 2nd arrondissement, P17 France
+SECOND_ARRONDISSEMENT = "Q209549"
+FRANCE = "Q142"
+PARIS = "Q90"
+
+
+def _within(qid: str) -> Place | None:
+    place = ExternalResource.objects.get(id_type=IdType.WikiData, id_value=qid).item
+    assert isinstance(place, Place)
+    place.refresh_from_db()
+    return place.within
+
+
+@pytest.mark.django_db(databases="__all__")
+class TestWithin:
+    """A place is put in the first place it names that the catalog has."""
+
+    def test_curated_city_first(self, fake_queue, requests_made, no_sleep, curated):
+        paris = _place_with_qid(PARIS, "Paris", kind=PlaceKind.CITY)
+        _place_with_qid(FRANCE, "France", kind=PlaceKind.COUNTRY)
+        _place_with_qid(SECOND_ARRONDISSEMENT, "2e", kind=PlaceKind.DISTRICT)
+        curated(("Le Grand Rex", REX), within={REX: PARIS})
+        out = _run()
+        assert _within(REX) == paris
+        assert "Le Grand Rex is now in Paris" in out
+        assert "1 put in the place they are in" in out
+        # nothing is fetched to link
+        assert _entity_requests(requests_made) == [REX]
+
+    def test_located_in_before_country(
+        self, fake_queue, requests_made, no_sleep, curated
+    ):
+        _place_with_qid(FRANCE, "France", kind=PlaceKind.COUNTRY)
+        district = _place_with_qid(SECOND_ARRONDISSEMENT, "2e", kind=PlaceKind.DISTRICT)
+        curated(("Le Grand Rex", REX))
+        _run()
+        assert _within(REX) == district
+
+    def test_country_last(self, fake_queue, requests_made, no_sleep, curated):
+        france = _place_with_qid(FRANCE, "France", kind=PlaceKind.COUNTRY)
+        curated(("Le Grand Rex", REX), within={REX: PARIS})
+        _run()
+        assert _within(REX) == france
+        assert _entity_requests(requests_made) == [REX]
+
+    def test_no_candidate_in_the_catalog(
+        self, fake_queue, requests_made, no_sleep, curated
+    ):
+        curated(("Le Grand Rex", REX), within={REX: PARIS})
+        out = _run()
+        assert _within(REX) is None
+        assert "put in the place" not in out
+        assert _entity_requests(requests_made) == [REX]
+
+    def test_a_place_of_a_kind_not_broader_is_skipped(
+        self, fake_queue, requests_made, no_sleep, curated
+    ):
+        france = _place_with_qid(FRANCE, "France", kind=PlaceKind.COUNTRY)
+        # a venue cannot hold a venue
+        _place_with_qid(SECOND_ARRONDISSEMENT, "odd venue")
+        curated(("Le Grand Rex", REX))
+        _run()
+        assert _within(REX) == france
+
+    def test_present_place_gets_its_curated_city_without_a_request(
+        self, fake_queue, requests_made, no_sleep, curated
+    ):
+        paris = _place_with_qid(PARIS, "Paris", kind=PlaceKind.CITY)
+        louvre = _place_with_qid("Q19675", "Louvre")
+        _place_with_qid(FRANCE, "France", kind=PlaceKind.COUNTRY)
+        rex = _place_with_qid(REX, "Le Grand Rex")
+        curated(
+            ("Paris", PARIS),
+            ("Louvre", "Q19675"),
+            ("Le Grand Rex", REX),
+            within={"Q19675": PARIS},
+        )
+        out = _run()
+        assert requests_made == []
+        louvre.refresh_from_db()
+        assert louvre.within == paris
+        # its stored metadata holds no claims, and the list names no city
+        rex.refresh_from_db()
+        assert rex.within is None
+        paris.refresh_from_db()
+        assert paris.within is None
+        assert "curated: 0 fetched, 3 already present, 0 failed, 1 put in" in out
+
+    def test_dry_run_links_nothing(self, fake_queue, requests_made, no_sleep, curated):
+        _place_with_qid(PARIS, "Paris", kind=PlaceKind.CITY)
+        louvre = _place_with_qid("Q19675", "Louvre")
+        curated(("Louvre", "Q19675"), within={"Q19675": PARIS})
+        _run("--dry-run")
+        louvre.refresh_from_db()
+        assert louvre.within is None
+
+    def test_within_set_already_is_kept(
+        self, fake_queue, requests_made, no_sleep, curated
+    ):
+        paris = _place_with_qid(PARIS, "Paris", kind=PlaceKind.CITY)
+        elsewhere = Place.objects.create(
+            localized_title=[{"lang": "en", "text": "Elsewhere"}], kind="city"
+        )
+        louvre = _place_with_qid("Q19675", "Louvre")
+        louvre.within = elsewhere
+        louvre.save()
+        # the place of Le Grand Rex from OpenStreetMap, put in a city by hand
+        site = SiteManager.get_site_by_url(
+            "https://www.openstreetmap.org/node/690982176"
+        )
+        assert site is not None
+        resource = site.get_resource_ready()
+        assert resource is not None
+        rex = resource.item
+        assert isinstance(rex, Place)
+        rex.within = elsewhere
+        rex.save()
+        curated(
+            ("Louvre", "Q19675"),
+            ("Le Grand Rex", REX),
+            within={"Q19675": PARIS, REX: PARIS},
+        )
+        out = _run()
+        assert "curated: 1 fetched, 1 already present" in out
+        louvre.refresh_from_db()
+        rex.refresh_from_db()
+        assert louvre.within == elsewhere
+        assert rex.within == elsewhere
+        assert paris.contained_places_qs().count() == 0
+
+
+@pytest.mark.django_db(databases="__all__")
+class TestPutWithin:
+    def test_never_in_itself(self):
+        france = _place_with_qid(FRANCE, "France", kind=PlaceKind.COUNTRY)
+        assert put_within(france, [FRANCE]) is None
+        france.refresh_from_db()
+        assert france.within is None
+
+    def test_never_a_cycle(self):
+        # a city put by hand inside a venue that is to go in that city
+        venue = _place_with_qid("Q19675", "Louvre")
+        city = _place_with_qid(PARIS, "Paris", kind=PlaceKind.CITY)
+        city.within = venue
+        city.save()
+        france = _place_with_qid(FRANCE, "France", kind=PlaceKind.COUNTRY)
+        assert put_within(venue, [PARIS, FRANCE]) == france
+        venue.refresh_from_db()
+        assert venue.within == france
+
+    def test_follows_a_merge(self):
+        paris = _place_with_qid(PARIS, "Paris", kind=PlaceKind.CITY)
+        old = _place_with_qid("Q999999", "Paris again", kind=PlaceKind.CITY)
+        old.merged_to_item = paris
+        old.save()
+        venue = Place.objects.create(localized_title=[{"lang": "en", "text": "V"}])
+        assert put_within(venue, ["Q999999"]) == paris
+
+    def test_openstreetmap_place_with_the_qid(self, mock_mode):
+        site = SiteManager.get_site_by_url(
+            "https://www.openstreetmap.org/node/690982176"
+        )
+        assert site is not None
+        resource = site.get_resource_ready()
+        assert resource is not None
+        area = resource.item
+        assert isinstance(area, Place)
+        # it holds the QID only as a lookup id; made an area to take a venue
+        assert not ExternalResource.objects.filter(id_type=IdType.WikiData).exists()
+        area.kind = PlaceKind.DISTRICT
+        area.save()
+        venue = Place.objects.create(localized_title=[{"lang": "en", "text": "V"}])
+        assert put_within(venue, [REX]) == area
+        area.kind = PlaceKind.VENUE
+        area.save()
+        other = Place.objects.create(localized_title=[{"lang": "en", "text": "W"}])
+        # a venue is not taken as the place a venue is in
+        assert put_within(other, [REX]) is None
 
 
 @pytest.mark.django_db(databases="__all__")

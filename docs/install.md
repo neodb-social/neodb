@@ -119,7 +119,7 @@ This fetches the `curated` tier, a fixed list of 63 world cities and cultural ve
 | `curated` | the fixed list | 63 | about 2 minutes |
 | `countries` | all sovereign states | about 200 | about 7 minutes |
 | `cities` | cities with at least `--city-population` people (default 1000000), the largest first | at most `--limit` (default 300, at most 2000) | about 10 minutes for 300 |
-| `venues` | museums, theatres, opera houses, concert halls, cinemas, libraries, bookshops and convention centres with coordinates and at least `--venue-sitelinks` Wikipedia and other Wikimedia pages (default 40), the most linked first | about 170 with the default 40, at most `--limit` (default 500, at most 5000) | about 6 minutes for 170, and up to 20 minutes more of queries (see below) |
+| `venues` | museums, theatres, opera houses, concert halls, cinemas, libraries, bookshops and convention centres with coordinates and at least `--venue-sitelinks` Wikipedia and other Wikimedia pages (default 40), the most linked first | about 170 with the default 40, at most `--limit` (default 500, at most 5000) | about 6 minutes for 170, and about 11 minutes of queries, one for each of the 11 classes of venue |
 
 The times assume about 30 places a minute: the command fetches each place and its picture one request a second. For example, `neodb-manage seed_places --tier countries --tier cities --tier venues --wait` fetches the other three tiers. The tiers run in the order countries, cities, curated, venues, whatever the order of the options. `--dry-run` lists what would be fetched and fetches nothing; the `countries`, `cities` and `venues` tiers still send their queries to the Wikidata Query Service to know the list.
 
@@ -130,13 +130,21 @@ The command is safe to run again. A place that is in the catalog already is skip
 The command is polite to Wikidata, as its [User-Agent policy](https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_User-Agent_Policy), [robot policy](https://wikitech.wikimedia.org/wiki/Robot_policy) and [Query Service limits](https://www.mediawiki.org/wiki/Wikidata_Query_Service/User_Manual#Query_limits) ask:
 
 - Every request names your instance in its User-Agent, `NeoDB/<version> (+<your site URL>)`, so Wikimedia knows whom to contact.
-- It sends one query at a time to the Query Service, a minute after the previous one ended, and gives up on a query after 60 seconds. If the one query of the `venues` tier runs out of time, it asks again one class of venue at a time: 11 more queries, so up to 20 minutes more.
+- It sends one query at a time to the Query Service, a minute after the previous one ended, and gives up on a query after 60 seconds. The `venues` tier asks one class of venue at a time, as one query of all of them runs out of time.
 - If the Query Service refuses a query (HTTP 429, 403 or 503) and asks for a pause of at most two minutes, the command waits and asks once more. Otherwise it sends no more queries in that run and tells you to wait and run it again; the `curated` tier needs no query and still runs.
 - It sends one request at a time to Wikidata and Wikimedia Commons, for a place or its picture, at most one a second. If Wikidata answers that there are too many requests, the command waits a minute and halves its pace; if Wikidata refuses again, the command stops, and you can run it again later.
 
 Places are fetched as when a member pastes a Wikidata link, so each gets its names in the site languages, its picture, its coordinates and its website. A place that Wikidata links to OpenStreetMap also gets its address and opening hours from Nominatim, in the background, one lookup a second for the whole site. `--wait` holds until those lookups are done, for at most `--wait-timeout` seconds (default 1800). The `venues` tier with a high `--limit` makes thousands of these lookups; if you expect that, consider your own Nominatim (see `NEODB_NOMINATIM_URL` in [Configuration](configuration.md)).
 
-A place from Wikidata and the same place from OpenStreetMap become one place in the catalog, whichever comes first. Places are not put inside their city or country: an editor can set "within" on the place page.
+A place from Wikidata and the same place from OpenStreetMap become one place in the catalog, whichever comes first.
+
+The command also puts a place in the place it is in, its "within", when it can do so without another request. It takes the first of these that is in the catalog already as a place of a broader kind (country, region, city, district, venue, broadest first):
+
+1. for a venue of the curated list, its city, when that city is in the list too (28 of the 47 venues);
+2. the places that Wikidata says it is located in (P131);
+3. its country on Wikidata (P17).
+
+The tiers run broadest first, so the countries and cities are in the catalog before the venues in them. A place that was in the catalog already gets only its city from the curated list, as no claims of Wikidata are kept. A "within" that is set already is never changed, and nothing is fetched to link a place. A place whose city is not in the catalog goes into its country, if that is in the catalog, or is left without one; an editor can set "within" on the place page.
 
 All other places arrive on demand, when members search for them.
 
