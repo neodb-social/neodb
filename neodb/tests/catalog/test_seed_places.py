@@ -6,6 +6,7 @@ from typing import Any
 
 import httpx
 import pytest
+import requests
 from auditlog.context import set_actor
 from auditlog.models import LogEntry
 from django.conf import settings
@@ -29,7 +30,10 @@ from catalog.management.commands.seed_places import (
     CURATED_CITIES,
     CURATED_VENUES,
     CURATED_WITHIN,
+    ENTITY_ACCEPT,
     HARD_CAPS,
+    LOCATED_IN,
+    PICTURE_ACCEPT,
     SeedEntry,
     SparqlError,
     cities_query,
@@ -49,6 +53,21 @@ from users.models import User
 MOMA = "Q188740"
 LA_MAMA = "Q118287657"
 JAVITS = "Q564793"
+
+
+@pytest.fixture(autouse=True)
+def _no_real_queue(fake_queue):
+    """Every test: a job queued here would go to the redis of the dev
+    cluster, where its worker runs it against the dev database."""
+    return fake_queue
+
+
+def _bulk_headers(accept: str) -> dict[str, str]:
+    return {
+        "User-Agent": settings.NEODB_USER_AGENT,
+        "Accept": accept,
+        "Accept-Encoding": "gzip, deflate",
+    }
 
 
 class TestCuratedList:
@@ -362,40 +381,54 @@ class TestDownloadPicture:
             return SimpleNamespace(content=outcome)
 
         monkeypatch.setattr(seed_places._PictureDownloader, "download", download)
+        # no name is looked up
+        monkeypatch.setattr(seed_places, "is_valid_url", lambda url: True)
         return headers
 
     def test_ok(self, monkeypatch):
         headers = self._patch(monkeypatch, b"bytes")
-        page = "https://www.wikidata.org/wiki/Q1"
-        assert download_picture(self.URL, page) == (b"bytes", "png")
-        assert headers[0]["User-Agent"] == settings.NEODB_USER_AGENT
-        assert headers[0]["Referer"] == page
+        assert download_picture(self.URL) == (b"bytes", "png")
+        # only these: no browser headers, no Referer
+        assert headers == [_bulk_headers(PICTURE_ACCEPT)]
 
-    def test_too_many_requests_raises(self, monkeypatch):
-        self._patch(monkeypatch, RESPONSE_QUOTA_EXCEEDED)
+    def test_refusal_raises(self, monkeypatch):
+        headers = self._patch(monkeypatch, RESPONSE_QUOTA_EXCEEDED)
         with pytest.raises(DownloadError):
-            download_picture(self.URL, "")
+            download_picture(self.URL)
+        assert len(headers) == 1
 
     @pytest.mark.parametrize("code", [RESPONSE_INVALID_CONTENT, RESPONSE_NETWORK_ERROR])
     def test_other_failure_is_none(self, monkeypatch, code):
-        self._patch(monkeypatch, code)
-        assert download_picture(self.URL, "") is None
+        headers = self._patch(monkeypatch, code)
+        assert download_picture(self.URL) is None
+        assert len(headers) == 1
 
-    def test_a_429_is_told_apart(self):
-        downloader = seed_places._PictureDownloader(self.URL, "")
-        assert (
-            downloader.validate_response(SimpleNamespace(status_code=429))
-            == RESPONSE_QUOTA_EXCEEDED
-        )
-        assert (
-            downloader.validate_response(SimpleNamespace(status_code=404))
-            == RESPONSE_INVALID_CONTENT
-        )
+    @pytest.mark.parametrize("status", [403, 429, 503])
+    def test_refusals_are_told_apart(self, status):
+        response = requests.Response()
+        response.status_code = status
+        # an error response is falsy, which the image downloader tests
+        assert not response
+        downloader = seed_places._PictureDownloader(self.URL)
+        assert downloader.validate_response(response) == RESPONSE_QUOTA_EXCEEDED
+
+    @pytest.mark.parametrize("status", [404, 500])
+    def test_other_statuses_are_no_refusal(self, status):
+        response = requests.Response()
+        response.status_code = status
+        downloader = seed_places._PictureDownloader(self.URL)
+        assert downloader.validate_response(response) != RESPONSE_QUOTA_EXCEEDED
 
     def test_private_address_is_not_asked(self, monkeypatch):
-        headers = self._patch(monkeypatch, b"bytes")
-        assert download_picture("http://127.0.0.1/x.png", "") is None
-        assert headers == []
+        asked: list[str] = []
+        monkeypatch.setattr(
+            seed_places._PictureDownloader,
+            "download",
+            lambda self: asked.append(self.url),
+        )
+        # the real check, which needs no name lookup for an address
+        assert download_picture("http://127.0.0.1/x.png") is None
+        assert asked == []
 
 
 @pytest.fixture
@@ -408,14 +441,14 @@ def mock_mode() -> Iterator[None]:
 
 
 @pytest.fixture
-def requests_made(monkeypatch, mock_mode) -> list[tuple[str, str]]:
-    """Each request the downloaders send, with its User-Agent; in mock mode,
-    so none leaves the test."""
-    made: list[tuple[str, str]] = []
+def requests_made(monkeypatch, mock_mode) -> list[tuple[str, dict]]:
+    """Each request the downloaders send, with its headers; in mock mode, so
+    none leaves the test."""
+    made: list[tuple[str, dict]] = []
     original = BasicDownloader._download
 
     def record(self, url):
-        made.append((url, self.headers.get("User-Agent", "")))
+        made.append((url, dict(self.headers)))
         return original(self, url)
 
     monkeypatch.setattr(BasicDownloader, "_download", record)
@@ -502,13 +535,17 @@ def _crawl_jobs(queue: Any) -> list[tuple]:
     ]
 
 
-def _entity_requests(made: list[tuple[str, str]]) -> list[str]:
-    prefix = "https://www.wikidata.org/w/rest.php/wikibase/v1/entities/items/"
-    return [url.removeprefix(prefix) for url, _ua in made if url.startswith(prefix)]
+ENTITY_URL = "https://www.wikidata.org/w/rest.php/wikibase/v1/entities/items/"
 
 
-def _picture_requests(made: list[tuple[str, str]]) -> list[str]:
-    return [url for url, _ua in made if "Special:FilePath" in url]
+def _entity_requests(made: list[tuple[str, dict]]) -> list[str]:
+    return [
+        url.removeprefix(ENTITY_URL) for url, _h in made if url.startswith(ENTITY_URL)
+    ]
+
+
+def _picture_requests(made: list[tuple[str, dict]]) -> list[str]:
+    return [url for url, _h in made if "Special:FilePath" in url]
 
 
 def _failing(monkeypatch, *qids: str, code: int = RESPONSE_NETWORK_ERROR) -> list[str]:
@@ -609,7 +646,11 @@ class TestSeedCommand:
         # every request names the site
         assert _entity_requests(requests_made) == ["Q1809902"]
         assert len(_picture_requests(requests_made)) == 1
-        assert {ua for _url, ua in requests_made} == {settings.NEODB_USER_AGENT}
+        for url, headers in requests_made:
+            accept = PICTURE_ACCEPT if "Special:FilePath" in url else ENTITY_ACCEPT
+            assert headers == _bulk_headers(accept), url
+        # the place keeps where it is, for a later run to link it
+        assert resource.metadata[LOCATED_IN] == ["Q209549", "Q142"]
         # the OpenStreetMap element of the place is fetched on the crawl queue
         assert _crawl_jobs(fake_queue) == [(resource.pk,)]
         requests_made.clear()
@@ -647,7 +688,7 @@ class TestSeedCommand:
         assert place is not None and not place.has_cover()
         pictures: list[str] = []
 
-        def picture(url: str, page_url: str) -> tuple[bytes, str]:
+        def picture(url: str) -> tuple[bytes, str]:
             pictures.append(url)
             return _png(), "png"
 
@@ -711,6 +752,117 @@ class TestSeedCommand:
         assert len(requests_made) == 4
         assert no_sleep == [1.0, 1.0, 1.0]
 
+    def test_entity_with_no_place_class_takes_one_request(
+        self, monkeypatch, fake_queue, requests_made, no_sleep, curated
+    ):
+        asked: list[str] = []
+
+        def fake(self, entity_id):
+            asked.append(entity_id)
+            return {
+                "id": entity_id,
+                "type": "item",
+                "labels": {"en": "Something"},
+                "descriptions": {},
+                "statements": {
+                    "P31": [
+                        {"rank": "normal", "value": {"type": "value", "content": "Q9"}}
+                    ]
+                },
+            }
+
+        monkeypatch.setattr(WikiData, "_fetch_entity_by_id", fake)
+        curated(("Something", "Q5000"))
+        out = _run()
+        # the class Q9 is not fetched to walk up from it
+        assert asked == ["Q5000"]
+        assert "Q5000 Something: not a place: no direct class" in out
+        assert not ExternalResource.objects.filter(id_value="Q5000").exists()
+
+    def test_picture_refusal_slows_down(
+        self, monkeypatch, fake_queue, requests_made, no_sleep, clock, curated
+    ):
+        refusals = [403]
+
+        def picture(url: str) -> tuple[bytes, str] | None:
+            if refusals:
+                downloader = BasicDownloader(url)
+                downloader.response_type = RESPONSE_QUOTA_EXCEEDED
+                refusals.pop()
+                raise DownloadError(downloader)
+            return _png(), "png"
+
+        monkeypatch.setattr(seed_places, "download_picture", picture)
+        curated(("Le Grand Rex", "Q1809902"))
+        out = _run()
+        assert "Wikimedia refused a request; waiting 60s" in out
+        assert seed_places.RATE_LIMITED_WAIT in no_sleep
+        assert "curated: 1 fetched, 0 already present, 0 failed" in out
+        place = ExternalResource.objects.get(id_value="Q1809902").item
+        assert place is not None and place.has_cover()
+
+    def test_pictures_stop_after_failures_in_a_row(
+        self, monkeypatch, fake_queue, requests_made, no_sleep, curated
+    ):
+        monkeypatch.setattr(seed_places, "MAX_PICTURE_FAILURES_IN_A_ROW", 1)
+        curated(("Le Grand Rex", "Q1809902"), ("Louvre", "Q19675"))
+        # the picture of Le Grand Rex is not among the local responses
+        out = _run()
+        assert "curated: 2 fetched, 0 already present, 0 failed" in out
+        assert "1 pictures in a row failed; no more pictures in this run" in out
+        # the Louvre is fetched, but its picture is not asked
+        assert len(_picture_requests(requests_made)) == 1
+        assert "Q19675 Louvre: pictures were skipped in this run" in out
+        assert "Pictures were skipped after 1 failed in a row" in out
+
+    def test_cover_repair_saves_only_the_cover(
+        self, monkeypatch, fake_queue, requests_made, no_sleep, curated
+    ):
+        place = _place_with_qid(
+            "Q19675", "Louvre", {"cover_image_url": "https://example.org/l.png"}
+        )
+
+        def picture(url: str) -> tuple[bytes, str]:
+            # an editor saves the place while the picture downloads
+            row = Place.objects.get(pk=place.pk)
+            row.localized_title = [{"lang": "en", "text": "Louvre (edited)"}]
+            row.save()
+            return _png(), "png"
+
+        monkeypatch.setattr(seed_places, "download_picture", picture)
+        curated(("Louvre", "Q19675"))
+        out = _run()
+        assert "1 covers added" in out
+        # a fresh copy: the title is cached on an instance
+        fresh = Place.objects.get(pk=place.pk)
+        assert fresh.has_cover()
+        assert fresh.display_title == "Louvre (edited)"
+
+    @pytest.mark.parametrize("state", ["deleted", "merged"])
+    def test_cover_repair_skips_a_gone_place(
+        self, monkeypatch, fake_queue, requests_made, no_sleep, curated, state
+    ):
+        place = _place_with_qid(
+            "Q19675", "Louvre", {"cover_image_url": "https://example.org/l.png"}
+        )
+        if state == "deleted":
+            place.is_deleted = True
+        else:
+            place.merged_to_item = Place.objects.create(
+                localized_title=[{"lang": "en", "text": "Other"}]
+            )
+        place.save()
+        pictures: list[str] = []
+        monkeypatch.setattr(
+            seed_places, "download_picture", lambda url: pictures.append(url)
+        )
+        curated(("Louvre", "Q19675"))
+        out = _run()
+        assert pictures == []
+        assert "covers added" not in out
+        place.refresh_from_db()
+        assert not place.has_cover()
+
     def test_rate_limited_twice_stops(
         self, monkeypatch, fake_queue, requests_made, no_sleep, no_query, curated
     ):
@@ -719,7 +871,7 @@ class TestSeedCommand:
         out = _run("--tier", "curated", "--tier", "venues")
         assert asked == ["Q1", "Q1"]
         assert seed_places.RATE_LIMITED_WAIT in no_sleep
-        assert "Wikidata refused requests (HTTP 429); stopped" in out
+        assert "Wikimedia refused requests twice; stopped" in out
         assert "Run the command again later" in out
         # the run stops before the next tier sends its query
         assert "venues:" not in out
@@ -1001,6 +1153,71 @@ class TestWithin:
         assert paris.within is None
         assert "curated: 0 fetched, 3 already present, 0 failed, 1 put in" in out
 
+    def test_a_later_run_links_with_the_kept_claims(
+        self, fake_queue, requests_made, no_sleep, curated
+    ):
+        curated(("Le Grand Rex", REX))
+        _run()
+        assert _within(REX) is None
+        france = _place_with_qid(FRANCE, "France", kind=PlaceKind.COUNTRY)
+        requests_made.clear()
+        out = _run()
+        # the picture is asked again, the entity is not
+        assert _entity_requests(requests_made) == []
+        assert _within(REX) == france
+        assert "curated: 0 fetched, 1 already present, 0 failed, 1 put in" in out
+
+    def test_order_of_runs_does_not_matter(
+        self, fake_queue, requests_made, no_sleep, curated
+    ):
+        france = _place_with_qid(FRANCE, "France", kind=PlaceKind.COUNTRY)
+        curated(("Le Grand Rex", REX), within={REX: PARIS})
+        _run()
+        # Paris was not in the catalog yet
+        assert _within(REX) == france
+        paris = _place_with_qid(PARIS, "Paris", kind=PlaceKind.CITY)
+        paris.within = france
+        paris.save()
+        requests_made.clear()
+        out = _run()
+        assert _entity_requests(requests_made) == []
+        assert _within(REX) == paris
+        assert "Le Grand Rex is now in Paris" in out
+
+    def test_a_candidate_not_inside_the_current_one_changes_nothing(
+        self, fake_queue, requests_made, no_sleep, curated
+    ):
+        france = _place_with_qid(FRANCE, "France", kind=PlaceKind.COUNTRY)
+        curated(("Le Grand Rex", REX), within={REX: PARIS})
+        _run()
+        # a Paris that is in no country
+        _place_with_qid(PARIS, "Paris", kind=PlaceKind.CITY)
+        _run()
+        assert _within(REX) == france
+
+    def test_within_an_editor_set_is_kept(
+        self, fake_queue, requests_made, no_sleep, curated
+    ):
+        france = _place_with_qid(FRANCE, "France", kind=PlaceKind.COUNTRY)
+        curated(("Le Grand Rex", REX), within={REX: PARIS})
+        _run()
+        rex = ExternalResource.objects.get(id_value=REX).item
+        assert isinstance(rex, Place)
+        # an editor puts it in a place that is no candidate
+        district = Place.objects.create(
+            localized_title=[{"lang": "en", "text": "Grands Boulevards"}],
+            kind=PlaceKind.DISTRICT,
+        )
+        district.within = france
+        district.save()
+        rex.within = district
+        rex.save()
+        paris = _place_with_qid(PARIS, "Paris", kind=PlaceKind.CITY)
+        paris.within = france
+        paris.save()
+        _run()
+        assert _within(REX) == district
+
     def test_dry_run_links_nothing(self, fake_queue, requests_made, no_sleep, curated):
         _place_with_qid(PARIS, "Paris", kind=PlaceKind.CITY)
         louvre = _place_with_qid("Q19675", "Louvre")
@@ -1046,6 +1263,20 @@ class TestWithin:
 
 @pytest.mark.django_db(databases="__all__")
 class TestPutWithin:
+    def test_a_within_set_since_is_seen(self):
+        # the caller's copy is older than the row
+        paris = _place_with_qid(PARIS, "Paris", kind=PlaceKind.CITY)
+        venue = _place_with_qid("Q19675", "Louvre")
+        elsewhere = Place.objects.create(
+            localized_title=[{"lang": "en", "text": "Elsewhere"}], kind="city"
+        )
+        Place.objects.filter(pk=venue.pk).update(within=elsewhere)
+        assert venue.within_id is None
+        assert put_within(venue, [PARIS]) is None
+        venue.refresh_from_db()
+        assert venue.within == elsewhere
+        assert paris.contained_places_qs().count() == 0
+
     def test_never_in_itself(self):
         france = _place_with_qid(FRANCE, "France", kind=PlaceKind.COUNTRY)
         assert put_within(france, [FRANCE]) is None
@@ -1162,7 +1393,7 @@ def test_member_fetch_keeps_the_downloader_user_agent(requests_made):
     """Only the seed command names the site; a pasted link sends what it did."""
     site = WikiData(url="https://www.wikidata.org/wiki/Q1809902")
     site.scrape()
-    assert requests_made == [
+    assert [(url, h["User-Agent"]) for url, h in requests_made] == [
         (
             "https://www.wikidata.org/w/rest.php/wikibase/v1/entities/items/Q1809902",
             BasicDownloader.headers["User-Agent"],

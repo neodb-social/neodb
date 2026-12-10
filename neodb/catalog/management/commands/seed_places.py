@@ -24,16 +24,19 @@ subclasses, and leave out the other models.
 
 An entity whose Wikidata resource is already linked to an item is skipped
 without a request, so a run can be repeated, and picks up where a failed or
-stopped one ended.
+stopped one ended. A place from OpenStreetMap that holds the QID only as a
+lookup id is fetched once and joined to it.
 
 A place with no "within" is put in the first of these that is a place in the
 catalog already, of a broader kind (country, region, city, district, venue,
 broadest first): the city the curated list names, then its direct P131
-(located in) values, then its P17 (country). The claims come from the
-entity this run fetched; nothing is fetched to link, and a place that was
-present already gets only the city of the curated list, as its stored
-metadata holds no claims. A "within" set already is never changed. The order
-of the tiers puts the broader places in first.
+(located in) values, then its P17 (country). The P131 and P17 values of the
+entity are kept in the metadata of its resource, so a later run that lists
+the place again links it with no request, whatever the order of the runs; a
+place fetched before they were kept gets only the city of the curated list.
+Nothing is fetched to link. A "within" is changed only for a place inside
+it that comes earlier among these, as a city for the country the venue is
+in; one set to anything else, by an editor for one, is kept.
 
 Politeness, after the User-Agent policy
 (https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_User-Agent_Policy),
@@ -48,9 +51,13 @@ limits of https://www.mediawiki.org/wiki/Wikidata_Query_Service/User_Manual:
   asks for a pause of at most 2 minutes, else no more queries go out in the
   run
 - one request at a time to Wikidata and Commons, entity or picture, at most
-  one a second; after a 429 the run waits a minute, halves its pace and tries
-  once more, and stops if it is refused again
-- the run stops after 10 places in a row have failed
+  one a second, with no browser headers; after a 429 (or a 403 or 503 for a
+  picture) the run waits a minute, halves its pace and tries once more, and
+  stops if it is refused again
+- the run stops after 10 places in a row have failed, and downloads no more
+  pictures after 5 pictures in a row have failed
+- an entity with no direct place class is not a place: its classes are not
+  walked up, which would take more requests
 
 A picture that could not be downloaded is counted in the summary, and a run
 again adds it; a place with its cover, or with no picture on Wikidata, gets
@@ -72,10 +79,10 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.core.management.base import CommandParser
+from django.db import transaction
 
 from catalog.common.downloaders import (
     RESPONSE_QUOTA_EXCEEDED,
-    BasicDownloader,
     BasicImageDownloader,
     DownloadError,
     get_mock_mode,
@@ -83,11 +90,9 @@ from catalog.common.downloaders import (
 from catalog.models import ExternalResource, IdType, Item, Place, PlaceKind
 from catalog.models.place import place_from_ref
 from catalog.sites.wikidata import WikiData, WikidataTypes
-from common.management.base import CommandError, SiteCommand
+from common.management.base import CommandError, QueueWaitMixin, SiteCommand
 from common.models.misc import is_missing_cover
 from common.validators import is_valid_url
-
-from .seed_catalog import QueueWaitMixin
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +113,10 @@ RATE_LIMITED_WAIT = 60.0
 MAX_QUERY_RETRY_AFTER = 120
 # failed places in a row that end the run: the service is down or refuses
 MAX_FAILURES_IN_A_ROW = 10
+# failed pictures in a row after which a run downloads no more
+MAX_PICTURE_FAILURES_IN_A_ROW = 5
+# key of the resource metadata that keeps the P131, then P17, QIDs
+LOCATED_IN = "located_in"
 # seconds from the end of a query to the start of the next: the Query Service
 # gives a client 60 seconds of processing time a minute, and in an outage one
 # query a minute
@@ -413,6 +422,8 @@ class Present(NamedTuple):
     # the picture Wikidata gives, and whether the place lacks a cover
     cover_image_url: str | None
     missing_cover: bool
+    # the P131, then P17, QIDs kept when it was fetched
+    located_in: list[str]
 
 
 def present_entities(qids: Iterable[str]) -> dict[str, Present]:
@@ -424,11 +435,17 @@ def present_entities(qids: Iterable[str]) -> dict[str, Present]:
             id_type=IdType.WikiData,
             id_value__in=qids[start : start + 1000],
             item__isnull=False,
-        ).values_list("id_value", "metadata__cover_image_url", "item__cover")
-        for qid, url, cover in rows:
+        ).values_list(
+            "id_value",
+            "metadata__cover_image_url",
+            "item__cover",
+            f"metadata__{LOCATED_IN}",
+        )
+        for qid, url, cover, located_in in rows:
             found[qid] = Present(
                 url if isinstance(url, str) and url else None,
                 is_missing_cover(cover),
+                _qids(located_in),
             )
     return found
 
@@ -436,6 +453,12 @@ def present_entities(qids: Iterable[str]) -> dict[str, Present]:
 _QID = re.compile(r"Q[1-9]\d*")
 # the broadest kind first
 _KIND_ORDER: dict[str | None, int] = {kind.value: n for n, kind in enumerate(PlaceKind)}
+
+
+def _qids(values: Any) -> list[str]:
+    if not isinstance(values, list):
+        return []
+    return [q for q in values if isinstance(q, str) and _QID.fullmatch(q)]
 
 
 class _SeedSite(WikiData):
@@ -453,12 +476,13 @@ class _SeedSite(WikiData):
     def located_in(self) -> list[str]:
         """QIDs of the direct P131 values, then of the P17 values."""
         statements = self.statements or {}
-        return [
-            q
-            for prop in ("P131", "P17")
-            for q in statements.get(prop, [])
-            if isinstance(q, str) and _QID.fullmatch(q)
-        ]
+        return _qids([q for prop in ("P131", "P17") for q in statements.get(prop, [])])
+
+    def _walk_ancestor_types(
+        self, instance_of: list[str], subclass_of: list[str]
+    ) -> type[Item] | None:
+        # a place has a direct place class; the walk would fetch more classes
+        raise NotAPlace("not a place: no direct class of a place or another model")
 
 
 def _broader(parent: Place, place: Place) -> bool:
@@ -467,55 +491,82 @@ def _broader(parent: Place, place: Place) -> bool:
     return parent_rank is not None and rank is not None and parent_rank < rank
 
 
+def _place_of(qid: str) -> Place | None:
+    return place_from_ref({"external_resources": [{"url": WikiData.id_to_url(qid)}]})
+
+
 def put_within(place: Place, candidates: Iterable[str]) -> Place | None:
-    """Put a place with no "within" in the first candidate QID that is a
-    place in the catalog of a broader kind; that place, or None. Nothing is
-    fetched, and a "within" set already is kept."""
-    if place.within_id is not None:
+    """Put a place in the first candidate QID that is a place in the catalog
+    of a broader kind; that place, or None when nothing changed. Nothing is
+    fetched. A "within" set already changes only to a candidate inside it
+    that comes before it, as a city for the country it is in; one set to a
+    place that is no candidate, by an editor for one, is kept."""
+    found = [p for p in map(_place_of, dict.fromkeys(candidates)) if p is not None]
+    named = {p.pk for p in found}
+    options = [p for p in found if p.pk != place.pk and _broader(p, place)]
+    if not options:
         return None
-    for qid in dict.fromkeys(candidates):
-        parent = place_from_ref(
-            {"external_resources": [{"url": WikiData.id_to_url(qid)}]}
-        )
-        if parent is None or parent.pk == place.pk or not _broader(parent, place):
-            continue
-        place.within = parent
-        try:
-            # the check the edit form makes, a cycle included
-            place.clean()
-        except ValidationError:
-            place.within = None
-            continue
-        # only the link: a crawl job may be merging into the place right now
-        place.save(update_fields=["within"])
-        return parent
+    with transaction.atomic():
+        # the row as it is now: an editor may have set a within since
+        row = Place.objects.select_for_update().filter(pk=place.pk).first()
+        if row is None:
+            return None
+        current = row.live_within if row.within_id is not None else None
+        if row.within_id is not None and (current is None or current.pk not in named):
+            return None
+        for parent in options:
+            if current is not None:
+                if parent.pk == current.pk:
+                    return None
+                if current.pk not in {a.pk for a in parent.ancestors}:
+                    continue
+            row.within = parent
+            try:
+                # the check the edit form makes, a cycle included
+                row.clean()
+            except ValidationError:
+                row.within = current
+                continue
+            # only the link: a crawl job may be merging into the place now
+            row.save(update_fields=["within"])
+            place.within = parent
+            return parent
     return None
 
 
-def _headers() -> dict[str, str]:
-    """The headers of the downloader, with a User-Agent that names the site."""
-    return {**BasicDownloader.headers, "User-Agent": settings.NEODB_USER_AGENT}
+ENTITY_ACCEPT = "application/json"
+PICTURE_ACCEPT = "image/*"
+
+
+def _headers(accept: str) -> dict[str, str]:
+    """Headers of a request of the run: the site in the User-Agent, and
+    none of the browser headers of the downloader."""
+    return {
+        "User-Agent": settings.NEODB_USER_AGENT,
+        "Accept": accept,
+        "Accept-Encoding": "gzip, deflate",
+    }
 
 
 class _PictureDownloader(BasicImageDownloader):
-    """Tells a 429 apart from other refusals, which the image downloader
-    counts as invalid content."""
+    """Tells a refusal (429, 403, 503) apart from a picture that cannot be
+    had; the image downloader counts all of them as failed downloads."""
 
     # the parent is inferred to return only the codes it names
     def validate_response(self, response: Any) -> int:  # pyrefly: ignore[bad-override]
-        if response is not None and response.status_code == 429:
+        # a requests.Response of an error status is falsy, so no truth test
+        if response is not None and response.status_code in (403, 429, 503):
             return RESPONSE_QUOTA_EXCEEDED
         return super().validate_response(response)
 
 
-def download_picture(url: str, page_url: str) -> tuple[bytes, str] | None:
+def download_picture(url: str) -> tuple[bytes, str] | None:
     """The picture at ``url`` and its extension, None when it cannot be had;
-    a 429 raises DownloadError."""
+    a refusal raises DownloadError."""
     if not get_mock_mode() and not is_valid_url(url):
         return None
-    downloader = _PictureDownloader(url, page_url)
-    # keeps the Referer the downloader sets
-    downloader.headers = {**downloader.headers, **_headers()}
+    downloader = _PictureDownloader(url)
+    downloader.headers = _headers(PICTURE_ACCEPT)
     try:
         content = downloader.download().content
     except DownloadError as e:
@@ -559,6 +610,19 @@ class NotAPlace(Exception):
 
 
 T = TypeVar("T")
+
+
+_SKIPPED = "pictures were skipped in this run; a run again adds it"
+
+
+def _needs_cover(item: Item | None) -> bool:
+    """A live item with no cover; a deleted or merged one gets none."""
+    return (
+        item is not None
+        and not item.is_deleted
+        and item.merged_to_item_id is None
+        and not item.has_cover()
+    )
 
 
 def _reason(qid: str, e: Exception) -> str:
@@ -636,6 +700,8 @@ class Command(QueueWaitMixin, SiteCommand):
         self.next_request = 0.0
         self.last_query: float | None = None
         self.failures_in_a_row = 0
+        self.picture_failures_in_a_row = 0
+        self.pictures_off = False
         # the QIDs this run fetched, listed, gave a cover or failed on
         self.seen: set[str] = set()
         tallies: dict[str, Tally] = {}
@@ -678,6 +744,13 @@ class Command(QueueWaitMixin, SiteCommand):
             self.stdout.write(
                 self.style.WARNING(
                     "Run the command again later; it skips what is fetched."
+                )
+            )
+        if self.pictures_off:
+            self.stdout.write(
+                self.style.WARNING(
+                    f"Pictures were skipped after {MAX_PICTURE_FAILURES_IN_A_ROW} "
+                    "failed in a row; run the command again later to add the covers."
                 )
             )
         if options["wait"] and not self.dry_run:
@@ -769,13 +842,12 @@ class Command(QueueWaitMixin, SiteCommand):
                 if known.missing_cover and known.cover_image_url:
                     # a picture an earlier run could not download
                     self._add_cover(entry, tally)
-                if entry.within and not self.dry_run:
-                    # the stored metadata holds no claims, so only the list
-                    place = place_from_ref(
-                        {"external_resources": [{"url": WikiData.id_to_url(qid)}]}
-                    )
+                candidates = [entry.within] if entry.within else []
+                candidates += known.located_in
+                if candidates and not self.dry_run:
+                    place = _place_of(qid)
                     if place is not None:
-                        self._link(place, [entry.within], tally)
+                        self._link(place, candidates, tally)
                 continue
             self.seen.add(qid)
             if self.dry_run:
@@ -805,6 +877,9 @@ class Command(QueueWaitMixin, SiteCommand):
         self.seen.add(entry.qid)
         if self.dry_run:
             self.stdout.write(f"  would add the cover of {entry.qid} {entry.label}")
+            return
+        if self.pictures_off:
+            tally.no_cover.append(f"{entry.qid} {entry.label}: {_SKIPPED}")
             return
         added = self._step(entry, tally, lambda: self._download_cover(entry.qid))
         if added:
@@ -840,7 +915,7 @@ class Command(QueueWaitMixin, SiteCommand):
 
     def _paced(self, request: Callable[[], T]) -> T:
         """Send one request to Wikidata or Commons at the pace of the run; a
-        429 slows the run down and is asked again once, then ends the run."""
+        refusal slows the run down and is asked again once, then ends it."""
         for attempt in (1, 2):
             self._pace()
             try:
@@ -849,32 +924,55 @@ class Command(QueueWaitMixin, SiteCommand):
                 if e.response_type != RESPONSE_QUOTA_EXCEEDED:
                     raise
                 if attempt == 2:
-                    raise Stop("Wikidata refused requests (HTTP 429); stopped")
+                    raise Stop("Wikimedia refused requests twice; stopped")
                 self.stdout.write(
                     self.style.WARNING(
-                        f"  Wikidata asked to slow down; waiting {RATE_LIMITED_WAIT:.0f}s"
+                        f"  Wikimedia refused a request; waiting {RATE_LIMITED_WAIT:.0f}s"
                     )
                 )
                 _sleep(RATE_LIMITED_WAIT)
                 self.interval = min(self.interval * 2, MAX_ENTITY_INTERVAL)
         raise AssertionError("unreachable")
 
+    def _picture(self, url: str) -> tuple[bytes, str] | None:
+        """Download a picture in its turn, unless pictures failed too often
+        in this run."""
+        if self.pictures_off:
+            return None
+        picture = self._paced(lambda: download_picture(url))
+        if picture:
+            self.picture_failures_in_a_row = 0
+            return picture
+        self.picture_failures_in_a_row += 1
+        if self.picture_failures_in_a_row >= MAX_PICTURE_FAILURES_IN_A_ROW:
+            self.pictures_off = True
+            self.stdout.write(
+                self.style.WARNING(
+                    f"  {MAX_PICTURE_FAILURES_IN_A_ROW} pictures in a row failed; "
+                    "no more pictures in this run"
+                )
+            )
+        return None
+
     def _fetch(self, qid: str) -> tuple[Place, list[str], str]:
         """Fetch one entity as a place, with its picture; the place, the
         QIDs it is located in, and why it has no cover when it has none.
         Raises when it fails."""
         site = _SeedSite(id_value=qid)
-        site.request_headers = _headers()
+        site.request_headers = _headers(ENTITY_ACCEPT)
         content = self._paced(site.scrape)
         model = content.metadata.get("preferred_model")
         if model != Place.__name__:
             # nothing is saved for an entity that is not a place
             raise NotAPlace(f"not a place but {model}")
+        located_in = site.located_in()
+        # kept, so that a later run links the place with no request
+        content.metadata[LOCATED_IN] = located_in
         url = content.metadata.get("cover_image_url")
         picture = None
+        skipped = self.pictures_off
         if isinstance(url, str) and url:
-            page = site.url or ""
-            picture = self._paced(lambda: download_picture(url, page))
+            picture = self._picture(url)
             if picture:
                 content.cover_image, content.cover_image_extention = picture
             else:
@@ -897,11 +995,13 @@ class Command(QueueWaitMixin, SiteCommand):
             raise NotAPlace("no place")
         if item.has_cover():
             no_cover = ""
+        elif url and skipped:
+            no_cover = _SKIPPED
         elif url:
             no_cover = "the picture could not be downloaded; a run again adds it"
         else:
             no_cover = "Wikidata has no picture"
-        return item, site.located_in(), no_cover
+        return item, located_in, no_cover
 
     def _download_cover(self, qid: str) -> bool | None:
         """Download the picture of a fetched place that has no cover; None
@@ -909,20 +1009,32 @@ class Command(QueueWaitMixin, SiteCommand):
         resource = ExternalResource.objects.filter(
             id_type=IdType.WikiData, id_value=qid
         ).first()
-        linked: Item | None = resource.item if resource else None
-        item = linked.final_item if linked else None
         url = (resource.metadata or {}).get("cover_image_url") if resource else None
-        if resource is None or item is None or item.has_cover() or not url:
+        if resource is None or not _needs_cover(resource.item) or not url:
             return None
-        page = resource.url
-        picture = self._paced(lambda: download_picture(url, page))
+        picture = self._picture(url)
         if not picture:
             return False
         image, extension = picture
-        resource.cover = ContentFile(image, name=f"temp.{extension}")
-        resource.save()
-        item.cover = resource.cover
-        item.save()
+        with transaction.atomic():
+            # the rows as they are after the wait and the download, of which
+            # only the cover is saved
+            resource = (
+                ExternalResource.objects.select_for_update()
+                .filter(pk=resource.pk)
+                .first()
+            )
+            item = (
+                Item.objects.select_for_update().filter(pk=resource.item_id).first()
+                if resource is not None and resource.item_id is not None
+                else None
+            )
+            if resource is None or item is None or not _needs_cover(item):
+                return None
+            resource.cover = ContentFile(image, name=f"temp.{extension}")
+            resource.save(update_fields=["cover"])
+            item.cover = resource.cover
+            item.save(update_fields=["cover"])
         return True
 
     def _summary(self, tallies: dict[str, Tally]) -> None:

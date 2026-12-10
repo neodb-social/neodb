@@ -153,6 +153,9 @@ direct P31 value:
 - The kind and type come from the same direct class that made the entity a
   Place. When an entity has several, the first in table order wins, so an
   entity typed both as a city and as a museum is a city.
+- The place check runs before the subclass walk, so an entity typed both as
+  an opera house and as an opera company is a Place, whatever the walk would
+  make of the company class.
 
 | Wikidata class | Label | Kind | Type |
 |---|---|---|---|
