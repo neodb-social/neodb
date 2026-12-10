@@ -1,17 +1,22 @@
 import re
 from collections.abc import Iterator
-from io import StringIO
+from io import BytesIO, StringIO
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
+from auditlog.context import set_actor
 from auditlog.models import LogEntry
 from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.utils import timezone
+from PIL import Image
 
 from catalog.common import SiteManager
 from catalog.common.downloaders import (
+    RESPONSE_INVALID_CONTENT,
     RESPONSE_NETWORK_ERROR,
     RESPONSE_QUOTA_EXCEEDED,
     BasicDownloader,
@@ -28,6 +33,7 @@ from catalog.management.commands.seed_places import (
     SparqlError,
     cities_query,
     countries_query,
+    download_picture,
     parse_bindings,
     run_query,
     venue_classes,
@@ -35,6 +41,7 @@ from catalog.management.commands.seed_places import (
 )
 from catalog.models import ExternalResource, IdType, Place, PlaceKind
 from catalog.sites.wikidata import WikiData, WikidataTypes
+from users.models import User
 
 # QIDs the place feature was designed around
 MOMA = "Q188740"
@@ -70,6 +77,15 @@ class TestCuratedList:
             assert site.id_value == qid
 
 
+def test_place_classes_are_grouped_by_kind():
+    """The first place class of an entity decides its kind, and a query
+    leaves out the classes before the first one of its kind; both need the
+    classes grouped by kind, the larger kind first."""
+    order = list(PlaceKind)
+    kinds = [kind for kind, _type in WikiData.PLACE_CLASSES.values()]
+    assert kinds == sorted(kinds, key=order.index)
+
+
 def _bindings(*rows: Any) -> dict:
     return {
         "head": {"vars": ["item", "label", "rank"]},
@@ -88,49 +104,67 @@ def _row(qid: str, label: str | None = None, rank: str | None = None) -> dict:
     return row
 
 
+def _excluded(query: str) -> list[str]:
+    m = re.search(r"VALUES \?other \{([^}]*)\}", query)
+    assert m is not None
+    return m[1].split()
+
+
+def _selected(query: str) -> list[str]:
+    m = re.search(r"VALUES \?class \{([^}]*)\}", query)
+    assert m is not None
+    return m[1].split()
+
+
 class TestQueries:
     def test_countries(self):
         q = countries_query(10)
-        assert f"wdt:P31 wd:{WikidataTypes.SOVEREIGN_STATE}" in q
-        assert "wdt:P576" in q
+        assert f"?item wdt:P31 wd:{WikidataTypes.SOVEREIGN_STATE} ;" in q
+        assert "FILTER NOT EXISTS { ?item wdt:P576 [] }" in q
         assert q.endswith("LIMIT 10")
+        excluded = _excluded(q)
         # nothing comes before the country classes, so no place class is left out
-        excluded = re.search(r"VALUES \?other \{([^}]*)\}", q)
-        assert excluded is not None
-        assert "wd:Q515" not in excluded[1]
-        assert f"wd:{WikidataTypes.HUMAN}" in excluded[1]
+        assert not set(WikiData.PLACE_CLASSES) & {c[3:] for c in excluded}
+        assert f"wd:{WikidataTypes.HUMAN}" in excluded
+        assert len(excluded) == len(WikiData.TYPE_TO_MODEL_MAP)
 
     def test_cities(self):
         q = cities_query(1_000_000, 300)
         assert "FILTER(?population >= 1000000)" in q
-        for class_id, (kind, _type) in WikiData.PLACE_CLASSES.items():
-            assert (f"wd:{class_id} " in q.split("?item wdt:P31 ?class")[0]) == (
-                kind == PlaceKind.CITY
-            ), class_id
-        excluded = re.search(r"VALUES \?other \{([^}]*)\}", q)
-        assert excluded is not None
+        assert _selected(q) == [
+            f"wd:{c}"
+            for c, (kind, _type) in WikiData.PLACE_CLASSES.items()
+            if kind == PlaceKind.CITY
+        ]
+        excluded = _excluded(q)
         # a city that is also a sovereign state is a country
-        assert f"wd:{WikidataTypes.SOVEREIGN_STATE}" in excluded[1]
-        assert f"wd:{WikidataTypes.MUSEUM}" not in excluded[1]
+        assert f"wd:{WikidataTypes.SOVEREIGN_STATE}" in excluded
+        assert f"wd:{WikidataTypes.MUSEUM}" not in excluded
+        assert "GROUP BY ?item ?label" in q
         assert q.endswith("LIMIT 300")
 
     def test_venues(self):
         classes = venue_classes()
         assert WikidataTypes.MUSEUM in classes
+        assert WikidataTypes.CONVENTION_CENTER in classes
         assert WikidataTypes.CITY not in classes
         assert WikidataTypes.SOVEREIGN_STATE not in classes
         q = venues_query(classes, 40, 500)
         assert q.startswith("SELECT DISTINCT ?item ?label ?rank")
-        assert f"VALUES ?class {{ {' '.join(f'wd:{c}' for c in classes)} }}" in q
+        assert _selected(q) == [f"wd:{c}" for c in classes]
         q = venues_query([WikidataTypes.MUSEUM], 40, 500)
-        assert f"VALUES ?class {{ wd:{WikidataTypes.MUSEUM} }}" in q
+        assert _selected(q) == [f"wd:{WikidataTypes.MUSEUM}"]
         assert "wdt:P625 []" in q
         assert "FILTER(?rank >= 40)" in q
-        excluded = re.search(r"VALUES \?other \{([^}]*)\}", q)
-        assert excluded is not None
-        for class_id in (WikidataTypes.CITY, WikidataTypes.COUNTRY):
-            assert f"wd:{class_id} " in excluded[1] + " "
-        assert f"wd:{WikidataTypes.BUSINESS_ENTERPRISE} " in excluded[1] + " "
+        excluded = _excluded(q)
+        for class_id in (
+            WikidataTypes.CITY,
+            WikidataTypes.BIG_CITY,
+            WikidataTypes.COUNTRY,
+            WikidataTypes.BUSINESS_ENTERPRISE,
+        ):
+            assert f"wd:{class_id}" in excluded
+        assert f"wd:{WikidataTypes.MUSEUM}" not in excluded
         assert q.endswith("LIMIT 500")
 
     def test_limits_are_capped(self):
@@ -223,39 +257,128 @@ class TestRunQuery:
             run_query("SELECT 1", 5)
 
     @pytest.mark.parametrize(
-        "response,message,timed_out",
+        "response,message,timed_out,refused,retry_after",
         [
-            (httpx.ReadTimeout("slow"), "no answer within 60 seconds", True),
-            (httpx.ConnectError("down"), "the request failed: ConnectError", False),
-            (httpx.Response(500, text="oops"), "HTTP 500", False),
+            (httpx.ReadTimeout("slow"), "no answer within 60 seconds", 1, 0, None),
+            (
+                httpx.ConnectError("down"),
+                "the request failed: ConnectError",
+                0,
+                0,
+                None,
+            ),
+            (httpx.Response(500, text="oops"), "HTTP 500", 0, 0, None),
             (
                 httpx.Response(
                     500, text="java.util.concurrent.TimeoutException at ..."
                 ),
                 "ran out of time on the server",
-                True,
+                1,
+                0,
+                None,
+            ),
+            # an answer cut off by the deadline of the server
+            (
+                httpx.Response(200, text='{"results": {"bindings": [ TimeoutException'),
+                "ran out of time on the server",
+                1,
+                0,
+                None,
             ),
             (
                 httpx.Response(429, headers={"Retry-After": "30"}),
-                "try again in 30 seconds",
-                False,
+                r"too many requests \(HTTP 429\), try again in 30 seconds",
+                0,
+                1,
+                30,
             ),
-            (httpx.Response(502, text="Bad Gateway"), "HTTP 502", False),
             (
-                httpx.Response(503, headers={"Retry-After": "120"}),
-                "the service is unavailable, try again in 120 seconds",
-                False,
+                httpx.Response(403, text="banned"),
+                r"refused the request \(HTTP 403\)$",
+                0,
+                1,
+                None,
             ),
-            (httpx.Response(200, text="<html>"), "not JSON", False),
-            (httpx.Response(200, json={"boolean": True}), "no results", False),
+            (
+                httpx.Response(
+                    503, headers={"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"}
+                ),
+                r"the service is unavailable \(HTTP 503\)$",
+                0,
+                1,
+                None,
+            ),
+            (httpx.Response(502, text="Bad Gateway"), "HTTP 502", 0, 0, None),
+            (httpx.Response(200, text="<html>"), "not JSON", 0, 0, None),
+            (httpx.Response(200, json={"boolean": True}), "no results", 0, 0, None),
         ],
     )
-    def test_failure(self, monkeypatch, response, message, timed_out):
+    def test_failure(
+        self, monkeypatch, response, message, timed_out, refused, retry_after
+    ):
         self._patch(monkeypatch, response)
         with pytest.raises(SparqlError, match=message) as e:
             run_query("SELECT 1", 5)
-        assert e.value.timed_out == timed_out
-        assert e.value.refused == any(c in str(response) for c in ("429", "503"))
+        assert e.value.timed_out == bool(timed_out)
+        assert e.value.refused == bool(refused)
+        assert e.value.retry_after == retry_after
+
+
+def _png() -> bytes:
+    out = BytesIO()
+    Image.new("RGB", (2, 2), "red").save(out, "PNG")
+    return out.getvalue()
+
+
+class TestDownloadPicture:
+    URL = "https://commons.wikimedia.org/wiki/Special:FilePath/X.png?width=1000"
+
+    def _patch(self, monkeypatch, outcome: Any) -> list[dict[str, str]]:
+        headers: list[dict[str, str]] = []
+
+        def download(self):
+            headers.append(dict(self.headers))
+            if isinstance(outcome, int):
+                self.response_type = outcome
+                raise DownloadError(self)
+            self.extention = "png"
+            return SimpleNamespace(content=outcome)
+
+        monkeypatch.setattr(seed_places._PictureDownloader, "download", download)
+        return headers
+
+    def test_ok(self, monkeypatch):
+        headers = self._patch(monkeypatch, b"bytes")
+        page = "https://www.wikidata.org/wiki/Q1"
+        assert download_picture(self.URL, page) == (b"bytes", "png")
+        assert headers[0]["User-Agent"] == settings.NEODB_USER_AGENT
+        assert headers[0]["Referer"] == page
+
+    def test_too_many_requests_raises(self, monkeypatch):
+        self._patch(monkeypatch, RESPONSE_QUOTA_EXCEEDED)
+        with pytest.raises(DownloadError):
+            download_picture(self.URL, "")
+
+    @pytest.mark.parametrize("code", [RESPONSE_INVALID_CONTENT, RESPONSE_NETWORK_ERROR])
+    def test_other_failure_is_none(self, monkeypatch, code):
+        self._patch(monkeypatch, code)
+        assert download_picture(self.URL, "") is None
+
+    def test_a_429_is_told_apart(self):
+        downloader = seed_places._PictureDownloader(self.URL, "")
+        assert (
+            downloader.validate_response(SimpleNamespace(status_code=429))
+            == RESPONSE_QUOTA_EXCEEDED
+        )
+        assert (
+            downloader.validate_response(SimpleNamespace(status_code=404))
+            == RESPONSE_INVALID_CONTENT
+        )
+
+    def test_private_address_is_not_asked(self, monkeypatch):
+        headers = self._patch(monkeypatch, b"bytes")
+        assert download_picture("http://127.0.0.1/x.png", "") is None
+        assert headers == []
 
 
 @pytest.fixture
@@ -268,10 +391,32 @@ def mock_mode() -> Iterator[None]:
 
 
 @pytest.fixture
+def requests_made(monkeypatch, mock_mode) -> list[tuple[str, str]]:
+    """Each request the downloaders send, with its User-Agent; in mock mode,
+    so none leaves the test."""
+    made: list[tuple[str, str]] = []
+    original = BasicDownloader._download
+
+    def record(self, url):
+        made.append((url, self.headers.get("User-Agent", "")))
+        return original(self, url)
+
+    monkeypatch.setattr(BasicDownloader, "_download", record)
+    return made
+
+
+@pytest.fixture
 def no_sleep(monkeypatch) -> list[float]:
     sleeps: list[float] = []
     monkeypatch.setattr(seed_places, "_sleep", sleeps.append)
     return sleeps
+
+
+@pytest.fixture
+def clock(monkeypatch) -> list[float]:
+    now = [1000.0]
+    monkeypatch.setattr(seed_places, "_now", lambda: now[0])
+    return now
 
 
 @pytest.fixture
@@ -282,19 +427,44 @@ def curated(monkeypatch):
     return set_list
 
 
+@pytest.fixture
+def no_query(monkeypatch) -> None:
+    def refuse(query: str, cap: int) -> list[SeedEntry]:
+        raise AssertionError("a query was sent")
+
+    monkeypatch.setattr(seed_places, "run_query", refuse)
+
+
+def _answer(monkeypatch, *answers: list[SeedEntry] | Exception) -> list[str]:
+    """Answer the queries in turn; the queries sent."""
+    queries: list[str] = []
+    pending = list(answers)
+
+    def fake_query(query: str, cap: int) -> list[SeedEntry]:
+        queries.append(query)
+        answer = pending.pop(0) if len(pending) > 1 else pending[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer[:cap]
+
+    monkeypatch.setattr(seed_places, "run_query", fake_query)
+    return queries
+
+
 def _run(*args: str) -> str:
     out = StringIO()
     call_command("seed_places", *args, stdout=out)
     return out.getvalue()
 
 
-def _place_with_qid(qid: str, title: str) -> Place:
+def _place_with_qid(qid: str, title: str, metadata: dict | None = None) -> Place:
     place = Place.objects.create(localized_title=[{"lang": "en", "text": title}])
     ExternalResource.objects.create(
         item=place,
         id_type=IdType.WikiData,
         id_value=qid,
         url=WikiData.id_to_url(qid),
+        metadata=metadata or {},
     )
     return place
 
@@ -307,20 +477,41 @@ def _crawl_jobs(queue: Any) -> list[tuple]:
     ]
 
 
-def _no_entity_requests(monkeypatch) -> None:
-    def refuse(self, entity_id):
-        raise AssertionError(f"fetched {entity_id}")
+def _entity_requests(made: list[tuple[str, str]]) -> list[str]:
+    prefix = "https://www.wikidata.org/w/rest.php/wikibase/v1/entities/items/"
+    return [url.removeprefix(prefix) for url, _ua in made if url.startswith(prefix)]
 
-    monkeypatch.setattr(WikiData, "_fetch_entity_by_id", refuse)
+
+def _picture_requests(made: list[tuple[str, str]]) -> list[str]:
+    return [url for url, _ua in made if "Special:FilePath" in url]
+
+
+def _failing(monkeypatch, *qids: str, code: int = RESPONSE_NETWORK_ERROR) -> list[str]:
+    """Make the entity requests of ``qids`` fail; the entities asked for."""
+    asked: list[str] = []
+    fetch = WikiData._fetch_entity_by_id
+
+    def flaky(self, entity_id):
+        asked.append(entity_id)
+        if entity_id in qids:
+            downloader = BasicDownloader("https://www.wikidata.org/x")
+            downloader.response_type = code
+            raise DownloadError(downloader)
+        return fetch(self, entity_id)
+
+    monkeypatch.setattr(WikiData, "_fetch_entity_by_id", flaky)
+    return asked
 
 
 @pytest.mark.django_db(databases="__all__")
 class TestSeedCommand:
-    def test_dry_run_fetches_nothing(self, monkeypatch, fake_queue, no_sleep, curated):
-        _no_entity_requests(monkeypatch)
+    def test_dry_run_fetches_nothing(
+        self, fake_queue, requests_made, no_sleep, curated
+    ):
         curated(("Louvre", "Q19675"), ("Le Grand Rex", "Q1809902"))
         _place_with_qid("Q19675", "Louvre")
         out = _run("--dry-run")
+        assert requests_made == []
         assert "would fetch Q1809902 Le Grand Rex" in out
         assert "Q19675" not in out.split("Summary")[0]
         assert "curated: 1 would fetch, 1 already present, 0 failed" in out
@@ -328,32 +519,57 @@ class TestSeedCommand:
         assert _crawl_jobs(fake_queue) == []
 
     def test_dry_run_of_a_query_tier_fetches_no_entity(
-        self, monkeypatch, fake_queue, no_sleep
+        self, monkeypatch, fake_queue, requests_made, no_sleep
     ):
-        _no_entity_requests(monkeypatch)
-        queries: list[str] = []
-
-        def fake_query(query: str, cap: int) -> list[SeedEntry]:
-            queries.append(query)
-            return [SeedEntry("Q142", "France", 300)]
-
-        monkeypatch.setattr(seed_places, "run_query", fake_query)
+        queries = _answer(monkeypatch, [SeedEntry("Q142", "France", 300)])
         out = _run("--tier", "countries", "--dry-run")
         assert len(queries) == 1
+        assert requests_made == []
         assert "would fetch Q142 France" in out
         assert not ExternalResource.objects.exists()
 
-    def test_present_entity_makes_no_request(
-        self, monkeypatch, fake_queue, no_sleep, curated
+    def test_an_entity_of_two_tiers_counts_once(
+        self, monkeypatch, fake_queue, requests_made, no_sleep, curated
     ):
-        _no_entity_requests(monkeypatch)
-        curated(("Louvre", "Q19675"))
-        _place_with_qid("Q19675", "Louvre")
+        _answer(monkeypatch, [SeedEntry("Q1490", "Tokyo", 1), SeedEntry("Q2", "B", 1)])
+        curated(("Tokyo", "Q1490"))
+        out = _run("--tier", "cities", "--tier", "curated", "--dry-run")
+        assert out.count("would fetch Q1490") == 1
+        assert "cities: 2 would fetch, 0 already present, 0 failed" in out
+        assert (
+            "curated: 0 would fetch, 0 already present, 0 failed, 1 in an earlier tier"
+        ) in out
+
+    def test_a_failed_entity_is_not_asked_again_in_a_later_tier(
+        self, monkeypatch, fake_queue, requests_made, no_sleep, curated
+    ):
+        asked = _failing(monkeypatch, "Q1")
+        curated(("Broken", "Q1"))
+        _answer(monkeypatch, [SeedEntry("Q1", "Broken", 50)])
+        out = _run("--tier", "curated", "--tier", "venues")
+        assert asked == ["Q1"]
+        assert (
+            "venues: 0 fetched, 0 already present, 0 failed, 1 in an earlier tier"
+            in out
+        )
+
+    def test_complete_place_gets_no_request(
+        self, fake_queue, requests_made, no_sleep, no_query, curated
+    ):
+        curated(("Louvre", "Q19675"), ("Libreria Acqua Alta", "Q139964350"))
+        # one with its cover, one that Wikidata has no picture of
+        louvre = _place_with_qid(
+            "Q19675", "Louvre", {"cover_image_url": "https://example.org/l.jpg"}
+        )
+        louvre.cover = "item/louvre.jpg"
+        louvre.save()
+        _place_with_qid("Q139964350", "Libreria Acqua Alta")
         out = _run()
-        assert "curated: 0 fetched, 1 already present, 0 failed" in out
+        assert "curated: 0 fetched, 2 already present, 0 failed" in out
+        assert requests_made == []
         assert no_sleep == []
 
-    def test_fetch_and_run_again(self, fake_queue, mock_mode, no_sleep, curated):
+    def test_fetch_and_run_again(self, fake_queue, requests_made, no_sleep, curated):
         curated(("Le Grand Rex", "Q1809902"))
         out = _run()
         assert "curated: 1 fetched, 0 already present, 0 failed" in out
@@ -365,29 +581,67 @@ class TestSeedCommand:
         assert place.kind == PlaceKind.VENUE
         assert place.place_type == "cinema"
         assert place.has_coordinates
+        # every request names the site
+        assert _entity_requests(requests_made) == ["Q1809902"]
+        assert len(_picture_requests(requests_made)) == 1
+        assert {ua for _url, ua in requests_made} == {settings.NEODB_USER_AGENT}
         # the OpenStreetMap element of the place is fetched on the crawl queue
         assert _crawl_jobs(fake_queue) == [(resource.pk,)]
-        # a place added here names no member as its editor
+        requests_made.clear()
+        out = _run()
+        assert "curated: 0 fetched, 1 already present, 0 failed" in out
+        assert _entity_requests(requests_made) == []
+        assert Place.objects.count() == 1
+
+    def test_no_member_is_named_as_editor(
+        self, fake_queue, requests_made, no_sleep, curated
+    ):
+        user = User.register(email="seeder@example.com", username="seeder")
+        curated(("Le Grand Rex", "Q1809902"))
+        with set_actor(user):
+            _run()
+        place = ExternalResource.objects.get(id_value="Q1809902").item
+        assert place is not None
         entries = LogEntry.objects.get_for_object(place)
         assert entries.exists()
         assert not entries.exclude(actor=None).exists()
+
+    def test_cover_is_added_by_a_later_run(
+        self, monkeypatch, fake_queue, requests_made, no_sleep, curated
+    ):
+        curated(("Le Grand Rex", "Q1809902"))
+        # the picture is not among the local responses, so it fails
         out = _run()
-        assert "curated: 0 fetched, 1 already present, 0 failed" in out
-        assert Place.objects.count() == 1
+        assert (
+            "curated: 1 fetched, 0 already present, 0 failed, 1 without a cover" in out
+        )
+        assert (
+            "curated: Q1809902 Le Grand Rex: the picture could not be downloaded"
+        ) in out
+        place = ExternalResource.objects.get(id_value="Q1809902").item
+        assert place is not None and not place.has_cover()
+        pictures: list[str] = []
+
+        def picture(url: str, page_url: str) -> tuple[bytes, str]:
+            pictures.append(url)
+            return _png(), "png"
+
+        monkeypatch.setattr(seed_places, "download_picture", picture)
+        requests_made.clear()
+        out = _run()
+        assert "curated: 0 fetched, 1 already present, 0 failed, 1 covers added" in out
+        assert len(pictures) == 1
+        assert _entity_requests(requests_made) == []
+        place.refresh_from_db()
+        assert place.has_cover()
+        out = _run()
+        assert "curated: 0 fetched, 1 already present, 0 failed\n" in out
+        assert len(pictures) == 1
 
     def test_failure_does_not_stop_the_run(
-        self, monkeypatch, fake_queue, mock_mode, no_sleep, curated
+        self, monkeypatch, fake_queue, requests_made, no_sleep, curated
     ):
-        fetch = WikiData._fetch_entity_by_id
-
-        def flaky(self, entity_id):
-            if entity_id == "Q1":
-                downloader = BasicDownloader("https://www.wikidata.org/x")
-                downloader.response_type = RESPONSE_NETWORK_ERROR
-                raise DownloadError(downloader)
-            return fetch(self, entity_id)
-
-        monkeypatch.setattr(WikiData, "_fetch_entity_by_id", flaky)
+        _failing(monkeypatch, "Q1")
         curated(
             ("Broken", "Q1"),
             ("Douglas Adams", "Q42"),
@@ -401,27 +655,44 @@ class TestSeedCommand:
         assert not ExternalResource.objects.filter(id_value="Q42").exists()
         assert Place.objects.count() == 1
 
-    def test_paced(self, monkeypatch, fake_queue, mock_mode, no_sleep, curated):
-        clock = [1000.0]
-        monkeypatch.setattr(seed_places, "_now", lambda: clock[0])
+    def test_failures_in_a_row_stop_the_run(
+        self, monkeypatch, fake_queue, requests_made, no_sleep, curated
+    ):
+        qids = [f"Q{n}" for n in range(1, 13)]
+        asked = _failing(monkeypatch, *qids)
+        curated(*[(f"Broken {q}", q) for q in qids])
+        out = _run()
+        assert asked == qids[:10]
+        assert "10 places in a row failed; stopped" in out
+        assert "curated: 0 fetched, 0 already present, 10 failed" in out
+        assert "Failed for 10:" in out
+        assert "Run the command again later" in out
+
+    def test_a_success_resets_the_failures_in_a_row(
+        self, monkeypatch, fake_queue, requests_made, no_sleep, curated
+    ):
+        monkeypatch.setattr(seed_places, "MAX_FAILURES_IN_A_ROW", 2)
+        _failing(monkeypatch, "Q1", "Q2", "Q3")
+        curated(("A", "Q1"), ("Rex", "Q1809902"), ("B", "Q2"), ("C", "Q3"))
+        out = _run()
+        assert "curated: 1 fetched, 0 already present, 3 failed" in out
+        assert "2 places in a row failed; stopped" in out
+
+    def test_paced(self, fake_queue, requests_made, no_sleep, clock, curated):
         curated(("Le Grand Rex", "Q1809902"), ("Louvre", "Q19675"))
         _run()
-        # the second fetch waits out the second since the first began
-        assert no_sleep == [1.0]
+        # entity, picture, entity, picture: each waits out the second since
+        # the previous one began
+        assert len(requests_made) == 4
+        assert no_sleep == [1.0, 1.0, 1.0]
 
-    def test_rate_limited_twice_stops(self, monkeypatch, fake_queue, no_sleep, curated):
-        calls: list[str] = []
-
-        def limited(self, entity_id):
-            calls.append(entity_id)
-            downloader = BasicDownloader("https://www.wikidata.org/x")
-            downloader.response_type = RESPONSE_QUOTA_EXCEEDED
-            raise DownloadError(downloader)
-
-        monkeypatch.setattr(WikiData, "_fetch_entity_by_id", limited)
+    def test_rate_limited_twice_stops(
+        self, monkeypatch, fake_queue, requests_made, no_sleep, no_query, curated
+    ):
+        asked = _failing(monkeypatch, "Q1", "Q2", code=RESPONSE_QUOTA_EXCEEDED)
         curated(("A", "Q1"), ("B", "Q2"))
         out = _run("--tier", "curated", "--tier", "venues")
-        assert calls == ["Q1", "Q1"]
+        assert asked == ["Q1", "Q1"]
         assert seed_places.RATE_LIMITED_WAIT in no_sleep
         assert "Wikidata refused requests (HTTP 429); stopped" in out
         assert "Run the command again later" in out
@@ -429,10 +700,10 @@ class TestSeedCommand:
         assert "venues:" not in out
 
     def test_rate_limited_once_slows_down(
-        self, monkeypatch, fake_queue, mock_mode, no_sleep, curated
+        self, monkeypatch, fake_queue, requests_made, no_sleep, clock, curated
     ):
         fetch = WikiData._fetch_entity_by_id
-        refused = []
+        refused: list[str] = []
 
         def once(self, entity_id):
             if not refused:
@@ -443,36 +714,48 @@ class TestSeedCommand:
             return fetch(self, entity_id)
 
         monkeypatch.setattr(WikiData, "_fetch_entity_by_id", once)
-        clock = [1000.0]
-        monkeypatch.setattr(seed_places, "_now", lambda: clock[0])
         curated(("Le Grand Rex", "Q1809902"), ("Louvre", "Q19675"))
         out = _run()
         assert "curated: 2 fetched, 0 already present, 0 failed" in out
-        # a minute's wait, then the pace is one fetch in two seconds
-        assert no_sleep == [seed_places.RATE_LIMITED_WAIT, 1.0, 2.0]
+        # a minute's wait, then one request in two seconds
+        assert no_sleep == [seed_places.RATE_LIMITED_WAIT, 1.0, 2.0, 2.0, 2.0]
 
-    def test_query_failure_is_reported(self, monkeypatch, fake_queue, no_sleep):
-        def failing(query: str, cap: int) -> list[SeedEntry]:
-            raise SparqlError("no answer within 60 seconds")
+    def test_resource_left_without_an_item_takes_the_fresh_content(
+        self, fake_queue, requests_made, no_sleep, curated
+    ):
+        ExternalResource.objects.create(
+            id_type=IdType.WikiData,
+            id_value="Q1809902",
+            url=WikiData.id_to_url("Q1809902"),
+            metadata={"title": "Old", "preferred_model": "People"},
+            scraped_time=timezone.now(),
+        )
+        curated(("Le Grand Rex", "Q1809902"))
+        out = _run()
+        assert "curated: 1 fetched, 0 already present, 0 failed" in out
+        place = ExternalResource.objects.get(id_value="Q1809902").item
+        assert isinstance(place, Place)
 
-        monkeypatch.setattr(seed_places, "run_query", failing)
+    def test_query_failure_is_reported(self, monkeypatch, fake_queue, no_sleep, clock):
+        _answer(monkeypatch, SparqlError("no answer within 60 seconds", True))
         out = _run("--tier", "cities", "--tier", "countries")
         assert (
-            "countries: 0 fetched, 0 already present, 0 failed; query failed: no answer within 60 seconds"
-            in out
-        )
+            "countries: 0 fetched, 0 already present, 0 failed; "
+            "query failed: no answer within 60 seconds"
+        ) in out
         assert "cities: 0 fetched" in out
 
-    def test_no_query_after_a_refusal(self, monkeypatch, fake_queue, no_sleep, curated):
-        queries: list[str] = []
-
-        def refused(query: str, cap: int) -> list[SeedEntry]:
-            queries.append(query)
-            raise SparqlError(
-                "too many requests, try again in 1000 seconds", refused=True
-            )
-
-        monkeypatch.setattr(seed_places, "run_query", refused)
+    def test_no_query_after_a_refusal(
+        self, monkeypatch, fake_queue, no_sleep, clock, curated
+    ):
+        queries = _answer(
+            monkeypatch,
+            SparqlError(
+                "too many requests (HTTP 429), try again in 1000 seconds",
+                refused=True,
+                retry_after=1000,
+            ),
+        )
         curated(("A", "Q1"))
         out = _run(
             "--tier",
@@ -485,20 +768,42 @@ class TestSeedCommand:
             "venues",
             "--dry-run",
         )
+        # too long a pause to wait out
         assert len(queries) == 1
+        assert seed_places.MAX_QUERY_RETRY_AFTER < 1000
+        assert no_sleep == []
         assert (
-            "countries: 0 would fetch, 0 already present, 0 failed; query failed: too many requests"
-            in out
-        )
+            "countries: 0 would fetch, 0 already present, 0 failed; "
+            "query failed: too many requests"
+        ) in out
         for tier in ("cities", "venues"):
             assert (
                 f"{tier}: 0 would fetch, 0 already present, 0 failed; no query sent"
-                in out
-            )
+            ) in out
         # the curated list needs no query
         assert "curated: 1 would fetch" in out
+        assert "The Query Service refused a query" in out
+        assert "run the command again" in out
 
-    def test_limits(self, monkeypatch, fake_queue, no_sleep, curated):
+    def test_a_short_refusal_is_waited_out_once(
+        self, monkeypatch, fake_queue, no_sleep, clock
+    ):
+        refusal = SparqlError("too many requests", refused=True, retry_after=30)
+        queries = _answer(monkeypatch, refusal, [SeedEntry("Q142", "France", 1)])
+        out = _run("--tier", "countries", "--dry-run")
+        assert len(queries) == 2
+        assert 30 in no_sleep
+        assert "would fetch Q142 France" in out
+        queries = _answer(monkeypatch, refusal)
+        no_sleep.clear()
+        out = _run("--tier", "countries", "--tier", "cities", "--dry-run")
+        # asked again once only, and the next tier sends nothing
+        assert len(queries) == 2
+        assert (
+            "cities: 0 would fetch, 0 already present, 0 failed; no query sent" in out
+        )
+
+    def test_limits(self, monkeypatch, fake_queue, no_sleep, clock, curated):
         caps: list[int] = []
 
         def fake_query(query: str, cap: int) -> list[SeedEntry]:
@@ -508,8 +813,8 @@ class TestSeedCommand:
         monkeypatch.setattr(seed_places, "run_query", fake_query)
         _run("--tier", "countries", "--tier", "cities", "--dry-run")
         assert caps == [250, 300]
-        # the second query waits out the minute since the first
-        assert len(no_sleep) == 1 and 59 < no_sleep[0] <= 60
+        # the second query waits a minute after the first ended
+        assert no_sleep == [seed_places.QUERY_INTERVAL]
         caps.clear()
         _run("--tier", "cities", "--limit", "100000", "--dry-run")
         assert caps == [2000]
@@ -520,7 +825,20 @@ class TestSeedCommand:
         out = _run("--limit", "2", "--dry-run")
         assert "curated: 2 would fetch" in out
 
-    def test_venues_split_by_class_on_timeout(self, monkeypatch, fake_queue, no_sleep):
+    def test_query_waits_a_minute_after_the_previous_one_ended(
+        self, monkeypatch, fake_queue, no_sleep, clock
+    ):
+        def slow_query(query: str, cap: int) -> list[SeedEntry]:
+            clock[0] += 60
+            return []
+
+        monkeypatch.setattr(seed_places, "run_query", slow_query)
+        _run("--tier", "countries", "--tier", "cities", "--dry-run")
+        assert no_sleep == [seed_places.QUERY_INTERVAL]
+
+    def test_venues_split_by_class_on_timeout(
+        self, monkeypatch, fake_queue, no_sleep, clock
+    ):
         answers = {
             WikidataTypes.MUSEUM: [SeedEntry("Q1", "a", 50), SeedEntry("Q2", "b", 45)],
             WikidataTypes.ART_MUSEUM: [
@@ -528,13 +846,10 @@ class TestSeedCommand:
                 SeedEntry("Q3", "c", 90),
             ],
         }
-
         queries: list[list[str]] = []
 
         def fake_query(query: str, cap: int) -> list[SeedEntry]:
-            values = re.search(r"VALUES \?class \{([^}]*)\}", query)
-            assert values is not None
-            classes = re.findall(r"wd:(Q\d+)", values[1])
+            classes = [c[3:] for c in _selected(query)]
             queries.append(classes)
             if len(classes) > 1:
                 raise SparqlError("the query ran out of time on the server", True)
@@ -550,7 +865,7 @@ class TestSeedCommand:
         listed = re.findall(r"would fetch (Q\d+)", out)
         assert listed == ["Q3", "Q1"]
         # a minute between two queries
-        assert len(no_sleep) == len(venue_classes())
+        assert no_sleep == [seed_places.QUERY_INTERVAL] * len(venue_classes())
         # a class whose query fails is left out, and asked again next run
         assert f"query of class {WikidataTypes.LIBRARY} failed: HTTP 502" in out
         assert (
@@ -558,37 +873,25 @@ class TestSeedCommand:
             f"query failed for class {WikidataTypes.LIBRARY}"
         ) in out
 
-    def test_venues_stop_splitting_when_refused(
-        self, monkeypatch, fake_queue, no_sleep
-    ):
-        queries: list[str] = []
-
-        def fake_query(query: str, cap: int) -> list[SeedEntry]:
-            queries.append(query)
-            if len(queries) == 1:
-                raise SparqlError("the query ran out of time on the server", True)
-            raise SparqlError(
-                "too many requests, try again in 60 seconds", refused=True
-            )
-
-        monkeypatch.setattr(seed_places, "run_query", fake_query)
-        out = _run("--tier", "venues", "--dry-run")
-        assert len(queries) == 2
-        assert "query failed: too many requests, try again in 60 seconds" in out
-
     def test_venues_do_not_split_on_other_errors(
-        self, monkeypatch, fake_queue, no_sleep
+        self, monkeypatch, fake_queue, no_sleep, clock
     ):
-        queries: list[str] = []
-
-        def fake_query(query: str, cap: int) -> list[SeedEntry]:
-            queries.append(query)
-            raise SparqlError("too many requests, try again in 1000 seconds")
-
-        monkeypatch.setattr(seed_places, "run_query", fake_query)
+        queries = _answer(monkeypatch, SparqlError("HTTP 500"))
         out = _run("--tier", "venues", "--dry-run")
         assert len(queries) == 1
-        assert "query failed: too many requests, try again in 1000 seconds" in out
+        assert "query failed: HTTP 500" in out
+
+    def test_venues_stop_splitting_when_refused(
+        self, monkeypatch, fake_queue, no_sleep, clock
+    ):
+        queries = _answer(
+            monkeypatch,
+            SparqlError("the query ran out of time on the server", True),
+            SparqlError("the service refused the request (HTTP 403)", refused=True),
+        )
+        out = _run("--tier", "venues", "--dry-run")
+        assert len(queries) == 2
+        assert "query failed: the service refused the request (HTTP 403)" in out
 
     def test_bad_options(self):
         with pytest.raises(CommandError):
@@ -602,7 +905,7 @@ class TestNoDuplicateWithOpenStreetMap:
     """A place of OpenStreetMap and one of Wikidata with its QID are one."""
 
     def test_wikidata_after_openstreetmap(
-        self, fake_queue, mock_mode, no_sleep, curated
+        self, fake_queue, requests_made, no_sleep, curated
     ):
         site = SiteManager.get_site_by_url(
             "https://www.openstreetmap.org/node/690982176"
@@ -621,8 +924,8 @@ class TestNoDuplicateWithOpenStreetMap:
         assert wikidata.item_id == osm_place.pk
         assert Place.objects.count() == 1
 
-    def test_openstreetmap_after_wikidata(
-        self, fake_queue, mock_mode, no_sleep, curated
+    def test_openstreetmap_by_the_crawl_job(
+        self, fake_queue, requests_made, no_sleep, curated
     ):
         curated(("Louvre", "Q19675"))
         _run()
@@ -630,19 +933,46 @@ class TestNoDuplicateWithOpenStreetMap:
             id_type=IdType.WikiData, id_value="Q19675"
         ).item
         assert isinstance(place, Place)
-        # the crawl job the fetch queued fetches the OpenStreetMap element
         [args] = _crawl_jobs(fake_queue)
         SiteManager.fetch_related_resources_task(*args)
         osm = ExternalResource.objects.get(
             id_type=IdType.OpenStreetMap, id_value="relation/7515426"
         )
         assert osm.item_id == place.pk
-        # and so does a member who picks it from the search later
+        assert Place.objects.count() == 1
+
+    def test_openstreetmap_picked_before_the_crawl_job(
+        self, fake_queue, requests_made, no_sleep, curated
+    ):
+        curated(("Louvre", "Q19675"))
+        _run()
+        place = ExternalResource.objects.get(
+            id_type=IdType.WikiData, id_value="Q19675"
+        ).item
+        assert isinstance(place, Place)
+        assert not ExternalResource.objects.filter(
+            id_type=IdType.OpenStreetMap
+        ).exists()
+        # a member picks the same place from the search, the crawl job not run
         site = SiteManager.get_site_by_url(
             "https://www.openstreetmap.org/relation/7515426"
         )
         assert site is not None
-        resource = site.get_resource_ready(ignore_existing_content=True)
+        resource = site.get_resource_ready()
         assert resource is not None
         assert resource.item_id == place.pk
         assert Place.objects.count() == 1
+
+
+@pytest.mark.django_db(databases="__all__")
+def test_member_fetch_keeps_the_downloader_user_agent(requests_made):
+    """Only the seed command names the site; a pasted link sends what it did."""
+    site = WikiData(url="https://www.wikidata.org/wiki/Q1809902")
+    site.scrape()
+    assert requests_made == [
+        (
+            "https://www.wikidata.org/w/rest.php/wikibase/v1/entities/items/Q1809902",
+            BasicDownloader.headers["User-Agent"],
+        )
+    ]
+    assert BasicDownloader.headers["User-Agent"] != settings.NEODB_USER_AGENT

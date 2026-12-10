@@ -27,13 +27,26 @@ without a request, so a run can be repeated, and picks up where a failed or
 stopped one ended. Nothing links a place to the city or country it is in:
 neither site fills Place.within.
 
-Politeness, after https://wikitech.wikimedia.org/wiki/Robot_policy,
+Politeness, after the User-Agent policy
+(https://foundation.wikimedia.org/wiki/Policy:Wikimedia_Foundation_User-Agent_Policy),
+https://wikitech.wikimedia.org/wiki/Robot_policy,
 https://www.mediawiki.org/wiki/Wikimedia_APIs/Rate_limits and the query
 limits of https://www.mediawiki.org/wiki/Wikidata_Query_Service/User_Manual:
-one query at a time, a minute apart, with a 60 second timeout and the
-User-Agent of the instance; one entity at a time, at most one a second, with the User-Agent of
-the downloader of the site; after a 429 the run waits a minute, halves its
-pace and tries once more, and stops if it is refused again.
+
+- every request names the site in its User-Agent (NEODB_USER_AGENT), as a
+  bulk job must, in place of the browser string of the downloader
+- one query at a time, a minute after the previous one ended, given up after
+  60 seconds; a refused query (429, 403, 503) is asked again once when it
+  asks for a pause of at most 2 minutes, else no more queries go out in the
+  run
+- one request at a time to Wikidata and Commons, entity or picture, at most
+  one a second; after a 429 the run waits a minute, halves its pace and tries
+  once more, and stops if it is refused again
+- the run stops after 10 places in a row have failed
+
+A picture that could not be downloaded is counted in the summary, and a run
+again adds it; a place with its cover, or with no picture on Wikidata, gets
+no request.
 """
 
 import contextvars
@@ -41,19 +54,28 @@ import json
 import logging
 import re
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, TypeVar
 
 import httpx
 from auditlog.context import set_actor
 from django.conf import settings
+from django.core.files.base import ContentFile
 from django.core.management.base import CommandParser
 
-from catalog.common.downloaders import RESPONSE_QUOTA_EXCEEDED, DownloadError
-from catalog.models import ExternalResource, IdType, Place, PlaceKind
+from catalog.common.downloaders import (
+    RESPONSE_QUOTA_EXCEEDED,
+    BasicDownloader,
+    BasicImageDownloader,
+    DownloadError,
+    get_mock_mode,
+)
+from catalog.models import ExternalResource, IdType, Item, Place, PlaceKind
 from catalog.sites.wikidata import WikiData, WikidataTypes
 from common.management.base import CommandError, SiteCommand
+from common.models.misc import is_missing_cover
+from common.validators import is_valid_url
 
 from .seed_catalog import QueueWaitMixin
 
@@ -65,12 +87,17 @@ SPARQL_TIMEOUT = 60
 SPARQL_MAX_BYTES = 16 * 1024 * 1024
 # tests answer queries through a mock transport
 _transport: httpx.BaseTransport | None = None
-# seconds between the starts of two entity fetches; a 429 doubles it. A
-# client that Wikimedia cannot identify may make 10 API requests a minute.
+# seconds between the starts of two requests to Wikidata or Commons; a 429
+# doubles it. With a User-Agent that names the site, Wikimedia allows 200 API
+# requests a minute; it allows a client it cannot identify 10.
 ENTITY_INTERVAL = 1.0
 MAX_ENTITY_INTERVAL = 30.0
 # the API limits are counted per minute
 RATE_LIMITED_WAIT = 60.0
+# a pause asked by the Query Service that a run waits out, at most
+MAX_QUERY_RETRY_AFTER = 120
+# failed places in a row that end the run: the service is down or refuses
+MAX_FAILURES_IN_A_ROW = 10
 # seconds from the end of a query to the start of the next: the Query Service
 # gives a client 60 seconds of processing time a minute, and in an outage one
 # query a minute
@@ -174,11 +201,19 @@ class SeedEntry(NamedTuple):
 
 
 class SparqlError(Exception):
-    def __init__(self, message: str, timed_out: bool = False, refused: bool = False):
+    def __init__(
+        self,
+        message: str,
+        timed_out: bool = False,
+        refused: bool = False,
+        retry_after: int | None = None,
+    ):
         super().__init__(message)
         self.timed_out = timed_out
         # the service asked for no more queries for a while
         self.refused = refused
+        # the seconds it asked for, when it gave them as a number
+        self.retry_after = retry_after
 
 
 def _values(classes: Iterable[str]) -> str:
@@ -300,7 +335,8 @@ def run_query(query: str, cap: int) -> list[SeedEntry]:
         "Accept": "application/sparql-results+json",
     }
     timed_out = SparqlError(f"no answer within {SPARQL_TIMEOUT} seconds", True)
-    # the timeout of httpx bounds each read, so a slow answer is cut here
+    # the timeout of httpx bounds each read, not the answer, so the deadline is
+    # checked as the answer arrives; a read that stalls can add one timeout
     deadline = _now() + SPARQL_TIMEOUT
     body = bytearray()
     try:
@@ -322,38 +358,91 @@ def run_query(query: str, cap: int) -> list[SeedEntry]:
         raise timed_out
     except httpx.HTTPError as e:
         raise SparqlError(f"the request failed: {type(e).__name__}")
-    if response.status_code in (429, 503):
-        retry = response.headers.get("Retry-After") or "60"
-        reason = (
-            "too many requests"
-            if response.status_code == 429
-            else "the service is unavailable"
-        )
-        raise SparqlError(f"{reason}, try again in {retry} seconds", refused=True)
-    if response.status_code != 200:
+    status = response.status_code
+    if status in (403, 429, 503):
+        header = (response.headers.get("Retry-After") or "").strip()
+        retry_after = int(header) if header.isdecimal() else None
+        reason = {
+            403: "the service refused the request (HTTP 403)",
+            429: "too many requests (HTTP 429)",
+            503: "the service is unavailable (HTTP 503)",
+        }[status]
+        if retry_after is not None:
+            reason += f", try again in {retry_after} seconds"
+        raise SparqlError(reason, refused=True, retry_after=retry_after)
+    on_server = SparqlError("the query ran out of time on the server", True)
+    if status != 200:
         if b"TimeoutException" in body:
-            raise SparqlError("the query ran out of time on the server", True)
-        raise SparqlError(f"HTTP {response.status_code}")
+            raise on_server
+        raise SparqlError(f"HTTP {status}")
     try:
         data = json.loads(body)
     except ValueError:
+        # an answer cut off by the deadline of the server ends in its error
+        if b"TimeoutException" in body:
+            raise on_server
         raise SparqlError("the answer is not JSON")
     return parse_bindings(data, cap)
 
 
-def present_qids(qids: Iterable[str]) -> set[str]:
-    """QIDs whose Wikidata resource is linked to an item already."""
+class Present(NamedTuple):
+    # the picture Wikidata gives, and whether the place lacks a cover
+    cover_image_url: str | None
+    missing_cover: bool
+
+
+def present_entities(qids: Iterable[str]) -> dict[str, Present]:
+    """The QIDs whose Wikidata resource is linked to an item already."""
     qids = list(qids)
-    found: set[str] = set()
+    found: dict[str, Present] = {}
     for start in range(0, len(qids), 1000):
-        found.update(
-            ExternalResource.objects.filter(
-                id_type=IdType.WikiData,
-                id_value__in=qids[start : start + 1000],
-                item__isnull=False,
-            ).values_list("id_value", flat=True)
-        )
+        rows = ExternalResource.objects.filter(
+            id_type=IdType.WikiData,
+            id_value__in=qids[start : start + 1000],
+            item__isnull=False,
+        ).values_list("id_value", "metadata__cover_image_url", "item__cover")
+        for qid, url, cover in rows:
+            found[qid] = Present(
+                url if isinstance(url, str) and url else None,
+                is_missing_cover(cover),
+            )
     return found
+
+
+def _headers() -> dict[str, str]:
+    """The headers of the downloader, with a User-Agent that names the site."""
+    return {**BasicDownloader.headers, "User-Agent": settings.NEODB_USER_AGENT}
+
+
+class _PictureDownloader(BasicImageDownloader):
+    """Tells a 429 apart from other refusals, which the image downloader
+    counts as invalid content."""
+
+    # the parent is inferred to return only the codes it names
+    def validate_response(self, response: Any) -> int:  # pyrefly: ignore[bad-override]
+        if response is not None and response.status_code == 429:
+            return RESPONSE_QUOTA_EXCEEDED
+        return super().validate_response(response)
+
+
+def download_picture(url: str, page_url: str) -> tuple[bytes, str] | None:
+    """The picture at ``url`` and its extension, None when it cannot be had;
+    a 429 raises DownloadError."""
+    if not get_mock_mode() and not is_valid_url(url):
+        return None
+    downloader = _PictureDownloader(url, page_url)
+    # keeps the Referer the downloader sets
+    downloader.headers = {**downloader.headers, **_headers()}
+    try:
+        content = downloader.download().content
+    except DownloadError as e:
+        if e.response_type == RESPONSE_QUOTA_EXCEEDED:
+            raise
+        logger.warning("unable to download a picture", extra={"url": url})
+        return None
+    if not content or not downloader.extention:
+        return None
+    return content, downloader.extention
 
 
 def _now() -> float:
@@ -368,12 +457,35 @@ def _sleep(seconds: float) -> None:
 class Tally:
     fetched: int = 0
     present: int = 0
+    # in a tier before this one in the same run: fetched, listed or failed
+    earlier: int = 0
+    covers_added: int = 0
     failed: list[str] = field(default_factory=list)
+    no_cover: list[str] = field(default_factory=list)
     error: str = ""
 
 
-class RateLimited(Exception):
+class Stop(Exception):
+    """Ends the run; its message says why."""
+
+
+class NotAPlace(Exception):
     pass
+
+
+T = TypeVar("T")
+
+
+def _reason(qid: str, e: Exception) -> str:
+    """What an admin reads for a failed place; the unexpected is logged."""
+    if isinstance(e, NotAPlace):
+        return str(e)
+    if isinstance(e, DownloadError):
+        # an expected third-party failure, so a warning
+        logger.warning(f"unable to fetch {qid}", extra={"exception": e})
+        return "download failed"
+    logger.error(f"error fetching {qid}", extra={"exception": e})
+    return str(e) or type(e).__name__
 
 
 class Command(QueueWaitMixin, SiteCommand):
@@ -412,7 +524,7 @@ class Command(QueueWaitMixin, SiteCommand):
             action="store_true",
             help=(
                 "list the entities that would be fetched and fetch none; the "
-                "countries, cities and venues tiers still send their query"
+                "countries, cities and venues tiers still send their queries"
             ),
         )
         self.add_wait_arguments(parser)
@@ -436,36 +548,46 @@ class Command(QueueWaitMixin, SiteCommand):
         chosen = set(options["tier"] or ["curated"])
         self.dry_run: bool = options["dry_run"]
         self.interval = ENTITY_INTERVAL
-        self.next_fetch = 0.0
+        self.next_request = 0.0
         self.last_query: float | None = None
+        self.failures_in_a_row = 0
+        # the QIDs this run fetched, listed, gave a cover or failed on
+        self.seen: set[str] = set()
         tallies: dict[str, Tally] = {}
-        stopped = False
-        refused = False
+        stopped = ""
+        refused = ""
         for tier in TIERS:
             if tier not in chosen:
                 continue
             tally = tallies[tier] = Tally()
             self.stdout.write(self.style.MIGRATE_HEADING(tier))
             if refused and tier != "curated":
-                # it asked for a pause longer than this run should wait
                 tally.error = "no query sent, as the Query Service refused one"
                 self.stdout.write(self.style.ERROR(f"  {tally.error}"))
                 continue
             try:
                 entries = self._entries(tier, limit, options, tally)
             except SparqlError as e:
-                refused |= e.refused
                 tally.error = f"query failed: {e}"
                 self.stdout.write(self.style.ERROR(f"  {tally.error}"))
+                if e.refused:
+                    refused = str(e)
                 continue
             try:
                 self._seed(entries, tally)
-            except RateLimited:
-                tally.error = "Wikidata refused requests (HTTP 429); stopped"
+            except Stop as e:
+                stopped = tally.error = str(e)
                 self.stdout.write(self.style.ERROR(f"  {tally.error}"))
-                stopped = True
                 break
         self._summary(tallies)
+        if refused:
+            self.stdout.write(
+                self.style.WARNING(
+                    f"The Query Service refused a query: {refused}. Wait the "
+                    "time it asks, or an hour when it gives none, and run the "
+                    "command again; it skips what is fetched."
+                )
+            )
         if stopped:
             self.stdout.write(
                 self.style.WARNING(
@@ -519,62 +641,118 @@ class Command(QueueWaitMixin, SiteCommand):
 
     def _query(self, query: str, cap: int) -> list[SeedEntry]:
         """Run a query a minute after the previous one ended: a query that
-        ran for a minute has used the processing time of that minute."""
-        if self.last_query is not None:
-            wait = self.last_query + QUERY_INTERVAL - _now()
-            if wait > 0:
-                _sleep(wait)
-        start = _now()
-        try:
-            entries = run_query(query, cap)
-        finally:
-            self.last_query = _now()
-        self.stdout.write(
-            f"  query: {len(entries)} entities in {self.last_query - start:.1f}s"
-        )
-        return entries
+        ran for a minute has used the processing time of that minute. A
+        refusal that asks for a short pause is waited out and asked again
+        once."""
+        for attempt in (1, 2):
+            if self.last_query is not None:
+                wait = self.last_query + QUERY_INTERVAL - _now()
+                if wait > 0:
+                    _sleep(wait)
+            start = _now()
+            try:
+                entries = run_query(query, cap)
+            except SparqlError as e:
+                retry = e.retry_after
+                if (
+                    attempt == 2
+                    or not e.refused
+                    or retry is None
+                    or retry > MAX_QUERY_RETRY_AFTER
+                ):
+                    raise
+                self.stdout.write(
+                    self.style.WARNING(
+                        f"  the Query Service asked to wait {retry}s; asking again once"
+                    )
+                )
+                _sleep(retry)
+                continue
+            finally:
+                self.last_query = _now()
+            self.stdout.write(
+                f"  query: {len(entries)} entities in {self.last_query - start:.1f}s"
+            )
+            return entries
+        raise AssertionError("unreachable")
 
     def _seed(self, entries: list[SeedEntry], tally: Tally) -> None:
-        present = present_qids(e.qid for e in entries)
+        present = present_entities(e.qid for e in entries)
         for entry in entries:
-            if entry.qid in present:
-                tally.present += 1
+            qid = entry.qid
+            if qid in self.seen:
+                tally.earlier += 1
                 continue
+            known = present.get(qid)
+            if known is not None:
+                tally.present += 1
+                if known.missing_cover and known.cover_image_url:
+                    # a picture an earlier run could not download
+                    self._add_cover(entry, tally)
+                continue
+            self.seen.add(qid)
             if self.dry_run:
                 tally.fetched += 1
-                self.stdout.write(f"  would fetch {entry.qid} {entry.label}")
+                self.stdout.write(f"  would fetch {qid} {entry.label}")
                 continue
-            reason = self._fetch(entry.qid)
-            if reason:
-                tally.failed.append(f"{entry.qid} {entry.label}: {reason}")
-                self.stdout.write(self.style.ERROR(f"  {entry.label}: {reason}"))
-            else:
-                tally.fetched += 1
+            result = self._step(entry, tally, lambda: self._fetch(qid))
+            if result is None:
+                continue
+            tally.fetched += 1
+            title, no_cover = result
+            self.stdout.write(f"  {title}")
+            if no_cover:
+                tally.no_cover.append(f"{qid} {entry.label}: {no_cover}")
+
+    def _add_cover(self, entry: SeedEntry, tally: Tally) -> None:
+        self.seen.add(entry.qid)
+        if self.dry_run:
+            self.stdout.write(f"  would add the cover of {entry.qid} {entry.label}")
+            return
+        added = self._step(entry, tally, lambda: self._download_cover(entry.qid))
+        if added:
+            tally.covers_added += 1
+            self.stdout.write(f"  added the cover of {entry.label}")
+        elif added is False:
+            tally.no_cover.append(
+                f"{entry.qid} {entry.label}: the picture could not be downloaded"
+            )
+
+    def _step(self, entry: SeedEntry, tally: Tally, work: Callable[[], T]) -> T | None:
+        """Run the requests of one place; None when they failed, counted."""
+        try:
+            result = work()
+        except Stop:
+            raise
+        except Exception as e:
+            reason = _reason(entry.qid, e)
+            tally.failed.append(f"{entry.qid} {entry.label}: {reason}")
+            self.stdout.write(self.style.ERROR(f"  {entry.label}: {reason}"))
+            self.failures_in_a_row += 1
+            if self.failures_in_a_row >= MAX_FAILURES_IN_A_ROW:
+                raise Stop(f"{MAX_FAILURES_IN_A_ROW} places in a row failed; stopped")
+            return None
+        self.failures_in_a_row = 0
+        return result
 
     def _pace(self) -> None:
-        wait = self.next_fetch - _now()
+        wait = self.next_request - _now()
         if wait > 0:
             _sleep(wait)
-        self.next_fetch = _now() + self.interval
+        self.next_request = _now() + self.interval
 
-    def _fetch(self, qid: str) -> str | None:
-        """Fetch one entity as a place; the reason it failed, or None."""
-        site = WikiData(id_value=qid)
+    def _paced(self, request: Callable[[], T]) -> T:
+        """Send one request to Wikidata or Commons at the pace of the run; a
+        429 slows the run down and is asked again once, then ends the run."""
         for attempt in (1, 2):
             self._pace()
             try:
-                content = site.scrape()
-                model = content.metadata.get("preferred_model")
-                if model != Place.__name__:
-                    # nothing is saved for an entity that is not a place
-                    return f"not a place but {model}"
-                resource = site.get_resource_ready(preloaded_content=content)
+                return request()
             except DownloadError as e:
                 if e.response_type != RESPONSE_QUOTA_EXCEEDED:
-                    logger.warning(f"unable to fetch {qid}", extra={"exception": e})
-                    return "download failed"
+                    raise
                 if attempt == 2:
-                    raise RateLimited()
+                    raise Stop("Wikidata refused requests (HTTP 429); stopped")
                 self.stdout.write(
                     self.style.WARNING(
                         f"  Wikidata asked to slow down; waiting {RATE_LIMITED_WAIT:.0f}s"
@@ -582,16 +760,72 @@ class Command(QueueWaitMixin, SiteCommand):
                 )
                 _sleep(RATE_LIMITED_WAIT)
                 self.interval = min(self.interval * 2, MAX_ENTITY_INTERVAL)
-                continue
-            except Exception as e:
-                logger.error(f"error fetching {qid}", extra={"exception": e})
-                return str(e) or type(e).__name__
-            item = resource.item if resource else None
-            if not isinstance(item, Place):
-                return "no place"
-            self.stdout.write(f"  {item.display_title}")
+        raise AssertionError("unreachable")
+
+    def _fetch(self, qid: str) -> tuple[str, str]:
+        """Fetch one entity as a place, with its picture; its title, and why
+        it has no cover when it has none. Raises when it fails."""
+        site = WikiData(id_value=qid)
+        site.request_headers = _headers()
+        content = self._paced(site.scrape)
+        model = content.metadata.get("preferred_model")
+        if model != Place.__name__:
+            # nothing is saved for an entity that is not a place
+            raise NotAPlace(f"not a place but {model}")
+        url = content.metadata.get("cover_image_url")
+        picture = None
+        if isinstance(url, str) and url:
+            page = site.url or ""
+            picture = self._paced(lambda: download_picture(url, page))
+            if picture:
+                content.cover_image, content.cover_image_extention = picture
+            else:
+                # else the resource downloads it once more, unpaced
+                del content.metadata["cover_image_url"]
+        resource = site.get_resource()
+        if resource.pk and resource.ready:
+            # an earlier fetch left the resource without an item; the item is
+            # made from this content, not from that one
+            resource.update_content(content)
+        resource = site.get_resource_ready(preloaded_content=content)
+        if resource is None or resource.item is None:
+            raise NotAPlace("no place")
+        if url and not picture:
+            # kept, so that a run again adds the cover
+            resource.metadata["cover_image_url"] = url
+            resource.save(update_fields=["metadata"])
+        item = resource.item
+        if not isinstance(item, Place):
+            raise NotAPlace("no place")
+        if item.has_cover():
+            no_cover = ""
+        elif url:
+            no_cover = "the picture could not be downloaded; a run again adds it"
+        else:
+            no_cover = "Wikidata has no picture"
+        return item.display_title, no_cover
+
+    def _download_cover(self, qid: str) -> bool | None:
+        """Download the picture of a fetched place that has no cover; None
+        when there is nothing to do."""
+        resource = ExternalResource.objects.filter(
+            id_type=IdType.WikiData, id_value=qid
+        ).first()
+        linked: Item | None = resource.item if resource else None
+        item = linked.final_item if linked else None
+        url = (resource.metadata or {}).get("cover_image_url") if resource else None
+        if resource is None or item is None or item.has_cover() or not url:
             return None
-        return None
+        page = resource.url
+        picture = self._paced(lambda: download_picture(url, page))
+        if not picture:
+            return False
+        image, extension = picture
+        resource.cover = ContentFile(image, name=f"temp.{extension}")
+        resource.save()
+        item.cover = resource.cover
+        item.save()
+        return True
 
     def _summary(self, tallies: dict[str, Tally]) -> None:
         self.stdout.write(self.style.MIGRATE_HEADING("Summary"))
@@ -601,10 +835,21 @@ class Command(QueueWaitMixin, SiteCommand):
                 f"  {tier}: {tally.fetched} {verb}, {tally.present} already "
                 f"present, {len(tally.failed)} failed"
             )
+            if tally.earlier:
+                line += f", {tally.earlier} in an earlier tier"
+            if tally.covers_added:
+                line += f", {tally.covers_added} covers added"
+            if tally.no_cover:
+                line += f", {len(tally.no_cover)} without a cover"
             if tally.error:
                 line += f"; {tally.error}"
             self.stdout.write(line)
-        failed = [(t, f) for t, tally in tallies.items() for f in tally.failed]
+        no_cover = [(t, e) for t, tally in tallies.items() for e in tally.no_cover]
+        if no_cover:
+            self.stdout.write(self.style.WARNING(f"No cover for {len(no_cover)}:"))
+            for tier, entry in no_cover:
+                self.stdout.write(f"  {tier}: {entry}")
+        failed = [(t, e) for t, tally in tallies.items() for e in tally.failed]
         if failed:
             self.stdout.write(self.style.ERROR(f"Failed for {len(failed)}:"))
             for tier, entry in failed:
