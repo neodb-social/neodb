@@ -104,5 +104,32 @@ This fetches 90 items and takes several minutes. `--wait` holds until the queued
 
 Each category needs the API key for its source in `.env`: `GOOGLE_API_KEY` for books, `IGDB_API_CLIENT_ID` and `IGDB_API_CLIENT_SECRET` for games, and `TMDB_API_V3_KEY` for films and TV shows. See [Configuration](configuration.md) for these keys. Albums come from MusicBrainz and need no key.
 
+## Add well known places (optional)
+
+A new instance has no places either. A member who searches the Places tab gets results from OpenStreetMap, and a place is added to the catalog when a member picks one. To have well known places in the catalog from the start, so that a first search for "Louvre" or "Tokyo" finds them, fetch them from Wikidata:
+
+```
+docker compose --profile production run --rm shell neodb-manage seed_places --wait
+```
+
+This fetches the `curated` tier, a fixed list of 63 world cities and cultural venues on all continents: museums, theatres and opera houses, concert halls, cinemas, libraries, a bookshop and convention centres. Add more with `--tier`, which you can give more than once:
+
+| Tier | What it fetches | Count | Time |
+|---|---|---|---|
+| `curated` | the fixed list | 63 | about 10 minutes |
+| `countries` | all sovereign states | about 200 | about 25 minutes |
+| `cities` | cities with at least `--city-population` people (default 1000000), the largest first | at most `--limit` (default 300, at most 2000) | about 40 minutes for 300 |
+| `venues` | museums, theatres, opera houses, concert halls, cinemas, libraries, bookshops and convention centres with coordinates and at least `--venue-sitelinks` Wikipedia and other Wikimedia pages (default 40), the most linked first | about 170 with the default 40, at most `--limit` (default 500, at most 5000) | about 40 minutes for 170, of which a quarter of an hour of queries |
+
+The times assume about 8 places a minute, which is what Wikidata allowed a test instance. For example, `neodb-manage seed_places --tier countries --tier cities --tier venues --wait` fetches the three larger tiers. The tiers run in the order countries, cities, curated, venues, whatever the order of the options. `--dry-run` lists what would be fetched and fetches nothing; the `countries`, `cities` and `venues` tiers still send their query to the Wikidata Query Service to know the list. At the end the command shows, for each tier, how many places it fetched, how many were in the catalog already, and which failed.
+
+The command is safe to run again. A place that is in the catalog already is skipped without a request, so a run that stopped part way continues where it ended. One failed place does not stop the run.
+
+The command is polite to Wikidata. It sends one query at a time to the Query Service, a minute apart, and gives up on a query after 60 seconds; if the one query of the `venues` tier runs out of time, it asks again one class of venue at a time. It fetches one place at a time, at most one a second. If Wikidata answers that there are too many requests, the command waits a minute and halves its pace; if Wikidata refuses again, the command stops, and you can run it again later. Places are fetched as when a member pastes a Wikidata link, so each gets its names in the site languages, its picture, its coordinates and its website. A place that Wikidata links to OpenStreetMap also gets its address and opening hours from Nominatim, in the background, one lookup a second for the whole site; `--wait` holds until those lookups are done. The `venues` tier with a high `--limit` makes thousands of these lookups; if you expect that, consider your own Nominatim (see `NEODB_NOMINATIM_URL` in [Configuration](configuration.md)).
+
+A place from Wikidata and the same place from OpenStreetMap become one place in the catalog, whichever comes first. Places are not put inside their city or country: an editor can set "within" on the place page.
+
+All other places arrive on demand, when members search for them.
+
 ## What now?
 Now your instance should be ready to serve. More tweaks are available, see [Configuration](configuration.md) for options.
