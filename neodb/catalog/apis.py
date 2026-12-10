@@ -30,6 +30,8 @@ from .models import (
     AlbumSchema,
     Edition,
     EditionSchema,
+    Exhibition,
+    ExhibitionSchema,
     Game,
     GameSchema,
     Item,
@@ -43,6 +45,8 @@ from .models import (
     PerformanceProduction,
     PerformanceProductionSchema,
     PerformanceSchema,
+    Place,
+    PlaceSchema,
     Podcast,
     PodcastEpisode,
     PodcastEpisodeSchema,
@@ -56,6 +60,7 @@ from .models import (
     TVShowSchema,
     Work,
 )
+from .models.place import parse_nearby
 from .recommendation import (
     blended_for_discover,
     can_show_reco,
@@ -74,6 +79,7 @@ from .search.utils import (
 from .sites.fedi import FediverseInstance
 
 PAGE_SIZE = 20
+NEARBY_API_RADIUS_M = 2000
 
 
 class SearchResult(Schema):
@@ -88,6 +94,8 @@ class SearchResult(Schema):
         | PerformanceSchema
         | PodcastEpisodeSchema
         | PeopleSchema
+        | PlaceSchema
+        | ExhibitionSchema
     ]
     pages: int
     count: int
@@ -171,6 +179,8 @@ class SearchableItemCategory(Enum):
     Game = "game"
     Podcast = "podcast"
     Performance = "performance"
+    Exhibition = "exhibition"
+    Place = "place"
 
 
 class CreditItemType(str, Enum):
@@ -188,6 +198,7 @@ class CreditItemType(str, Enum):
     PodcastEpisode = "podcastepisode"
     Performance = "performance"
     PerformanceProduction = "performanceproduction"
+    Exhibition = "exhibition"
     Work = "work"
 
 
@@ -206,6 +217,7 @@ _CREDIT_ITEM_MODELS: dict[CreditItemType, type[Item]] = {
     CreditItemType.PodcastEpisode: PodcastEpisode,
     CreditItemType.Performance: Performance,
     CreditItemType.PerformanceProduction: PerformanceProduction,
+    CreditItemType.Exhibition: Exhibition,
     CreditItemType.Work: Work,
 }
 
@@ -221,6 +233,7 @@ _CANONICAL_CREDIT_ITEM_TYPES: dict[type[Item], CreditItemType] = {
     PodcastEpisode: CreditItemType.PodcastEpisode,
     Performance: CreditItemType.Performance,
     PerformanceProduction: CreditItemType.PerformanceProduction,
+    Exhibition: CreditItemType.Exhibition,
     Work: CreditItemType.Work,
 }
 
@@ -438,6 +451,28 @@ def trending_podcast(request):
 )
 def trending_performance(request):
     return _get_trending("trending_performance")
+
+
+@api.get(
+    "/trending/place/",
+    response={200: list[ItemSchema]},
+    summary="Trending places in catalog",
+    auth=None,
+    tags=["trending"],
+)
+def trending_place(request):
+    return _get_trending("trending_place")
+
+
+@api.get(
+    "/trending/exhibition/",
+    response={200: list[ItemSchema]},
+    summary="Trending exhibitions in catalog",
+    auth=None,
+    tags=["trending"],
+)
+def trending_exhibition(request):
+    return _get_trending("trending_exhibition")
 
 
 @api.get(
@@ -829,6 +864,87 @@ def get_performance(request, item_uuid: str, response: HttpResponse):
 )
 def get_performance_production(request, item_uuid: str, response: HttpResponse):
     return _get_item(PerformanceProduction, item_uuid, response)
+
+
+class NearbyPlaceSchema(PlaceSchema):
+    distance: int = Field(description="distance from the given point, in metres")
+
+    @staticmethod
+    def resolve_distance(obj: Place) -> int:
+        return round(obj.distance)
+
+
+class NearbyPlaceList(Schema):
+    data: list[NearbyPlaceSchema]
+    has_more: bool = Field(
+        description="whether more places are within the radius than `limit`"
+    )
+
+
+# declared before /place/{item_uuid}, which would take "nearby" for a uuid
+@api.get(
+    "/place/nearby",
+    response={200: NearbyPlaceList, 400: Result},
+    summary="Places near a point",
+    auth=None,
+    tags=["catalog"],
+)
+def nearby_places(
+    request,
+    lat: str | None = None,
+    lon: str | None = None,
+    radius: str | None = None,
+    limit: str | None = None,
+):
+    """
+    Places within `radius` metres (default 2000, at most 50000) of the point
+    at `lat` and `lon` in decimal degrees, the nearest first, at most `limit`
+    of them (default 20, at most 100), each with its `distance` in metres;
+    `has_more` tells if more are within the radius.
+
+    A missing or bad value is a 400. Deleted and merged places, countries and
+    regions are left out. The point is not stored, but as it is in the query,
+    it is in the access log of the server.
+    """
+    try:
+        latitude, longitude, radius_m, size = parse_nearby(
+            lat, lon, radius, limit, NEARBY_API_RADIUS_M, PAGE_SIZE
+        )
+    except ValueError:
+        return Status(400, {"message": "Invalid parameter"})
+    qs = Place.nearby_queryset(latitude, longitude, radius_m)
+    places = list(qs[: size + 1]) if qs is not None else []
+    has_more = len(places) > size
+    places = places[:size]
+    if places:
+        prefetch_related_objects(
+            places,
+            "within",
+            Item.credits_prefetch(),
+            Item.external_resources_prefetch(),
+        )
+        Rating.attach_to_items(places)
+    return Status(200, {"data": places, "has_more": has_more})
+
+
+@api.get(
+    "/place/{item_uuid}",
+    response={200: PlaceSchema, 302: RedirectedResult, 404: Result},
+    auth=None,
+    tags=["catalog"],
+)
+def get_place(request, item_uuid: str, response: HttpResponse):
+    return _get_item(Place, item_uuid, response)
+
+
+@api.get(
+    "/exhibition/{item_uuid}",
+    response={200: ExhibitionSchema, 302: RedirectedResult, 404: Result},
+    auth=None,
+    tags=["catalog"],
+)
+def get_exhibition(request, item_uuid: str, response: HttpResponse):
+    return _get_item(Exhibition, item_uuid, response)
 
 
 class RecommendationResult(Schema):

@@ -7,19 +7,13 @@ from django.utils.translation import gettext_lazy as _
 
 from catalog.models import Item
 
-from .attachment import (
-    Attachment,
-    pending_source_for_post_attachment,
-    source_for_post_attachment,
-)
+from .attachment import Attachment, PostMediaMixin
 from .common import Content
 from .renderers import has_spoiler, render_spoiler_text, render_text, spoiler_warning
 from .shelf import ShelfMember
 
 if TYPE_CHECKING:
     from django_stubs_ext import StrOrPromise
-
-    from takahe.models import PostAttachment
 
 _progress = re.compile(
     r"(.*\s)?(?P<prefix>(p|pg|page|ch|chapter|pt|part|e|ep|episode|trk|track|cycle))(\s|\.|#)*(?P<value>([\d\:\.\-]+))\s*(?P<postfix>(%))?(\s|\n|\.|。)?$",
@@ -36,14 +30,12 @@ _number = re.compile(r"^[\s\d\:\.]+$")
 _separaters = {"–", "―", "−", "—", "-"}
 
 
-class Note(Content):
+class Note(PostMediaMixin, Content):
     post_when_save = True
     index_when_save = True
-    # Set by the NDJSON importer before the save that posts: the registry
-    # rows then describe the post's media exactly, including "none". Off by
-    # default, so an ordinary save never touches media the Mastodon API put
-    # on the post.
-    post_media_from_records: bool = False
+    # post_media_from_records is set by the NDJSON importer before the save
+    # that posts. Off by default, so an ordinary save never touches media the
+    # Mastodon API put on the post.
     webhook_event = "note"
 
     class ProgressType(models.TextChoices):
@@ -281,14 +273,6 @@ class Note(Content):
             Attachment.sync_from_post(note, post)
         return note
 
-    @property
-    def attachment_list(self) -> list[Attachment]:
-        """Registry rows to render, in creation order."""
-        # .all() so a prefetch is honored; Attachment.Meta.ordering keeps the
-        # sequence stable, which the templates depend on (their lightbox
-        # anchors are keyed off forloop.counter)
-        return list(self.attachment_records.all())
-
     @cached_property
     def shelfmember(self) -> ShelfMember | None:
         return ShelfMember.objects.filter(item=self.item, owner=self.owner).first()
@@ -323,35 +307,6 @@ class Note(Content):
             if attachments:
                 params["attachments"] = attachments
         return params
-
-    def _build_post_attachments(self) -> list | None:
-        """Takahe attachments matching the registry rows, or None to keep.
-
-        A note composed through the Mastodon API gets its media the other way
-        round: the post carries it first and ``Attachment.sync_from_post``
-        mirrors it into rows, so this only runs when the importer has flagged
-        the rows as authoritative. Rows already on the post are kept, files
-        not on it are uploaded, and post media no row describes (a previous
-        import, or media the archive no longer has) is dropped -- an empty
-        list clears the post. Pointer rows have no file and cannot be posted.
-        """
-        if not self.post_media_from_records:
-            return None
-        post = self.latest_post
-        on_post: dict[str, "PostAttachment"] = {}
-        for pa in post.attachments.all() if post else []:
-            # both source forms sync_from_post writes
-            on_post[source_for_post_attachment(pa.pk)] = pa
-            on_post[pending_source_for_post_attachment(pa.pk)] = pa
-        attachments = []
-        for a in self.attachment_records.all():
-            if a.source in on_post:
-                attachments.append(on_post[a.source])
-            else:
-                pa = a.to_post_attachment()
-                if pa:
-                    attachments.append(pa)
-        return attachments
 
     def to_post_params(self) -> dict[str, Any]:
         footer = f'\n<p>—<br><a href="{self.item.absolute_url}">{self.item.display_title}</a> {self.progress_display}\n</p>'

@@ -5,6 +5,7 @@ Uses the Wikidata REST API: https://www.wikidata.org/wiki/Wikidata:REST_API
 """
 
 import logging
+import re
 from collections.abc import Callable
 from urllib.parse import quote, urlencode
 
@@ -21,11 +22,16 @@ from catalog.common.downloaders import BasicDownloader, DownloadError
 from catalog.models import (
     Album,
     Edition,
+    Exhibition,
+    ExhibitionKind,
     Game,
     Item,
     Movie,
     People,
     Performance,
+    Place,
+    PlaceKind,
+    PlaceType,
     Podcast,
     PodcastEpisode,
     TVEpisode,
@@ -33,6 +39,7 @@ from catalog.models import (
     TVShow,
     Work,
 )
+from catalog.models.place import coerce_coordinates
 from catalog.sites.openlibrary import OpenLibrary
 from common.models.lang import SITE_PREFERRED_LANGUAGES
 
@@ -105,6 +112,33 @@ class WikidataTypes:
     ANIMATION_STUDIO = "Q1107679"  # animation studio
     FILM_STUDIO = "Q375336"  # film studio
     THEATER_COMPANY = "Q742421"  # theatre company
+    # Place types
+    COUNTRY = "Q6256"  # country
+    SOVEREIGN_STATE = "Q3624078"  # sovereign state
+    CITY = "Q515"  # city
+    BIG_CITY = "Q1549591"  # big city
+    METROPOLIS = "Q200250"  # metropolis
+    MUSEUM = "Q33506"  # museum
+    ART_MUSEUM = "Q207694"  # art museum
+    NATIONAL_MUSEUM = "Q17431399"  # national museum
+    MOVIE_THEATER = "Q41253"  # movie theater
+    THEATRE_BUILDING = "Q24354"  # theatre building
+    OPERA_HOUSE = "Q153562"  # opera house
+    CONCERT_HALL = "Q1060829"  # concert hall
+    LIBRARY = "Q7075"  # library
+    NATIONAL_LIBRARY = "Q22806"  # national library
+    BOOK_SHOP = "Q1365056"  # book shop
+    CONVENTION_CENTER = "Q1378975"  # convention center
+    # Exhibition types; film festival, book fair and fan convention are left
+    # out, as their instances are mostly the yearly series, not one edition
+    EXHIBITION = "Q464980"  # exhibition
+    ART_EXHIBITION = "Q667276"  # art exhibition
+    TEMPORARY_EXHIBITION = "Q29023906"  # temporary exhibition
+    FILM_FESTIVAL_EDITION = "Q27787439"  # film festival edition
+    BOOK_FAIR_EDITION = "Q107474077"  # book fair edition
+    FAN_CONVENTION_EDITION = "Q135656546"  # fan convention edition
+    ART_CATALOG = "Q47114558"  # art catalog
+    CATALOG = "Q2352616"  # catalog
 
 
 # Wikidata Properties NeoDB reads; IdTypeMapping keys stay raw strings
@@ -116,12 +150,24 @@ class WikidataProperties:
     DATE_OF_BIRTH = "P569"
     DATE_OF_DEATH = "P570"
     PUBLICATION_DATE = "P577"
+    START_TIME = "P580"
     END_TIME = "P582"
+    POINT_IN_TIME = "P585"
+    LOCATION = "P276"
     OFFICIAL_WEBSITE = "P856"
     WORK_AVAILABLE_AT_URL = "P953"
     NUMBER_OF_EPISODES = "P1113"
     DURATION = "P2047"
     NUMBER_OF_SEASONS = "P2437"
+    COORDINATE_LOCATION = "P625"
+    EARTH = "Q2"  # the globe of a P625 value on Earth
+
+    # OpenStreetMap ids, one property per element type, in order of preference
+    OSM_ELEMENT_PROPERTIES = {
+        "P402": "relation",  # OpenStreetMap relation ID
+        "P10689": "way",  # OpenStreetMap way ID
+        "P11693": "node",  # OpenStreetMap node ID
+    }
 
     IdTypeMapping = {
         "P345": IdType.IMDB,
@@ -227,6 +273,8 @@ class WikiData(AbstractSite):
         Podcast,
         PodcastEpisode,
         Performance,
+        Place,
+        Exhibition,
         Work,
         Album,
         Edition,
@@ -300,6 +348,48 @@ class WikiData(AbstractSite):
     # Types that have priority over all others
     PRIORITY_TYPES = [WikidataTypes.TV_SPECIAL]
 
+    # Classes that make an entity a Place, with its kind and type. Kept apart
+    # from TYPE_TO_MODEL_MAP: they count only as a direct P31 value, never in
+    # the subclass walk (a digital library is a subclass of library), and any
+    # direct class of another model wins over them. When an entity has more
+    # than one, the first in this order wins, whatever the order of its P31.
+    PLACE_CLASSES: dict[str, tuple[PlaceKind, PlaceType | None]] = {
+        WikidataTypes.COUNTRY: (PlaceKind.COUNTRY, None),
+        WikidataTypes.SOVEREIGN_STATE: (PlaceKind.COUNTRY, None),
+        WikidataTypes.CITY: (PlaceKind.CITY, None),
+        WikidataTypes.BIG_CITY: (PlaceKind.CITY, None),
+        WikidataTypes.METROPOLIS: (PlaceKind.CITY, None),
+        WikidataTypes.MUSEUM: (PlaceKind.VENUE, PlaceType.MUSEUM),
+        WikidataTypes.ART_MUSEUM: (PlaceKind.VENUE, PlaceType.MUSEUM),
+        WikidataTypes.NATIONAL_MUSEUM: (PlaceKind.VENUE, PlaceType.MUSEUM),
+        WikidataTypes.MOVIE_THEATER: (PlaceKind.VENUE, PlaceType.CINEMA),
+        WikidataTypes.THEATRE_BUILDING: (PlaceKind.VENUE, PlaceType.THEATER),
+        WikidataTypes.OPERA_HOUSE: (PlaceKind.VENUE, PlaceType.THEATER),
+        WikidataTypes.CONCERT_HALL: (PlaceKind.VENUE, PlaceType.MUSIC_VENUE),
+        WikidataTypes.LIBRARY: (PlaceKind.VENUE, PlaceType.LIBRARY),
+        WikidataTypes.NATIONAL_LIBRARY: (PlaceKind.VENUE, PlaceType.LIBRARY),
+        WikidataTypes.BOOK_SHOP: (PlaceKind.VENUE, PlaceType.BOOKSTORE),
+        WikidataTypes.CONVENTION_CENTER: (
+            PlaceKind.VENUE,
+            PlaceType.CONVENTION_CENTER,
+        ),
+    }
+
+    # Classes that make an entity an Exhibition, with its kind; matched the
+    # same way as PLACE_CLASSES, after them.
+    EXHIBITION_CLASSES: dict[str, ExhibitionKind] = {
+        WikidataTypes.EXHIBITION: ExhibitionKind.EXHIBITION,
+        WikidataTypes.ART_EXHIBITION: ExhibitionKind.EXHIBITION,
+        WikidataTypes.TEMPORARY_EXHIBITION: ExhibitionKind.EXHIBITION,
+        WikidataTypes.FILM_FESTIVAL_EDITION: ExhibitionKind.FESTIVAL,
+        WikidataTypes.BOOK_FAIR_EDITION: ExhibitionKind.FAIR,
+        WikidataTypes.FAN_CONVENTION_EDITION: ExhibitionKind.CONVENTION,
+    }
+    # The catalog of an exhibition is often given the class of the exhibition
+    # too (Q121414217 is both an art catalog and a temporary exhibition); with
+    # one of these direct classes the entity stays a work.
+    NOT_EXHIBITION_CLASSES = {WikidataTypes.ART_CATALOG, WikidataTypes.CATALOG}
+
     # Classes too generic to identify a category on their own. They still count
     # as a direct 'instance of' value, but are ignored while walking up the
     # subclass graph: they sit above nearly every creative type, so matching
@@ -314,9 +404,13 @@ class WikiData(AbstractSite):
         """Convert a Wikidata ID to URL"""
         return f"https://www.wikidata.org/wiki/{id_value}"
 
+    # headers of the entity requests, the downloader's when None; a bulk job
+    # of the site sets them to name the site in its User-Agent
+    request_headers: dict[str, str] | None = None
+
     def _fetch_entity_by_id(self, entity_id) -> dict:
         api_url = f"https://www.wikidata.org/w/rest.php/wikibase/v1/entities/items/{entity_id}"
-        return BasicDownloader(api_url).download().json()
+        return BasicDownloader(api_url, headers=self.request_headers).download().json()
 
     @staticmethod
     def _normalize_entity(entity_data: dict) -> dict:
@@ -392,6 +486,23 @@ class WikiData(AbstractSite):
             return None
         # Wikidata time format: +YYYY-MM-DDTHH:MM:SSZ
         return self._f_date(value["time"].removeprefix("+").split("T")[0])
+
+    # Wikidata time precision -> length of the ISO date it is exact to
+    _DATE_PRECISION_LENGTHS = {9: 4, 10: 7, 11: 10}
+
+    def _extract_precise_date(self, entity_data: dict, property_id: str) -> str | None:
+        """A date from a time property, cut to the precision it is given with
+
+        A value known to the month may still carry a day, such as 01.
+        """
+        value = self._extract_property_value(entity_data, property_id)
+        d = self._extract_date(entity_data, property_id)
+        if not d or d.startswith("-") or not isinstance(value, dict):
+            return None
+        precision = value.get("precision")
+        if not isinstance(precision, int) or precision < 9:
+            return None
+        return d[: self._DATE_PRECISION_LENGTHS.get(precision, 10)]
 
     def _extract_url(self, entity_data: dict, property_id: str) -> str | None:
         """Extract a URL from a url or string property"""
@@ -500,9 +611,10 @@ class WikiData(AbstractSite):
     def _determine_entity_type(self, entity_data: dict) -> type[Item]:
         """Determine the model for an entity from its type properties
 
-        Direct 'instance of' (P31) values decide first, ambiguous ones included;
-        failing that, the subclass graph above the entity is walked up to its
-        nearest mapped ancestor.
+        Direct 'instance of' (P31) values decide first, ambiguous ones included,
+        then a direct place class, then a direct exhibition class; failing
+        that, the subclass graph above the entity is walked up to its nearest
+        mapped ancestor.
         """
         instance_of = self._extract_entity_types(
             entity_data, WikidataProperties.INSTANCE_OF
@@ -512,7 +624,16 @@ class WikiData(AbstractSite):
                 self, f"Entity {self.id_value} has no 'instance of' (P31) properties"
             )
 
-        model = self._match_entity_types(instance_of) or self._walk_ancestor_types(
+        model = self._match_entity_types(instance_of)
+        if model:
+            return model
+        if self._place_class(instance_of):
+            return Place
+        if self._exhibition_kind(
+            instance_of
+        ) and not self.NOT_EXHIBITION_CLASSES.intersection(instance_of):
+            return Exhibition
+        model = self._walk_ancestor_types(
             instance_of,
             self._extract_entity_types(entity_data, WikidataProperties.SUBCLASS_OF),
         )
@@ -597,6 +718,8 @@ class WikiData(AbstractSite):
             Podcast: self._extract_podcast_metadata,
             PodcastEpisode: self._extract_podcast_episode_metadata,
             Performance: self._extract_performance_metadata,
+            Place: self._extract_place_metadata,
+            Exhibition: self._extract_exhibition_metadata,
             Movie: self._extract_movie_metadata,
             TVShow: self._extract_tv_show_metadata,
             TVSeason: self._extract_tv_season_metadata,
@@ -714,6 +837,86 @@ class WikiData(AbstractSite):
             entity_data, WikidataProperties.OFFICIAL_WEBSITE
         )
         data.metadata["crew"] = []
+
+    def _place_class(
+        self, instance_of: list[str]
+    ) -> tuple[PlaceKind, PlaceType | None] | None:
+        """Kind and type of the place class among direct P31 values, if any"""
+        for class_id, place_class in self.PLACE_CLASSES.items():
+            if class_id in instance_of:
+                return place_class
+        return None
+
+    def _extract_coordinates(self, entity_data: dict) -> tuple[float, float] | None:
+        """Coordinates from P625, if they are on Earth"""
+        value = self._extract_property_value(
+            entity_data, WikidataProperties.COORDINATE_LOCATION
+        )
+        if not isinstance(value, dict):
+            return None
+        globe = str(value.get("globe") or "").rsplit("/", 1)[-1]
+        if globe != WikidataProperties.EARTH:
+            return None
+        return coerce_coordinates(value.get("latitude"), value.get("longitude"))
+
+    def _extract_place_metadata(self, entity_data: dict, data: ResourceContent) -> None:
+        """Extract Place-specific metadata"""
+        instance_of = self._extract_entity_types(
+            entity_data, WikidataProperties.INSTANCE_OF
+        )
+        kind, place_type = self._place_class(instance_of) or (PlaceKind.VENUE, None)
+        data.metadata["kind"] = kind.value
+        data.metadata["place_type"] = place_type.value if place_type else ""
+        coordinates = self._extract_coordinates(entity_data)
+        if coordinates:
+            data.metadata["latitude"], data.metadata["longitude"] = coordinates
+        data.metadata["official_site"] = self._extract_url(
+            entity_data, WikidataProperties.OFFICIAL_WEBSITE
+        )
+
+    def _exhibition_kind(self, instance_of: list[str]) -> ExhibitionKind | None:
+        """Kind of the exhibition class among direct P31 values, if any"""
+        for class_id, kind in self.EXHIBITION_CLASSES.items():
+            if class_id in instance_of:
+                return kind
+        return None
+
+    def _extract_exhibition_metadata(
+        self, entity_data: dict, data: ResourceContent
+    ) -> None:
+        """Extract Exhibition-specific metadata"""
+        instance_of = self._extract_entity_types(
+            entity_data, WikidataProperties.INSTANCE_OF
+        )
+        kind = self._exhibition_kind(instance_of) or ExhibitionKind.EXHIBITION
+        data.metadata["kind"] = kind.value
+        opening = self._extract_precise_date(entity_data, WikidataProperties.START_TIME)
+        closing = self._extract_precise_date(entity_data, WikidataProperties.END_TIME)
+        if not opening and not closing:
+            # an event of one day may have only a point in time
+            day = self._extract_precise_date(
+                entity_data, WikidataProperties.POINT_IN_TIME
+            )
+            if day and len(day) == 10:
+                opening = closing = day
+        data.metadata["opening_date"] = opening
+        data.metadata["closing_date"] = closing
+        data.metadata["official_site"] = self._extract_url(
+            entity_data, WikidataProperties.OFFICIAL_WEBSITE
+        )
+        # the place is linked only if it is an item here already, so it is
+        # named by its Wikidata URL and never fetched with the exhibition
+        locations = [
+            q
+            for q in self._extract_entity_types(
+                entity_data, WikidataProperties.LOCATION
+            )
+            if isinstance(q, str) and re.fullmatch(r"Q\d+", q)
+        ]
+        if locations:
+            data.metadata["venue"] = {
+                "external_resources": [{"url": self.id_to_url(q)} for q in locations]
+            }
 
     def _extract_movie_metadata(self, entity_data, data):
         """Extract Movie-specific metadata"""
@@ -857,6 +1060,13 @@ class WikiData(AbstractSite):
             if id_type in [IdType.OpenLibrary, IdType.OpenLibrary_Work]:
                 id_type = OpenLibrary.guess_id_type(value)
             resources.append({"id_type": id_type, "id_value": value})
+        for property_id, element in WikidataProperties.OSM_ELEMENT_PROPERTIES.items():
+            value = self._extract_property_value(entity_data, property_id)
+            if isinstance(value, str) and value.isdigit():
+                resources.append(
+                    {"id_type": IdType.OpenStreetMap, "id_value": f"{element}/{value}"}
+                )
+                break
         return resources
 
     @staticmethod
@@ -882,8 +1092,19 @@ class WikiData(AbstractSite):
         """
         # Find the Wikidata property ID for this ID type
         property_id = None
+        if id_type == IdType.OpenStreetMap:
+            # "relation/7444" is P402 "7444"
+            element, _, id_value = id_value.partition("/")
+            property_id = next(
+                (
+                    p
+                    for p, e in WikidataProperties.OSM_ELEMENT_PROPERTIES.items()
+                    if e == element
+                ),
+                None,
+            )
         # OpenLibrary Edition / Work / Author all share property P648
-        if id_type in (
+        elif id_type in (
             IdType.OpenLibrary,
             IdType.OpenLibrary_Work,
             IdType.OpenLibrary_Author,

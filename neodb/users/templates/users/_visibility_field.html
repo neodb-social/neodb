@@ -8,7 +8,7 @@
            value="0"
            required
            id="{{ prefix|default:'v' }}_visibility_0"
-           checked>
+           {% if default_visibility != 1 and default_visibility != 2 %}checked{% endif %}>
     {% trans "Public" %}
   </label>
   <label for="{{ prefix|default:'v' }}_visibility_1">
@@ -16,7 +16,8 @@
            name="visibility"
            value="1"
            required
-           id="{{ prefix|default:'v' }}_visibility_1">
+           id="{{ prefix|default:'v' }}_visibility_1"
+           {% if default_visibility == 1 %}checked{% endif %}>
     {% trans "Followers Only" %}
   </label>
   <label for="{{ prefix|default:'v' }}_visibility_2">
@@ -24,7 +25,8 @@
            name="visibility"
            value="2"
            required
-           id="{{ prefix|default:'v' }}_visibility_2">
+           id="{{ prefix|default:'v' }}_visibility_2"
+           {% if default_visibility == 2 %}checked{% endif %}>
     {% trans "Mentioned Only" %}
   </label>
 </fieldset>

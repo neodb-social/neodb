@@ -12,24 +12,20 @@ those categories fail to scrape.
 """
 
 import logging
-import time
 from typing import Any
 
-import django_rq
 from django.core.management.base import CommandParser
-from rq import Worker
 
 from catalog.common import SiteManager
 from catalog.common.downloaders import DownloadError
 from catalog.sites import *  # noqa: F403
-from common.management.base import SiteCommand
+from common.management.base import QueueWaitMixin, SiteCommand
 
 logger = logging.getLogger(__name__)
 
 # Queues the ingest fans out onto. get_resource_ready() puts related
 # resources (seasons, people) on "crawl", and those jobs enqueue more of
 # the same, so --wait polls until both drain and stay drained.
-QUEUES = ["crawl", "fetch"]
 
 BOOKS: list[tuple[str, str]] = [
     ("Dune", "https://books.google.com/books?id=e_9MDwAAQBAJ"),
@@ -216,7 +212,7 @@ SEED_ITEMS: dict[str, list[tuple[str, str]]] = {
 }
 
 
-class Command(SiteCommand):
+class Command(QueueWaitMixin, SiteCommand):
     help = "Ingest a fixed set of well known books, albums, games, films and shows"
 
     def add_arguments(self, parser: CommandParser) -> None:
@@ -231,17 +227,7 @@ class Command(SiteCommand):
             action="store_true",
             help="re-scrape items that are already in the catalog",
         )
-        parser.add_argument(
-            "--wait",
-            action="store_true",
-            help="wait for the queued related-resource jobs to finish",
-        )
-        parser.add_argument(
-            "--wait-timeout",
-            type=int,
-            default=1800,
-            help="seconds to wait with --wait before giving up (default: 1800)",
-        )
+        self.add_wait_arguments(parser)
 
     def handle(self, *args: Any, **options: Any) -> None:
         types: list[str] = options["type"] or sorted(SEED_ITEMS.keys())
@@ -314,42 +300,3 @@ class Command(SiteCommand):
         flag = "" if covered else "  [no cover]"
         self.stdout.write(f"  {item.display_title}{flag}")
         return True, covered
-
-    def _wait(self, timeout: int) -> None:
-        """Block until the fan-out queues drain.
-
-        Related-resource jobs enqueue further jobs, so an empty queue is only
-        conclusive once nothing is running either, and only if it stays that
-        way across two consecutive polls.
-        """
-        queues = [django_rq.get_queue(q) for q in QUEUES]
-        idle_workers = [q.name for q in queues if Worker.count(queue=q) == 0]
-        if idle_workers:
-            self.stdout.write(
-                self.style.WARNING(
-                    f"No worker is listening on {', '.join(idle_workers)}; "
-                    "queued jobs will not run until one starts."
-                )
-            )
-        deadline = time.monotonic() + timeout
-        quiet = 0
-        while time.monotonic() < deadline:
-            pending = sum(
-                q.count
-                + q.started_job_registry.count
-                + q.deferred_job_registry.count
-                + q.scheduled_job_registry.count
-                for q in queues
-            )
-            if pending == 0:
-                quiet += 1
-                if quiet >= 2:
-                    self.stdout.write("Queued jobs finished.")
-                    return
-            else:
-                quiet = 0
-                self.stdout.write(f"  waiting on {pending} queued jobs")
-            time.sleep(5)
-        self.stdout.write(
-            self.style.WARNING(f"Still busy after {timeout}s; stopped waiting.")
-        )

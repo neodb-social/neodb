@@ -5,12 +5,13 @@ import os
 import re
 import urllib.parse as urllib_parse
 from collections.abc import Container
+from typing import Any
 
 from dateutil import parser
 from pyld import jsonld
 
 from core.exceptions import ActivityPubFormatError
-from core.neodb_context import JOURNAL_TERMS, POST_TERMS
+from core.neodb_context import EVENT_TERMS, JOURNAL_TERMS, LOCATION_TERMS, POST_TERMS
 
 logger = logging.getLogger(__name__)
 
@@ -695,6 +696,11 @@ DEFAULT_EXTENSION_TERMS = {
     "toot": "http://joinmastodon.org/ns#",
     "votersCount": "toot:votersCount",
     "featured": {"@id": "toot:featured", "@type": "@id"},
+    # FEP-8a8e: the collection of the events to come of an actor
+    "upcomingEvents": {
+        "@id": "https://w3id.org/fep/8a8e/upcomingEvents",
+        "@type": "@id",
+    },
     "ostatus": "http://ostatus.org#",
     "conversation": {"@id": "ostatus:conversation", "@type": "@id"},
     "litepub": "http://litepub.social/ns#",
@@ -734,6 +740,9 @@ TRUSTED_INBOUND_CONTEXT = [
         # the "value" on a profile field still belongs to schema.org.
         **POST_TERMS,
         "relatedWith": {**POST_TERMS["relatedWith"], "@context": JOURNAL_TERMS},
+        # event terms within an Event, and address terms within its location
+        "Event": {"@id": "as:Event", "@context": EVENT_TERMS},
+        "location": {"@id": "as:location", "@type": "@id", "@context": LOCATION_TERMS},
         # sent both as a tag: URI string and as an IRI
         "conversation": "ostatus:conversation",
         "@vocab": None,
@@ -749,6 +758,32 @@ def _has_neodb_pieces(value) -> bool:
     if isinstance(value, list):
         return any(map(_has_neodb_pieces, value))
     return False
+
+
+def _has_events(value: Any) -> bool:
+    if isinstance(value, dict):
+        return value.get("type") == "Event" or any(map(_has_events, value.values()))
+    if isinstance(value, list):
+        return any(map(_has_events, value))
+    return False
+
+
+# compaction turns a list of one into its value; Gancio drops an Event whose
+# to, cc, tag or attachment is not a list
+_EVENT_LIST_FIELDS = ("to", "cc", "tag", "attachment")
+
+
+def _list_event_fields(value: Any) -> None:
+    if isinstance(value, dict):
+        if value.get("type") == "Event":
+            for key in _EVENT_LIST_FIELDS:
+                if key in value and not isinstance(value[key], list):
+                    value[key] = [value[key]]
+        for v in value.values():
+            _list_event_fields(v)
+    elif isinstance(value, list):
+        for v in value:
+            _list_event_fields(v)
 
 
 def canonicalise(
@@ -782,18 +817,24 @@ def canonicalise(
             # Property-scoped contexts are JSON-LD 1.1 only. An AS2
             # consumer in 1.0 mode must be able to read the whole post.
             context.append({**JOURNAL_TERMS, **POST_TERMS})
+        if outbound and _has_events(json_data):
+            # flat, as for the pieces: also an event tags an item
+            context.append({**POST_TERMS, **EVENT_TERMS, **LOCATION_TERMS})
 
     if include_security:
         context.append("https://w3id.org/security/v1")
 
     json_data["@context"] = context
 
+    has_events = outbound and _has_events(json_data)
     j = jsonld.compact(
         jsonld.expand(json_data),
         copy.deepcopy(TRUSTED_INBOUND_CONTEXT) if trusted else context,
     )
     if not outbound:
         return j
+    if has_events:
+        _list_event_fields(j)
 
     # patch outbound json to make it compatible with various implementations
     def _patch(v):

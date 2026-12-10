@@ -1,0 +1,14 @@
+{% extends "_item_card_metadata_base.html" %}
+{% block brief %}
+  <div class="multi-fields">
+    {% if item.display_kind %}<span>{{ item.display_kind }}</span>{% endif %}
+    {% if item.address.locality %}<span>{{ item.address.locality }}</span>{% endif %}
+    {% if item.country_name %}<span>{{ item.country_name }}</span>{% endif %}
+  </div>
+{% endblock brief %}
+{% block full %}
+  <div class="multi-fields">
+    {% if item.display_address %}<span>{{ item.display_address }}</span>{% endif %}
+  </div>
+  <div>{% if not hide_brief %}{{ item.display_description }}{% endif %}</div>
+{% endblock full %}

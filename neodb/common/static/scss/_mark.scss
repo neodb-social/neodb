@@ -464,3 +464,105 @@
   background: var(--pico-primary-focus, var(--pico-muted-border-color)) !important;
   color: var(--pico-form-element-color, var(--pico-contrast)) !important;
 }
+
+// "Where" of a mark or review: a chip once a place is chosen, a search box
+// until then
+.place-picker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  margin: 0.5rem 0;
+
+  &[hidden],
+  [hidden] {
+    display: none !important;
+  }
+
+  .place-picker-label {
+    color: var(--pico-muted-color);
+  }
+
+  input.place-search {
+    flex: 1 1 12rem;
+    margin: 0;
+  }
+
+  .place-near {
+    width: auto;
+    margin: 0;
+    padding: 0.25rem 0.5rem;
+    font-size: 0.85em;
+  }
+
+  // nested deep enough to win over the full-width buttons of the review
+  // editor's settings panel
+  .place-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    color: var(--dc-strong);
+    background: var(--dc-border);
+    padding: 3px 4px 3px 10px;
+    border-radius: var(--dc-pill);
+    line-height: 1.2;
+
+    .place-chip-remove {
+      width: auto;
+      padding: 0 6px;
+      margin: 0;
+      border: 0;
+      background: transparent;
+      color: var(--pico-muted-color);
+      font-size: 0.85em;
+    }
+  }
+
+  .place-results {
+    flex-basis: 100%;
+
+    &:empty {
+      display: none;
+    }
+
+    .place-search-rows {
+      margin: 0;
+      padding: 0;
+
+      li {
+        list-style: none;
+        margin: 0;
+      }
+
+      button {
+        display: block;
+        width: 100%;
+        text-align: start;
+        margin: 0 0 2px;
+        padding: 0.35rem 0.5rem;
+        border: 0;
+      }
+
+      small {
+        color: var(--pico-muted-color);
+        margin-inline-start: 0.25rem;
+      }
+    }
+
+    .place-search-osm {
+      width: auto;
+      margin: 0.25rem 0 0;
+      padding: 0.25rem 0.5rem;
+      font-size: 0.85em;
+    }
+  }
+
+  .place-search-error {
+    color: var(--pico-del-color);
+  }
+
+  .place-private {
+    flex-basis: 100%;
+    margin: 0;
+  }
+}

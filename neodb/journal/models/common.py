@@ -39,7 +39,7 @@ from users.models import APIdentity, User
 from users.models.webhook import dispatch_webhook, has_active_webhook
 
 from ..search import JournalIndex
-from .atproto import build_document_rkey
+from .atproto import DOCUMENT_NSID, build_document_rkey
 from .crosspost import CrosspostRetry
 from .mixins import UserOwnedObjectMixin
 
@@ -180,6 +180,10 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
     application_id_when_save: int | None = None
     # None keeps the language of the existing post; "" means unknown
     language_when_save: str | None = None
+    # None finds the mentions in the text; a list names all that a new post
+    # mentions, so [] mentions nobody, whatever the text has. An edit of the
+    # post finds them in the text again.
+    mentions_when_save: list | None = None
     # event type sent to user webhooks; None disables webhook dispatch
     webhook_event: str | None = None
     # API response schema per concrete class, used to serialize webhook
@@ -200,7 +204,8 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         return instance
 
     def save(self, *args, **kwargs):
-        created = self._state.adding
+        # a piece first saved unposted is created by the save that posts it
+        created = kwargs.pop("created", self._state.adding)
         link_post_id = kwargs.pop("link_post_id", -1)
         post_when_save = kwargs.pop(
             "post_when_save", self.local and self.post_when_save
@@ -259,8 +264,13 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
             # a fresh row: cached properties on `self` (e.g. a collection's
             # item counts) may predate the change being announced
             fresh = type(self).objects.filter(pk=self.pk).first() or self
+            fresh.prepare_owner_view()
             obj = dump_schema(schema, fresh) if schema else {"uuid": self.uuid}
         return {"type": self.webhook_event, "action": action, "object": obj}
+
+    def prepare_owner_view(self) -> None:
+        """Load what the owner may see of this piece, for a webhook, which
+        has no request to tell the viewer."""
 
     def sync_to_webhooks(self, action: str) -> None:
         if not self.local or not self.webhook_event:
@@ -472,6 +482,9 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         so standard.site-aware ATProto apps can read them. Unlike
         :meth:`atproto_collections` these records are keyed by
         :meth:`atproto_document_rkey` (a TID, as the lexicon requires).
+        An event returns ``community.lexicon.calendar.event``, also keyed by
+        a TID; the publication, the skeet embed refs and ``coverImage``
+        belong to ``site.standard.document`` only.
         The default manages nothing.
         """
         return set()
@@ -530,7 +543,7 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         """``at://`` uri of the owner's ``site.standard.publication``, for
         the page's discovery link tag; ``None`` when no record should exist
         (not a long-form piece, no linked account, or not discoverable)."""
-        if not self.atproto_document_collections():
+        if DOCUMENT_NSID not in self.atproto_document_collections():
             return None
         account = self.owner.user.bluesky if self.owner.user_id else None
         if not account or not self.owner.discoverable:
@@ -813,11 +826,21 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         if not self.owner.user_id:
             return
         user = self.owner.user
-        if self.visibility == 0 and not user.preference.bluesky_publish_records:
+        if (
+            self.visibility == 0
+            and not user.preference.bluesky_publish_records
+            and not self.atproto_keeps_records()
+        ):
             return
         if not user.bluesky:
             return
         django_rq.get_queue("mastodon").enqueue(self._sync_bluesky_records)
+
+    def atproto_keeps_records(self) -> bool:
+        """Whether this public piece keeps the records it already has up to
+        date also with "publish records" off; it writes no first one then.
+        The default does not: its records stay as they were."""
+        return False
 
     @transaction.atomic
     def _sync_bluesky_records(self):
@@ -831,7 +854,11 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         if not bluesky:
             return
         drop = self.visibility != 0
-        if not drop and not self.owner.user.preference.bluesky_publish_records:
+        if (
+            not drop
+            and not self.owner.user.preference.bluesky_publish_records
+            and not self.atproto_keeps_records()
+        ):
             # owner opted out after this job was enqueued; never write
             # records for a public piece without the preference on
             return
@@ -986,6 +1013,7 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
                 bluesky.delete_record(collection, rkey)
                 self.metadata.pop("atproto_document_rkey", None)
                 self.metadata.pop("atproto_document_did", None)
+                self.metadata.pop("atproto_document_cid", None)
             except Exception as e:
                 logger.warning(
                     f"{self} sync document {collection} to {bluesky} error {e}"
@@ -1015,13 +1043,20 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         uid = getattr(bluesky, "uid", None)
         cache = getattr(self, "_atproto_cover_blob_cache", None)
         if cache and cache.get("uid") == uid:
-            return {**document, "coverImage": cache["blob"]}
+            return self.atproto_document_with_cover(document, cache["blob"])
         try:
             blob = bluesky.upload_blob_dict(data)
         except Exception as e:
             logger.warning(f"{self} document cover upload error {e}")
             return document
         self._atproto_cover_blob_cache = {"uid": uid, "blob": blob}
+        return self.atproto_document_with_cover(document, blob)
+
+    def atproto_document_with_cover(
+        self, document: dict[str, Any], blob: dict[str, Any]
+    ) -> dict[str, Any]:
+        """``document`` with the uploaded cover ``blob`` where its lexicon
+        takes it: ``coverImage`` of a ``site.standard.document``."""
         return {**document, "coverImage": blob}
 
     def _put_document_record(self, bluesky, document=None) -> dict[str, str] | None:
@@ -1051,6 +1086,9 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
                 # the repo the record lives in, so the page's link tag stays
                 # correct (or is suppressed) after an account replacement
                 self.metadata["atproto_document_did"] = bluesky.uid
+                # changes on each write; a strong ref to the record needs it
+                if ref and ref.get("cid"):
+                    self.metadata["atproto_document_cid"] = ref["cid"]
             except Exception as e:
                 logger.warning(
                     f"{self} sync document {collection} to {bluesky} error {e}"
@@ -1068,7 +1106,7 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
         that second write is expected (bsky.app deliberately keeps the
         snapshot instead of re-rendering edited records).
         """
-        if not self.atproto_document_collections():
+        if DOCUMENT_NSID not in self.atproto_document_collections():
             return None
         refs = []
         try:
@@ -1416,6 +1454,8 @@ class Piece(PolymorphicModel, UserOwnedObjectMixin):
             "application_id": self.application_id_when_save,
         }
         params.update(self.to_post_params())
+        if self.mentions_when_save is not None:
+            params["mentions"] = self.mentions_when_save
         post = Takahe.post(**params)  # pyrefly: ignore[missing-argument]
         if post and post != existing_post:
             self.link_post_id(post.pk)
@@ -1517,15 +1557,36 @@ def prefetch_latest_posts(pieces: Sequence["Piece"]) -> None:
         piece.__dict__["latest_post"] = posts_by_id.get(post_id) if post_id else None
 
 
+def pieces_by_post_id(post_ids: list[int]) -> dict[int, "Piece"]:
+    """The piece of each post as Piece.get_by_post_id gives it, the first
+    linked, for many posts in two queries."""
+    first: dict[int, int] = {}
+    for post_id, piece_id in (
+        PiecePost.objects.filter(post_id__in=post_ids)
+        .order_by("pk")
+        .values_list("post_id", "piece_id")
+    ):
+        first.setdefault(post_id, piece_id)
+    if not first:
+        return {}
+    pieces = {p.pk: p for p in Piece.objects.filter(pk__in=set(first.values()))}
+    return {
+        post_id: pieces[piece_id]
+        for post_id, piece_id in first.items()
+        if piece_id in pieces
+    }
+
+
 def pick_post_piece(pieces: list["Piece"]) -> "Piece | None":
     """The piece a post stands for when several are linked to it: a mark post
     also carries the mark's comment and rating, a BookWyrm review post its
-    rating."""
-    from journal.models import Review, ShelfMember
+    rating. An older mark post that a shelf change left with the comment and
+    a visit stands for the visit, as it does with the visit alone."""
+    from journal.models import Checkin, Review, ShelfMember
 
     if len(pieces) == 1:
         return pieces[0]
-    for cls in (ShelfMember, Review):
+    for cls in (ShelfMember, Review, Checkin):
         piece = next((p for p in pieces if p.__class__ == cls), None)
         if piece:
             return piece
@@ -1573,6 +1634,9 @@ def prefetch_pieces_for_posts(
         item_id = getattr(piece, "item_id", None) if piece else None
         if item_id:
             item_ids.add(item_id)
+    from journal.models.event import resolve_note_places
+
+    resolve_note_places(posts)
     # Batch-fetch items
     items_by_id = {i.pk: i for i in Item.objects.filter(pk__in=item_ids)}
     for post, piece in zip(posts, all_pieces):

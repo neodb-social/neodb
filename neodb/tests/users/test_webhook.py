@@ -10,9 +10,9 @@ from django.test import override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from catalog.models import Edition
+from catalog.models import Edition, Place, PlaceType
 from common.validators import _host_cache
-from journal.models import Collection, Mark, Note, Review, ShelfType
+from journal.models import Checkin, Collection, Mark, Note, Review, ShelfType
 from takahe.models import Token
 from takahe.utils import Takahe
 from users.jobs.migrations import normalize_token_scopes_20260907
@@ -245,6 +245,48 @@ class TestDispatch:
         change = _only_change(queue)
         assert change["action"] == "delete"
         assert change["object"] == {"uuid": note.uuid}
+
+    def test_checkin_create_update_delete(
+        self,
+        user,
+        token,
+        webhook,
+        queue,
+        client,
+        django_capture_on_commit_callbacks,
+    ):
+        place = Place.objects.create(
+            localized_title=[{"lang": "en", "text": "Hook Cafe"}],
+            place_type=PlaceType.CAFE,
+        )
+        with django_capture_on_commit_callbacks(execute=True):
+            checkin = Checkin.check_in(user.identity, place, "c")
+        # the been-there mark is a change of its own
+        changes = [args[1]["changes"][0] for _, args in queue.jobs]
+        assert [(c["type"], c["action"]) for c in changes] == [
+            ("mark", "create"),
+            ("checkin", "create"),
+        ]
+        assert changes[0]["object"]["shelf_type"] == "complete"
+        change = changes[1]
+        assert change["action"] == "create"
+        assert change["object"]["uuid"] == checkin.uuid
+        listed = _api_json(client, token, f"/api/me/checkin/item/{place.uuid}/")
+        assert change["object"] == listed["data"][0]
+
+        queue.jobs.clear()
+        with django_capture_on_commit_callbacks(execute=True):
+            checkin.edit("c2", 0)
+        change = _only_change(queue)
+        assert change["action"] == "update"
+        assert change["object"]["content"] == "c2"
+
+        queue.jobs.clear()
+        with django_capture_on_commit_callbacks(execute=True):
+            checkin.delete()
+        change = _only_change(queue)
+        assert change["action"] == "delete"
+        assert change["object"] == {"uuid": checkin.uuid}
 
     def test_collection_object_without_deprecated_fields(
         self, user, webhook, queue, django_capture_on_commit_callbacks

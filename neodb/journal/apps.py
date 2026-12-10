@@ -7,4 +7,4 @@ class JournalConfig(AppConfig):
 
     def ready(self):
         from . import apis  # noqa
-        from .jobs import index_catchup, make_private, wrapped  # noqa: F401
+        from .jobs import event_reminder, index_catchup, make_private, wrapped  # noqa: F401

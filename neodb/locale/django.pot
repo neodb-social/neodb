@@ -8985,7 +8985,7 @@ msgstr ""
 
 #: users/templates/users/preferences.html:140
 #: users/templates/users/register.html:93
-msgid "Always publish my public marks, reviews and articles as data records to my PDS."
+msgid "Always publish my public marks, reviews, articles and events, and my answers to public events, as data records to my PDS."
 msgstr ""
 
 #: users/templates/users/preferences.html:145
@@ -12556,4 +12556,1216 @@ msgstr ""
 
 #: users/templates/users/data.html:98
 msgid "Posts are deleted from other servers and removed from the timelines of your followers; you can still see them. Marks, reviews, collections and notes become private too, unless they have a newer post. Copies posted to your linked accounts are not deleted. You cannot undo this: if you make something public again, it is published as a new post."
+msgstr ""
+
+#: journal/models/collection.py:716 journal/templatetags/collection.py:91
+#, python-format
+msgid "%(count)d place"
+msgid_plural "%(count)d places"
+msgstr[0] ""
+msgstr[1] ""
+
+#: catalog/templates/place.html:73
+#, python-format
+msgid "%(shown)s of %(counter)s place shown."
+msgid_plural "%(shown)s of %(counter)s places shown."
+msgstr[0] ""
+msgstr[1] ""
+
+#: catalog/models/place.py:260
+msgid "A place cannot be inside itself or its own sub-places."
+msgstr ""
+
+#: catalog/templates/_sidebar_search.html:59
+msgid "Add places"
+msgstr ""
+
+#: common/views_manage.py:1112
+msgid "Base URL of the Nominatim service that OpenStreetMap places are fetched from. The public instance allows one request per second."
+msgstr ""
+
+#: common/views_manage.py:1120
+msgid "Base URL of the Photon service used to search OpenStreetMap places. Place search is disabled when empty."
+msgstr ""
+
+#: catalog/forms.py:209
+msgid "Enter the URL of a place on this site."
+msgstr ""
+
+#: catalog/models/place.py:66
+msgid "ISO 3166-1 alpha-2 code, e.g. FR"
+msgstr ""
+
+#: catalog/models/place.py:264
+msgid "Latitude and longitude must be given together, or both left empty."
+msgstr ""
+
+#: common/views_manage.py:1110
+msgid "Nominatim URL"
+msgstr ""
+
+#: catalog/templates/place.html:45
+msgid "Open in maps"
+msgstr ""
+
+#: catalog/models/place.py:208
+msgid "OpenStreetMap opening_hours syntax, e.g. Mo-Fr 10:00-18:00"
+msgstr ""
+
+#: catalog/models/common.py:66 catalog/models/common.py:155
+msgid "OpenStreetMap"
+msgstr ""
+
+#: common/views_manage.py:1118
+msgid "Photon URL"
+msgstr ""
+
+#: common/templates/common/about.html:200
+msgid "Place data from <a href=\"https://www.openstreetmap.org/copyright\" target=\"_blank\">OpenStreetMap</a>, © OpenStreetMap contributors, available under the Open Database License."
+msgstr ""
+
+#: catalog/models/common.py:190 catalog/models/common.py:207
+#: catalog/models/common.py:220 common/templates/_header.html:61
+#: journal/templates/_sidebar_user_mark_list.html:55
+#: journal/templates/_sidebar_user_tag_filter.html:46
+msgid "Place"
+msgstr ""
+
+#: journal/models/shelf.py:337
+msgid "Places been to"
+msgstr ""
+
+#: catalog/templates/place.html:62
+msgid "Places here"
+msgstr ""
+
+#: journal/models/shelf.py:346
+msgid "Places reviewed"
+msgstr ""
+
+#: journal/models/shelf.py:327
+msgid "Places to go"
+msgstr ""
+
+#: catalog/templates/search_header.html:81
+#: catalog/templates/search_header.html:83
+msgid "Places"
+msgstr ""
+
+#: catalog/forms.py:220
+msgid "URL of the place this one is in, e.g. its city"
+msgstr ""
+
+#: catalog/forms.py:238
+msgid "Unknown country code."
+msgstr ""
+
+#: catalog/models/place.py:194 catalog/templates/place.html:29
+msgid "address"
+msgstr ""
+
+#: catalog/models/place.py:48
+msgid "bar"
+msgstr ""
+
+#: journal/models/shelf.py:338 journal/models/shelf.py:340
+msgid "been there"
+msgstr ""
+
+#: catalog/models/place.py:43
+msgid "bookstore"
+msgstr ""
+
+#: catalog/models/place.py:46
+msgid "cafe"
+msgstr ""
+
+#: catalog/models/place.py:38
+msgid "cinema"
+msgstr ""
+
+#: catalog/models/place.py:32
+msgid "city"
+msgstr ""
+
+#: catalog/models/place.py:45
+msgid "convention center"
+msgstr ""
+
+#: catalog/models/place.py:30 catalog/models/place.py:65
+msgid "country"
+msgstr ""
+
+#: catalog/models/place.py:33
+msgid "district"
+msgstr ""
+
+#: catalog/models/place.py:41
+msgid "gallery"
+msgstr ""
+
+#: journal/models/shelf.py:339
+#, python-brace-format
+msgid "has been to {item}"
+msgstr ""
+
+#: catalog/models/place.py:181
+msgid "kind"
+msgstr ""
+
+#: catalog/models/place.py:50
+msgid "landmark"
+msgstr ""
+
+#: catalog/models/place.py:161
+msgid "latitude"
+msgstr ""
+
+#: catalog/models/place.py:42
+msgid "library"
+msgstr ""
+
+#: catalog/models/place.py:60
+msgid "locality"
+msgstr ""
+
+#: catalog/models/place.py:167
+msgid "longitude"
+msgstr ""
+
+#: catalog/models/place.py:40
+msgid "museum"
+msgstr ""
+
+#: catalog/models/place.py:44
+msgid "music venue"
+msgstr ""
+
+#: catalog/models/place.py:204 catalog/templates/place.html:34
+msgid "opening hours"
+msgstr ""
+
+#: catalog/models/place.py:49
+msgid "park"
+msgstr ""
+
+#: catalog/models/place.py:187
+msgid "place type"
+msgstr ""
+
+#: catalog/models/place.py:62
+msgid "postal code"
+msgstr ""
+
+#: catalog/models/place.py:47
+msgid "restaurant"
+msgstr ""
+
+#: catalog/models/place.py:59
+msgid "street"
+msgstr ""
+
+#: journal/models/shelf.py:330
+msgid "to go"
+msgstr ""
+
+#: catalog/models/place.py:34
+msgid "venue"
+msgstr ""
+
+#: journal/models/shelf.py:328
+msgid "want to go"
+msgstr ""
+
+#: journal/models/shelf.py:329
+#, python-brace-format
+msgid "wants to go to {item}"
+msgstr ""
+
+#: catalog/forms.py:219 catalog/models/place.py:174
+#: catalog/templates/place.html:19
+msgid "within"
+msgstr ""
+
+#: journal/models/collection.py:716 journal/templatetags/collection.py:91
+#, python-format
+msgid "%(count)d exhibition"
+msgid_plural "%(count)d exhibitions"
+msgstr[0] ""
+msgstr[1] ""
+
+#: catalog/templates/place.html:76
+#, python-format
+msgid "%(shown)s of %(counter)s item shown."
+msgid_plural "%(shown)s of %(counter)s items shown."
+msgstr[0] ""
+msgstr[1] ""
+
+#: catalog/templates/_sidebar_search.html:59
+msgid "Add exhibitions or conventions"
+msgstr ""
+
+#: catalog/templates/place.html:72
+msgid "Also here"
+msgstr ""
+
+#: catalog/models/people.py:53
+msgid "Curator"
+msgstr ""
+
+#: journal/models/shelf.py:373
+msgid "Exhibitions reviewed"
+msgstr ""
+
+#: journal/models/shelf.py:364
+msgid "Exhibitions seen"
+msgstr ""
+
+#: journal/models/shelf.py:354
+msgid "Exhibitions to see"
+msgstr ""
+
+#: catalog/templates/search_header.html:80
+#: catalog/templates/search_header.html:82
+msgid "Exhibitions"
+msgstr ""
+
+#: catalog/templates/place.html:55
+msgid "On now"
+msgstr ""
+
+#: catalog/templates/place.html:67
+#, python-format
+msgid "Only the most recent %(counter)s is shown."
+msgid_plural "Only the most recent %(counter)s are shown."
+msgstr[0] ""
+msgstr[1] ""
+
+#: catalog/templates/place.html:63
+msgid "Past"
+msgstr ""
+
+#: catalog/models/exhibition.py:190
+msgid "The closing date cannot be before the opening date."
+msgstr ""
+
+#: catalog/forms.py:268
+msgid "URL of the place on this site where it is held"
+msgstr ""
+
+#: catalog/templates/place.html:59
+msgid "Upcoming"
+msgstr ""
+
+#: catalog/models/exhibition.py:111
+msgid "Where it is held, if that is not a place on this site yet"
+msgstr ""
+
+#: catalog/models/exhibition.py:29
+msgid "convention"
+msgstr ""
+
+#: catalog/models/exhibition.py:128 catalog/models/item.py:248
+msgid "curator"
+msgstr ""
+
+#: catalog/models/exhibition.py:28
+msgid "exhibition"
+msgstr ""
+
+#: catalog/models/exhibition.py:31
+msgid "fair"
+msgstr ""
+
+#: catalog/models/exhibition.py:30
+msgid "festival"
+msgstr ""
+
+#: catalog/models/exhibition.py:107 catalog/templates/exhibition.html:21
+msgid "location"
+msgstr ""
+
+#: catalog/models/exhibition.py:114
+msgid "organizer"
+msgstr ""
+
+#: journal/models/shelf.py:366
+#, python-brace-format
+msgid "saw {item}"
+msgstr ""
+
+#: catalog/models/exhibition.py:95 catalog/templates/exhibition.html:11
+msgctxt "exhibition"
+msgid "opening date"
+msgstr ""
+
+#: catalog/models/exhibition.py:98 catalog/templates/exhibition.html:15
+msgctxt "exhibition"
+msgid "closing date"
+msgstr ""
+
+#: catalog/templates/_exhibition_dates.html:3
+msgid "dates"
+msgstr ""
+
+#: catalog/models/place_events.py:61
+msgid "performance"
+msgstr ""
+
+#: journal/views/checkin.py:102
+#, python-brace-format
+msgid "A check-in can have up to {count} photos."
+msgstr ""
+
+#: journal/templates/checkin_edit.html:61
+msgid "Are you sure to delete this check-in?"
+msgstr ""
+
+#: catalog/templates/place.html:63 journal/templates/checkin_edit.html:11
+msgid "Check in"
+msgstr ""
+
+#: journal/templates/checkin.html:20 journal/templates/checkin.html:28
+msgid "Check-in"
+msgstr ""
+
+#: catalog/templates/place.html:56
+msgid "Check-ins"
+msgstr ""
+
+#: journal/views/checkin.py:29
+msgid "How was it? (optional)"
+msgstr ""
+
+#: catalog/templates/_item_checkins.html:9
+msgid "No check-ins yet."
+msgstr ""
+
+#: journal/models/checkin.py:267 journal/views/checkin.py:69
+msgid "Only a place can have check-ins."
+msgstr ""
+
+#: journal/templates/checkin_edit.html:40
+msgid "Photos"
+msgstr ""
+
+#: journal/templates/checkin_edit.html:43
+#, python-format
+msgid "Up to %(counter)s photo."
+msgid_plural "Up to %(counter)s photos."
+msgstr[0] ""
+msgstr[1] ""
+
+#: journal/views/checkin.py:33
+msgid "Visit time"
+msgstr ""
+
+#: journal/models/checkin.py:175
+#, python-brace-format
+msgid "checked in at {item}"
+msgstr ""
+
+#: journal/views/checkin.py:112
+#, python-brace-format
+msgid "{name} is not a usable image."
+msgstr ""
+
+#: journal/models/checkin.py:510 journal/views/checkin.py:91
+msgid "Change this place in its mark or review."
+msgstr ""
+
+#: journal/templates/_place_search.html:33
+msgid "No place found."
+msgstr ""
+
+#: journal/templates/_place_picker.html:32
+msgid "Only me can see the place"
+msgstr ""
+
+#: journal/templates/_place_search.html:42
+msgid "Search OpenStreetMap"
+msgstr ""
+
+#: journal/views/checkin.py:265
+msgid "Unable to import the place."
+msgstr ""
+
+#: journal/templates/_place_picker.html:5
+#: journal/templates/_place_picker.html:18
+#: journal/templates/_place_picker.html:19
+msgid "Where"
+msgstr ""
+
+#: journal/models/checkin.py:153 journal/templatetags/user_actions.py:93
+#, python-brace-format
+msgid "at {place}"
+msgstr ""
+
+#: social/templates/event/boosted_checkin.html:2
+#, python-format
+msgid ""
+"\n"
+"boosted your check-in at <a href=\"%(item_url)s\">%(item_title)s</a>\n"
+msgstr ""
+
+#: social/templates/event/liked_checkin.html:2
+#, python-format
+msgid ""
+"\n"
+"liked your check-in at <a href=\"%(item_url)s\">%(item_title)s</a>\n"
+msgstr ""
+
+#: social/templates/event/mentioned_checkin.html:2
+#, python-format
+msgid ""
+"\n"
+"replied to your check-in at <a href=\"%(item_url)s\">%(item_title)s</a>\n"
+msgstr ""
+
+#: journal/forms.py:282
+msgid "About an item"
+msgstr ""
+
+#: journal/templates/event.html:61
+msgid "Add to calendar"
+msgstr ""
+
+#: journal/forms.py:277
+msgid "Address"
+msgstr ""
+
+#: journal/forms.py:266
+msgid "All day"
+msgstr ""
+
+#: journal/models/event.py:103
+msgid "An end date needs an end time."
+msgstr ""
+
+#: journal/models/event.py:99 journal/models/event.py:421
+msgid "An event needs a start time."
+msgstr ""
+
+#: journal/models/event.py:419
+msgid "An event needs a title."
+msgstr ""
+
+#: catalog/templates/place.html:85 journal/templates/event.html:64
+msgid "Calendar feed"
+msgstr ""
+
+#: journal/templates/event.html:101
+msgid "Cancel event"
+msgstr ""
+
+#: journal/templates/event.html:96
+msgid "Cancel this event? It stays visible, marked as cancelled."
+msgstr ""
+
+#: journal/models/event.py:62 takahe/models.py:158
+msgid "Cancelled"
+msgstr ""
+
+#: journal/models/event.py:60
+msgid "Confirmed"
+msgstr ""
+
+#: journal/forms.py:294
+msgid "Cover image (optional)"
+msgstr ""
+
+#: journal/forms.py:288
+msgid "Description (Markdown)"
+msgstr ""
+
+#: journal/templates/event_edit.html:9 journal/templates/event_edit.html:18
+msgid "Edit event"
+msgstr ""
+
+#: journal/forms.py:257
+msgid "End date"
+msgstr ""
+
+#: journal/forms.py:262
+msgid "End time"
+msgstr ""
+
+#: catalog/templates/_item_user_pieces.html:197
+msgid "Events"
+msgstr ""
+
+#: journal/forms.py:275
+msgid "For a venue that is not in the catalog"
+msgstr ""
+
+#: journal/forms.py:322 journal/models/event.py:428
+msgid "Give a place as the place of the event."
+msgstr ""
+
+#: social/templates/_compose_menu.html:42
+msgid "Invite people to a time and a place"
+msgstr ""
+
+#: journal/forms.py:285
+msgid "Link to an item in the catalog, such as the book to discuss"
+msgstr ""
+
+#: takahe/models.py:159
+msgid "Moved online"
+msgstr ""
+
+#: catalog/templates/place.html:82
+msgid "New event here"
+msgstr ""
+
+#: catalog/templates/_item_user_pieces.html:201
+#: journal/templates/event_edit.html:9 journal/templates/event_edit.html:20
+#: social/templates/_compose_menu.html:41
+msgid "New event"
+msgstr ""
+
+#: journal/forms.py:320
+msgid "No item found at this link."
+msgstr ""
+
+#: journal/forms.py:279
+msgid "Online link"
+msgstr ""
+
+#: takahe/models.py:160
+msgid "Postponed"
+msgstr ""
+
+#: catalog/templates/place.html:85
+msgid "Public events here, for a calendar app"
+msgstr ""
+
+#: journal/templates/event.html:64
+msgid "Public events of the organizer, for a calendar app"
+msgstr ""
+
+#: journal/templates/event_edit.html:97
+msgid "Publish event"
+msgstr ""
+
+#: takahe/models.py:161
+msgid "Rescheduled"
+msgstr ""
+
+#: journal/forms.py:249
+msgid "Start date"
+msgstr ""
+
+#: journal/forms.py:252
+msgid "Start time"
+msgstr ""
+
+#: journal/models/event.py:61 takahe/models.py:157
+msgid "Tentative"
+msgstr ""
+
+#: journal/models/event.py:423
+msgid "The end must be after the start."
+msgstr ""
+
+#: journal/forms.py:267
+msgid "Time zone"
+msgstr ""
+
+#: journal/models/event.py:463
+msgid "Unknown status."
+msgstr ""
+
+#: journal/models/event.py:425
+msgid "Unknown time zone."
+msgstr ""
+
+#: journal/forms.py:272
+msgid "Venue"
+msgstr ""
+
+#: journal/templates/event_edit.html:32
+msgid "When"
+msgstr ""
+
+#: social/templates/_converted_object_card.html:62
+msgid "Your time"
+msgstr ""
+
+#: social/templates/event/boosted_event.html:2
+#, python-format
+msgid ""
+"\n"
+"boosted your event <a href=\"%(piece_url)s\">%(piece_title)s</a>\n"
+msgstr ""
+
+#: social/templates/event/liked_event.html:2
+#, python-format
+msgid ""
+"\n"
+"liked your event <a href=\"%(piece_url)s\">%(piece_title)s</a>\n"
+msgstr ""
+
+#: social/templates/event/mentioned_event.html:2
+#, python-format
+msgid ""
+"\n"
+"replied to your event <a href=\"%(piece_url)s\">%(piece_title)s</a>\n"
+msgstr ""
+
+#: social/templates/_event_post.html:102
+msgid "created an event"
+msgstr ""
+
+#: catalog/models/place_events.py:92
+msgid "event"
+msgstr ""
+
+#: journal/forms.py:296
+msgid "Remove cover image"
+msgstr ""
+
+#: journal/models/event.py:510
+msgid "The online link must be an http or https URL."
+msgstr ""
+
+#: journal/forms.py:309
+msgid "Allow people to RSVP"
+msgstr ""
+
+#: journal/models/event.py:535 social/templates/_event_rsvp.html:27
+msgid "Going"
+msgstr ""
+
+#: journal/models/event.py:535 social/templates/_event_rsvp.html:33
+msgid "Maybe"
+msgstr ""
+
+#: journal/models/event.py:537 social/templates/_event_rsvp.html:38
+msgid "Not going"
+msgstr ""
+
+#: journal/forms.py:310
+msgid "Members here and on other servers can say they are going"
+msgstr ""
+
+#: social/templates/_event_rsvp.html:49
+msgid "RSVP on the event page"
+msgstr ""
+
+#: social/templates/_event_rsvp.html:26 social/templates/_event_rsvp.html:32
+#: social/templates/_event_rsvp.html:37
+msgid "Take back your answer"
+msgstr ""
+
+#: social/templates/_event_rsvp.html:44
+msgid "The organizer declined"
+msgstr ""
+
+#: journal/models/event.py:293
+msgid "The organizer does not answer their own event."
+msgstr ""
+
+#: journal/models/event.py:298
+msgid "This event is over or cancelled."
+msgstr ""
+
+#: journal/models/event.py:296
+msgid "This event takes no answers here."
+msgstr ""
+
+#: journal/models/event.py:287
+msgid "This is not an event."
+msgstr ""
+
+#: social/templates/_event_rsvp.html:42
+msgid "Waiting for the organizer"
+msgstr ""
+
+#: social/templates/_event_rsvp.html:21
+msgid "You are the host"
+msgstr ""
+
+#: social/templates/_event_rsvp.html:14
+#, python-format
+msgid "On %(site)s:"
+msgstr ""
+
+#: social/templates/_event_rsvp.html:17
+#, python-format
+msgid "%(counter)s going"
+msgid_plural "%(counter)s going"
+msgstr[0] ""
+msgstr[1] ""
+
+#: social/templates/_event_rsvp.html:21
+#, python-format
+msgid "%(counter)s maybe"
+msgid_plural "%(counter)s maybe"
+msgstr[0] ""
+msgstr[1] ""
+
+#: journal/templates/_event_attendees.html:26
+#, python-format
+msgid "And %(counter)s more."
+msgid_plural "And %(counter)s more."
+msgstr[0] ""
+msgstr[1] ""
+
+#: journal/templates/my_events.html:79
+msgid "A private link that calendar apps can subscribe to: your events and those you are going to. Keep it to yourself; anyone with it sees these events."
+msgstr ""
+
+#: journal/templates/my_events.html:22
+msgid "Create an event"
+msgstr ""
+
+#: journal/templates/my_events.html:101
+msgid "Get calendar link"
+msgstr ""
+
+#: journal/forms.py:323
+msgid "Invite people"
+msgstr ""
+
+#: journal/templates/event.html:92
+msgid "Invited"
+msgstr ""
+
+#: social/views.py:52
+msgid "It is cancelled."
+msgstr ""
+
+#: social/views.py:53
+msgid "It is no longer cancelled."
+msgstr ""
+
+#: common/templates/_header.html:152 journal/templates/my_events.html:11
+#: journal/templates/my_events.html:19 journal/templates/my_events.html:28
+msgid "My events"
+msgstr ""
+
+#: journal/forms.py:374
+#, python-format
+msgid "No one found for %(handles)s"
+msgstr ""
+
+#: journal/forms.py:358
+#, python-format
+msgid "Not a handle: %(handle)s"
+msgstr ""
+
+#: journal/templates/my_events.html:96
+msgid "Reset link"
+msgstr ""
+
+#: journal/templates/my_events.html:90
+msgid "Reset the link? The old one stops working."
+msgstr ""
+
+#: journal/forms.py:330
+msgid "The event is sent to them and they are notified, unless the event is private. Anyone who gets the event can see who is invited."
+msgstr ""
+
+#: social/views.py:56
+msgid "The online link changed."
+msgstr ""
+
+#: social/views.py:55
+msgid "The place changed."
+msgstr ""
+
+#: social/views.py:54
+msgid "The time changed."
+msgstr ""
+
+#: journal/forms.py:365
+#, python-format
+msgid "You can invite at most %(limit)d person."
+msgid_plural "You can invite at most %(limit)d people."
+msgstr[0] ""
+msgstr[1] ""
+
+#: journal/templates/my_events.html:55
+msgid "You organize"
+msgstr ""
+
+#: social/templates/event/event_updated.html:2
+msgid "changed an event you responded to"
+msgstr ""
+
+#: social/templates/event/invited.html:2
+msgid "invited you to an event"
+msgstr ""
+
+#: social/templates/event/rsvp.html:7
+#, python-format
+msgid "is going to your event <a href=\"%(event_url)s\">%(event_title)s</a>"
+msgstr ""
+
+#: social/templates/event/rsvp.html:5
+#, python-format
+msgid "may go to your event <a href=\"%(event_url)s\">%(event_title)s</a>"
+msgstr ""
+
+#: social/templates/event/event_reminder.html:2
+msgid "organizes an event you responded to, which starts within a day"
+msgstr ""
+
+#: common/views_manage.py:1126
+msgid "Constellation URL"
+msgstr ""
+
+#: common/views_manage.py:1128
+msgid "Base URL of the Constellation backlink index that counts the answers to a public event on the Atmosphere, those of members here included. The count is not shown when empty."
+msgstr ""
+
+#: journal/templates/event.html:75
+msgid "ATProto record"
+msgstr ""
+
+#: journal/templates/_event_atmosphere.html:6
+#, python-format
+msgid "%(counter)s answer on the Atmosphere"
+msgid_plural "%(counter)s answers on the Atmosphere"
+msgstr[0] ""
+msgstr[1] ""
+
+#: catalog/models/place_map.py:103 catalog/models/place_map.py:112
+#, python-brace-format
+msgid "Map of {name}"
+msgstr ""
+
+#: catalog/templates/_place_map.html:10
+msgid "Zoom in"
+msgstr ""
+
+#: catalog/templates/_place_map.html:11
+msgid "Zoom out"
+msgstr ""
+
+#: catalog/templates/_place_map.html:15
+msgid "Show map"
+msgstr ""
+
+#: catalog/templates/_place_map.html:19
+msgid "Always show maps"
+msgstr ""
+
+#: catalog/templates/_place_map.html:22
+msgid "The map could not be loaded."
+msgstr ""
+
+#: catalog/templates/_place_nearby.html:18
+msgid "More places nearby"
+msgstr ""
+
+#: catalog/templates/place.html:46 catalog/templates/place.html:138
+#: catalog/templates/place_nearby.html:11
+#: catalog/templates/place_nearby.html:19
+msgid "Nearby"
+msgstr ""
+
+#: catalog/templates/place_nearby.html:25
+#: journal/templates/_place_picker.html:30
+msgid "Your browser did not share its position."
+msgstr ""
+
+#: catalog/templates/place_nearby.html:27
+#: journal/templates/_place_picker.html:32
+msgid "Near me"
+msgstr ""
+
+#: catalog/templates/place_nearby.html:32
+msgid "Near me asks your browser for its position only when you press it, and rounds it to about 100 m. It goes to this site in the body of a request, never in the address of a page, and the site does not store it. The map of the places near you loads only when you press Show map, even with Always show maps ticked."
+msgstr ""
+
+#: catalog/templates/place_nearby.html:35
+msgid "Distance"
+msgstr ""
+
+#: catalog/views/place.py:75
+msgid "Map of places nearby"
+msgstr ""
+
+#: common/views_manage.py:1127
+msgid "Map style URL"
+msgstr ""
+
+#: common/views_manage.py:1129
+msgid "MapLibre style of the maps on place, event and check-in pages. A map and its tiles load only when a visitor presses Show map. Maps are disabled when empty."
+msgstr ""
+
+#: catalog/templates/_place_map.html:12
+msgid "Use Ctrl + scroll to zoom the map"
+msgstr ""
+
+#: catalog/templates/_place_map.html:13
+msgid "Use ⌘ + scroll to zoom the map"
+msgstr ""
+
+#: catalog/templates/_place_map.html:14
+msgid "Use two fingers to move the map"
+msgstr ""
+
+#: catalog/templates/_place_map.html:21
+msgid "Hide map"
+msgstr ""
+
+#: journal/importers/anchor.py:130
+msgid "Unable to find the server of your ATProto account."
+msgstr ""
+
+#: journal/importers/anchor.py:147
+#, python-brace-format
+msgid "Your ATProto repository holds more than {size} MB of records to read; one import reads at most that."
+msgstr ""
+
+#: journal/importers/anchor.py:155
+#, python-brace-format
+msgid "Reading your ATProto repository took more than {minutes} minutes. Try again later."
+msgstr ""
+
+#: journal/importers/anchor.py:295
+#, python-brace-format
+msgid "Your repository has more than {count} records of Anchor."
+msgstr ""
+
+#: journal/importers/anchor.py:414
+msgid "The ATProto account of this import is no longer linked."
+msgstr ""
+
+#: journal/importers/anchor.py:432
+msgid "Unable to read your ATProto repository. Try again later."
+msgstr ""
+
+#: journal/importers/anchor.py:446
+#, python-brace-format
+msgid "{count} record of Anchor could not be read."
+msgid_plural "{count} records of Anchor could not be read."
+msgstr[0] ""
+msgstr[1] ""
+
+#: journal/importers/anchor.py:453
+msgid "No check-ins of Anchor were found in your ATProto repository."
+msgstr ""
+
+#: journal/importers/checkin.py:705
+#, python-brace-format
+msgid "{imported} imported, {skipped} skipped, {unresolved} not found, {failed} failed."
+msgstr ""
+
+#: journal/importers/checkin.py:757
+msgid "place not found"
+msgstr ""
+
+#: journal/importers/checkin.py:758
+msgid "no position, so matched only by name"
+msgstr ""
+
+#: journal/importers/checkin.py:759
+msgid "no place name"
+msgstr ""
+
+#: journal/importers/checkin.py:760
+msgid "place search failed, import again later"
+msgstr ""
+
+#: journal/importers/checkin.py:761
+msgid "not looked up yet; import again to continue"
+msgstr ""
+
+#: journal/importers/checkin.py:772
+#, python-brace-format
+msgid "{first} to {last}, {count} visit"
+msgid_plural "{first} to {last}, {count} visits"
+msgstr[0] ""
+msgstr[1] ""
+
+#: journal/importers/checkin.py:778
+msgid "no name"
+msgstr ""
+
+#: journal/importers/checkin.py:784
+#, python-brace-format
+msgid "and {count} more place"
+msgid_plural "and {count} more places"
+msgstr[0] ""
+msgstr[1] ""
+
+#: journal/importers/checkin.py:862
+#, python-brace-format
+msgid "{date}: unable to save the check-in"
+msgstr ""
+
+#: journal/importers/checkin.py:905
+msgid "Another import of check-ins is running for you. Import again when it has ended."
+msgstr ""
+
+#: journal/importers/checkin.py:959
+msgid "This server does not search OpenStreetMap, so only places already in the catalog were found."
+msgstr ""
+
+#: journal/importers/checkin.py:965
+#, python-brace-format
+msgid "Some places were not looked up yet, as one import looks up at most {count}: import again to continue."
+msgstr ""
+
+#: journal/importers/checkin.py:971
+msgid "Check-ins without a position were matched only by the place found for their venue before, or by their full name among the places you checked in at or marked."
+msgstr ""
+
+#: journal/importers/swarm.py:120
+msgid "The zip file has too many files."
+msgstr ""
+
+#: journal/importers/swarm.py:125
+msgid "The zip file names a file outside of it."
+msgstr ""
+
+#: journal/importers/swarm.py:130 journal/importers/swarm.py:313
+#, python-brace-format
+msgid "{name} is too large."
+msgstr ""
+
+#: journal/importers/swarm.py:135
+msgid "The zip file has too many check-in files."
+msgstr ""
+
+#: journal/importers/swarm.py:137 journal/importers/swarm.py:317
+msgid "The check-in files in the zip file are too large."
+msgstr ""
+
+#: journal/importers/swarm.py:149
+#, python-brace-format
+msgid "{name} holds too many objects to be a check-in file."
+msgstr ""
+
+#: journal/importers/swarm.py:156
+#, python-brace-format
+msgid "{name} is not valid JSON."
+msgstr ""
+
+#: journal/importers/swarm.py:161
+#, python-brace-format
+msgid "{name} is not a list of check-ins."
+msgstr ""
+
+#: journal/importers/swarm.py:284
+#, python-brace-format
+msgid "The export has more than {count} check-ins."
+msgstr ""
+
+#: journal/importers/swarm.py:305
+msgid "The zip file has no check-in files."
+msgstr ""
+
+#: journal/importers/swarm.py:336
+msgid "The file cannot be read."
+msgstr ""
+
+#: journal/importers/swarm.py:338
+msgid "The file is too large."
+msgstr ""
+
+#: journal/importers/swarm.py:378
+#, python-brace-format
+msgid "{count} check-in in the file has no id or time."
+msgid_plural "{count} check-ins in the file have no id or time."
+msgstr[0] ""
+msgstr[1] ""
+
+#: journal/importers/swarm.py:386
+#, python-brace-format
+msgid "{count} check-in has no venue and was skipped."
+msgid_plural "{count} check-ins have no venue and were skipped."
+msgstr[0] ""
+msgstr[1] ""
+
+#: users/templates/users/import/_checkin_form.html:6
+#, python-format
+msgid "To find the place of a venue that is not in the catalog yet, its name and where you were, rounded to 2 decimals (about 1 km), are sent to the Photon server that this site uses to search OpenStreetMap; nothing else of your check-ins is sent. One import looks up at most %(max_lookups)s venues: import again to look up the rest."
+msgstr ""
+
+#: users/templates/users/import/_checkin_form.html:8
+#, python-format
+msgid "To find the place of a venue that is not in the catalog yet, its name and its position, rounded to 3 decimals (about 100 m), are sent to the Photon server that this site uses to search OpenStreetMap; nothing else of your check-ins is sent. One import looks up at most %(max_lookups)s venues: import again to look up the rest."
+msgstr ""
+
+#: users/templates/users/import/_checkin_form.html:10
+msgid "This server does not search OpenStreetMap, so only places already in the catalog are found."
+msgstr ""
+
+#: users/templates/users/import/_checkin_form.html:17 users/views/data.py:820
+msgid "An import of check-ins is running. Import again when it has ended."
+msgstr ""
+
+#: users/templates/users/import/_checkin_form.html:28
+msgid "Mentioned only is chosen first, as it is the safest. Each imported check-in gets a post with its original time, which mentions nobody and is not sent to your followers or to other servers when it is imported. A later edit or delete of it is sent like any other, within the visibility of the check-in."
+msgstr ""
+
+#: users/templates/users/import/anchor.html:4 users/views/data.py:230
+msgid "Anchor has closed; this reads the check-ins that remain in your ATProto repository."
+msgstr ""
+
+#: users/templates/users/import/anchor.html:8
+#, python-format
+msgid "Your check-ins in Anchor are read from the repository of your linked ATProto account <b>@%(handle)s</b>. Only the check-ins in the repository of your own linked account can be imported."
+msgstr ""
+
+#: users/templates/users/import/anchor.html:13
+msgid "Link your ATProto account on the account page first. Only the check-ins in the repository of your own linked account can be imported."
+msgstr ""
+
+#: users/templates/users/import/anchor.html:21
+msgid "Each check-in becomes a check-in with its original time and text, at the place of the catalog that is near the venue and has its name, or at such a place found on OpenStreetMap."
+msgstr ""
+
+#: users/templates/users/import/anchor.html:22
+msgid "Photos, likes and comments. Check-ins whose place is not found: when the import ends, they are listed with their venue and date, so you can add the place and import again."
+msgstr ""
+
+#: users/templates/users/import/anchor.html:23
+#: users/templates/users/import/swarm.html:16
+msgid "The first check-in at a place puts the place on your list of places you have been to, as a check-in on this site does."
+msgstr ""
+
+#: users/templates/users/import/anchor.html:24
+msgid "Safe. Check-ins imported before are skipped, also when you edited them. A check-in that you deleted after an import is imported again."
+msgstr ""
+
+#: users/templates/users/import/swarm.html:6
+msgid "On <a href=\"https://foursquare.com/settings\" target=\"_blank\" rel=\"noopener\">foursquare.com</a>, open your settings and ask for a download of your data. Foursquare sends you a link to a <code>.zip</code> file, which may take a few days."
+msgstr ""
+
+#: users/templates/users/import/swarm.html:9
+msgid "Upload the <code>.zip</code> file. If it is larger than 100 MB, make a new <code>.zip</code> of only the <code>checkins1.json</code>, <code>checkins2.json</code>, ... files in it, or upload one of these files."
+msgstr ""
+
+#: users/templates/users/import/swarm.html:14
+msgid "Each visit becomes a check-in with its original time and text, at the place of the catalog near where you were that has the name of the venue, or at such a place found on OpenStreetMap. A visit you shared with close friends or kept private in Swarm is imported as mentioned only, and one shared with friends as followers only at most. Where you were is used only to find the place, and is not kept."
+msgstr ""
+
+#: users/templates/users/import/swarm.html:15
+msgid "Photos, likes, comments, tips, lists, and visits with no venue. Visits whose place is not found: when the import ends, they are listed with their venue, date and a link to the venue on Foursquare, so you can add the place and import again. Exports made up to December 2024 tell no position for a visit, so such a visit is matched only by the place found for its venue before, or by its full name among the places you checked in at or marked."
+msgstr ""
+
+#: users/templates/users/import/swarm.html:17
+msgid "Safe. Visits imported before are skipped, also when you edited them. A visit that you deleted after an import is imported again."
+msgstr ""
+
+#: users/templates/users/user_task_status.html:38
+msgid "Places not found: add them to the catalog, then import again"
+msgstr ""
+
+#: users/views/data.py:301
+msgid "Import check-ins from Foursquare Swarm"
+msgstr ""
+
+#: users/views/data.py:309
+msgid "Import check-ins from Anchor"
+msgstr ""
+
+#: users/views/data.py:859
+msgid "Link an ATProto account first."
 msgstr ""

@@ -1,0 +1,8 @@
+{% load i18n %}
+{% trans "changed an event you responded to" %}
+{% if event.changes %}
+  <div class="event-changes">
+    {% for text in event.changes %}<strong>{{ text }}</strong>{% endfor %}
+  </div>
+{% endif %}
+{% include "_event_post.html" with post=event.post hide_byline=1 %}

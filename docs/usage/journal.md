@@ -2,7 +2,7 @@
 
 ## Index Management
 
-The journal index holds the searchable marks, reviews, notes, collections, articles and posts of each user.
+The journal index holds the searchable marks, reviews, notes, collections, articles, check-ins, events and posts of each user. Answers to events (going, maybe, not going) are not in it.
 
 - `neodb-manage journal idx-info`: Show information about the search index
 
@@ -38,3 +38,7 @@ The catch-up finds changes by their edit time, so it does not repair:
 - a piece from another server or from an import, if it arrived while the index was not available: such a piece keeps the edit time of its source, which can be older than the time the job looks back to.
 
 `idx-sync` repairs these. It is not run by a cron job: it reads every document of every identity from the index and every indexable piece from the database, so its cost grows with the whole site, not with recent changes. Run it by hand after an index outage that lasted longer than the catch-up window, after a restore, or when search results look incomplete for a user.
+
+## Event reminders
+
+The `EventReminder` cron job runs every 15 minutes. It tells each member who answered going or maybe to an event, here or on another server, that the event starts within a day, once for each start time: a new start time gives a new reminder. It skips cancelled events. To disable it, add `EventReminder` to `NEODB_DISABLE_CRON_JOBS`.

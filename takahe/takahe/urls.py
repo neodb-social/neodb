@@ -279,6 +279,7 @@ urlpatterns = [
     path("@<handle>/outbox/", activitypub.Outbox.as_view()),
     path("@<handle>/collections/featured/", activitypub.FeaturedCollection.as_view()),
     path("@<handle>/collections/tags/", activitypub.FeaturedTags.as_view()),
+    path("@<handle>/collections/events/", activitypub.UpcomingEvents.as_view()),
     path(
         "@<handle>/feature-auth/<int:auth_id>/",
         activitypub.FeatureAuthorizationView.as_view(),

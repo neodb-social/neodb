@@ -1,0 +1,146 @@
+{% extends "item_base.html" %}
+{% load i18n %}
+{% load l10n %}
+{% load place_map %}
+{% block details %}
+  <div>
+    {% if item.display_kind %}
+      {% trans "type" %}: <span>{{ item.display_kind }}</span>
+    {% endif %}
+  </div>
+  {% with item.ancestors as ancestors %}
+    {% if ancestors %}
+      <div>
+        {% trans "within" %}:
+        {% for place in ancestors reversed %}
+          <a href="{{ place.url }}">{{ place.display_title }}</a>
+          {% if not forloop.last %}<span aria-hidden="true">›</span>{% endif %}
+        {% endfor %}
+      </div>
+    {% endif %}
+  {% endwith %}
+  <div>
+    {% if item.display_address %}
+      {% trans "address" %}: <span>{{ item.display_address }}</span>
+    {% endif %}
+  </div>
+  <div>
+    {% if item.opening_hours %}
+      {% trans "opening hours" %}: <span>{{ item.opening_hours }}</span>
+    {% endif %}
+  </div>
+  <div>
+    {% if item.official_site %}
+      {% trans "website" %}: <span>{{ item.official_site|urlizetrunc:24 }}</span>
+    {% endif %}
+  </div>
+  <div>
+    {% if item.geo_uri %}
+      <a href="{{ item.geo_uri }}"
+         title="{{ item.latitude|unlocalize }}, {{ item.longitude|unlocalize }}"><i class="fa-solid fa-location-dot"></i> {% trans "Open in maps" %}</a>
+    {% endif %}
+    {% if item.osm_url %}
+      <a href="{{ item.osm_url }}" target="_blank" rel="noopener"><i class="fa-solid fa-map"></i> OpenStreetMap</a>
+    {% endif %}
+    {% if item.has_coordinates %}
+      <a href="{% url 'catalog:place_nearby_of' item.uuid %}"
+         rel="nofollow"><i class="fa-solid fa-compass"></i> {% trans "Nearby" %}</a>
+    {% endif %}
+  </div>
+  {% if item.has_osm_data %}
+    <div>
+      <small>© <a href="https://www.openstreetmap.org/copyright"
+                  target="_blank"
+                  rel="noopener">OpenStreetMap contributors</a></small>
+    </div>
+  {% endif %}
+{% endblock %}
+{% block comments_reviews_notes %}
+  <section class="solo-hidden">
+    <h5>
+      {% trans "Check-ins" %}
+      {% if request.user.is_authenticated %}
+        <small>
+          <span class="action inline">
+            <a href="#"
+               hx-get="{% url 'journal:checkin' item.uuid %}"
+               hx-target="body"
+               hx-swap="beforeend"><i class="fa-solid fa-location-dot"></i> {% trans "Check in" %}</a>
+          </span>
+        </small>
+      {% endif %}
+    </h5>
+    <div>
+      <div hx-get="{% url 'catalog:checkins' item.url_path item.uuid %}"
+           hx-trigger="intersect once"
+           hx-swap="outerHTML">
+        <i class="fa-solid fa-compact-disc fa-spin loading"></i>
+      </div>
+    </div>
+  </section>
+  {{ block.super }}
+{% endblock %}
+{% block content %}
+  {% place_map item_map %}
+  <p>
+    <span class="action inline">
+      {% if request.user.is_authenticated %}
+        <a href="{% url 'journal:event_compose' %}?place={{ item.uuid }}"><i class="fa-regular fa-calendar-plus"></i> {% trans "New event here" %}</a>
+      {% endif %}
+      <a href="{% url 'journal:place_events_ics' item.uuid %}"
+         title="{% trans 'Public events here, for a calendar app' %}"><i class="fa-regular fa-calendar"></i> {% trans "Calendar feed" %}</a>
+    </span>
+  </p>
+  {% if place_events.on_now %}
+    <h5>{% trans "On now" %}</h5>
+    {% include "_place_events.html" with events=place_events.on_now %}
+  {% endif %}
+  {% if place_events.upcoming %}
+    <h5>{% trans "Upcoming" %}</h5>
+    {% include "_place_events.html" with events=place_events.upcoming %}
+  {% endif %}
+  {% if place_events.past %}
+    <h5>{% trans "Past" %}</h5>
+    {% include "_place_events.html" with events=place_events.past %}
+    {% if place_events.past_more %}
+      <p>
+        <small>{% blocktranslate count counter=place_events.past_shown %}Only the most recent {{ counter }} is shown.{% plural %}Only the most recent {{ counter }} are shown.{% endblocktranslate %}</small>
+      </p>
+    {% endif %}
+  {% endif %}
+  {% if place_events.also_here %}
+    <h5>{% trans "Also here" %}</h5>
+    {% include "_place_events.html" with events=place_events.also_here %}
+    {% if place_events.also_here_more %}
+      <p>
+        <small>{% blocktranslate with shown=place_events.also_here_shown count counter=place_events.also_here_count %}{{ shown }} of {{ counter }} item shown.{% plural %}{{ shown }} of {{ counter }} items shown.{% endblocktranslate %}</small>
+      </p>
+    {% endif %}
+  {% endif %}
+  {% with item.contained_place_list as places %}
+    {% if places %}
+      <h5>{% trans "Places here" %}</h5>
+      <ul>
+        {% for place in places %}
+          <li>
+            <a href="{{ place.url }}">{{ place.display_title }}</a>
+            {% if place.display_kind %}<small>{{ place.display_kind }}</small>{% endif %}
+          </li>
+        {% endfor %}
+      </ul>
+      {% if item.contained_place_count > places|length %}
+        <p>
+          <small>{% blocktranslate with shown=places|length count counter=item.contained_place_count %}{{ shown }} of {{ counter }} place shown.{% plural %}{{ shown }} of {{ counter }} places shown.{% endblocktranslate %}</small>
+        </p>
+      {% endif %}
+    {% endif %}
+  {% endwith %}
+  {% if item.has_coordinates %}
+    <h5>{% trans "Nearby" %}</h5>
+    <div hx-get="{% url 'catalog:place_nearby_section' item.uuid %}"
+         hx-trigger="intersect once"
+         hx-swap="outerHTML">
+      <i class="fa-solid fa-compact-disc fa-spin loading"></i>
+    </div>
+  {% endif %}
+{% endblock %}

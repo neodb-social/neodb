@@ -28,7 +28,9 @@ from users.models.apidentity import APIdentity
 from ..models import (
     Article,
     Attachment,
+    Checkin,
     Collection,
+    Event,
     Mark,
     Note,
     Piece,
@@ -41,20 +43,12 @@ from ..models import (
     q_item_in_category,
     q_owned_piece_visible_to_user,
 )
-from ..models.attachment import generate_attachment_path
+from ..models.attachment import (
+    ALLOWED_IMAGE_TYPES,
+    MAX_IMAGE_SIZE,
+    generate_attachment_path,
+)
 from common.validators import get_safe_redirect_url
-
-# Mirrored by the editor's imageAccept / imageMaxSize in markdown_editor.html:
-# that list is the file picker's accept filter, so anything missing there cannot
-# be uploaded from the toolbar however permissive this set is.
-_ALLOWED_IMAGE_TYPES = {
-    "image/jpeg",
-    "image/png",
-    "image/gif",
-    "image/webp",
-    "image/avif",
-}
-_MAX_IMAGE_SIZE = 10 * 1024 * 1024  # 10MB
 
 
 def generate_upload_path(identity_id: int | str, ext: str) -> str:
@@ -72,10 +66,10 @@ def upload_image(request: AuthedHttpRequest) -> JsonResponse:
     image = request.FILES.get("image")
     if not image:
         return JsonResponse({"error": "No image provided"}, status=400)
-    if image.size and image.size > _MAX_IMAGE_SIZE:
+    if image.size and image.size > MAX_IMAGE_SIZE:
         return JsonResponse({"error": "Image too large (max 10MB)"}, status=400)
     kind = filetype.guess(image)
-    if not kind or kind.mime not in _ALLOWED_IMAGE_TYPES:
+    if not kind or kind.mime not in ALLOWED_IMAGE_TYPES:
         return JsonResponse({"error": "Unsupported image type"}, status=400)
     image.seek(0)
     # Register before handing the URL back, so the file is a tracked upload
@@ -317,8 +311,8 @@ def render_list(
 @require_http_methods(["GET", "POST"])
 def piece_delete(request, piece_uuid):
     piece = get_object_or_404(Piece, uid=get_uuid_or_404(piece_uuid))
-    if not isinstance(piece, (Article, Collection, Note, Review)):
-        # the routes name these four; a shelf, mark or list member has its
+    if not isinstance(piece, (Article, Checkin, Collection, Event, Note, Review)):
+        # the routes name these six; a shelf, mark or list member has its
         # own removal path that keeps logs and siblings consistent
         raise Http404()
     return_url = get_safe_redirect_url(request.GET.get("return_url"))

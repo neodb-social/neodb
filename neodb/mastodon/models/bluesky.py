@@ -682,6 +682,9 @@ class BlueskyAccount(SocialAccount):
         return self.sync_publication_record()
 
     def on_disconnect(self) -> None:
+        # inline, as journal.models imports this module
+        from journal.models.event import drop_records_of_account
+
         for collection, rkey in [
             (PROFILE_NSID, "self"),
             (PUBLICATION_NSID, self.publication_rkey),
@@ -690,6 +693,12 @@ class BlueskyAccount(SocialAccount):
                 self.delete_record(collection, rkey)
             except Exception as e:
                 logger.warning(f"{self} {collection} record cleanup error {e}")
+        # an event record left behind could no longer be changed or
+        # cancelled, so events and answers go with the link
+        try:
+            drop_records_of_account(self)
+        except Exception as e:
+            logger.warning(f"{self} event records cleanup error {e}")
 
     def _paginate_dids(
         self,

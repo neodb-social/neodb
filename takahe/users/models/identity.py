@@ -941,6 +941,11 @@ class Identity(StatorModel):
             "links": actor_links,
         }
 
+    @property
+    def upcoming_events_uri(self) -> str:
+        """The FEP-8a8e collection of the events to come of a local identity."""
+        return self.actor_uri + "collections/events/"
+
     def to_ap(self):
         from activities.models import Emoji
 
@@ -966,6 +971,7 @@ class Identity(StatorModel):
             "toot:indexable": self.indexable,
         }
         if self.local:
+            response["upcomingEvents"] = self.upcoming_events_uri
             # FEP-7aa9: consent to being listed in someone's featured
             # collection ("collection" / starter pack) follows the discovery
             # setting. Refusal is spelled as the actor's own id rather than an

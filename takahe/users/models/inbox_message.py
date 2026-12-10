@@ -239,6 +239,19 @@ class InboxMessageStates(StateGraph):
                         case unknown:
                             if unknown in Post.Types.names:
                                 Post.handle_update_ap(instance.message)
+                case "invite":
+                    # Hubzilla and Friendica publish their own events as an
+                    # Invite of the Event; any other Invite waits for
+                    # invitations to be supported
+                    if instance.message_object_type == "event":
+                        Post.handle_create_ap(instance.message)
+                    else:
+                        return cls.errored
+                case "join" | "tentativeaccept" | "tentativereject":
+                    # answers to a local event
+                    PostInteraction.handle_rsvp_ap(instance.message)
+                case "leave":
+                    PostInteraction.handle_rsvp_leave_ap(instance.message)
                 case "accept":
                     match instance.message_object_type:
                         case "follow":
@@ -246,9 +259,19 @@ class InboxMessageStates(StateGraph):
                                 Relay.handle_accept_ap(instance.message)
                             else:
                                 Follow.handle_accept_ap(instance.message)
+                        case "join":
+                            # the organizer of a peer's event took a Join
+                            PostInteraction.handle_rsvp_reply_ap(
+                                instance.message, accepted=True
+                            )
+                        case "event" | "invite":
+                            PostInteraction.handle_rsvp_ap(instance.message)
                         case None:
-                            # It's a string object, but these will only be for Follows
-                            Follow.handle_accept_ap(instance.message)
+                            # An id: of a Join or an event, else of a Follow
+                            if not PostInteraction.handle_rsvp_reference_ap(
+                                instance.message
+                            ):
+                                Follow.handle_accept_ap(instance.message)
                         case unknown:
                             return cls.errored
                 case "reject":
@@ -258,9 +281,18 @@ class InboxMessageStates(StateGraph):
                                 Relay.handle_reject_ap(instance.message)
                             else:
                                 Follow.handle_reject_ap(instance.message)
+                        case "join":
+                            PostInteraction.handle_rsvp_reply_ap(
+                                instance.message, accepted=False
+                            )
+                        case "event" | "invite":
+                            PostInteraction.handle_rsvp_ap(instance.message)
                         case None:
-                            # It's a string object, but these will only be for Follows
-                            Follow.handle_reject_ap(instance.message)
+                            # An id: of a Join or an event, else of a Follow
+                            if not PostInteraction.handle_rsvp_reference_ap(
+                                instance.message
+                            ):
+                                Follow.handle_reject_ap(instance.message)
                         case unknown:
                             return cls.errored
                 case "undo":
@@ -273,6 +305,14 @@ class InboxMessageStates(StateGraph):
                             PostInteraction.handle_undo_ap(instance.message)
                         case "announce":
                             PostInteraction.handle_undo_ap(instance.message)
+                        case (
+                            "join"
+                            | "accept"
+                            | "tentativeaccept"
+                            | "reject"
+                            | "tentativereject"
+                        ):
+                            PostInteraction.handle_rsvp_undo_ap(instance.message)
                         case "http://litepub.social/ns#emojireact":
                             # We're ignoring emoji reactions for now
                             pass
@@ -305,7 +345,13 @@ class InboxMessageStates(StateGraph):
                             case "note":
                                 Post.handle_delete_ap(instance.message)
                             case unknown:
-                                return cls.errored
+                                # the deleted object itself, as the Event that
+                                # Gancio embeds; Mobilizon sends a Tombstone
+                                # with formerType Event, handled above
+                                if unknown in Post.Types.names:
+                                    Post.handle_delete_ap(instance.message)
+                                else:
+                                    return cls.errored
                 case "add":
                     match instance.message_object_type:
                         case "hashtag":
@@ -387,6 +433,8 @@ class InboxMessageStates(StateGraph):
                             TimelineEvent.handle_clear_timeline(
                                 instance.message["object"]
                             )
+                        case "eventinvitees":
+                            Post.handle_event_invitees(instance.message["object"])
                         case "addfollow":
                             IdentityService.handle_internal_add_follow(
                                 instance.message["object"]

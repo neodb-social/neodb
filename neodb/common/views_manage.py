@@ -90,6 +90,10 @@ ENV_VARS_WITH_SITE_SETTING: dict[str, str] = {
     "BGG_API_TOKEN": "bgg_api_token",
     "MAL_API_CLIENT_ID": "mal_client_id",
     "TVDB_API_KEY": "tvdb_api_key",
+    "NEODB_NOMINATIM_URL": "nominatim_url",
+    "NEODB_PHOTON_URL": "photon_url",
+    "NEODB_MAP_STYLE_URL": "map_style_url",
+    "NEODB_CONSTELLATION_URL": "constellation_url",
     "STEAM_API_KEY": "steam_api_key",
     "DEEPL_API_KEY": "deepl_api_key",
     "LT_API_URL": "lt_api_url",
@@ -1104,6 +1108,37 @@ class APIKeysSettings(SiteConfigSettingsPage):
                 "TheTVDB is disabled when empty."
             ),
         },
+        "nominatim_url": {
+            "title": _("Nominatim URL"),
+            "help_text": _(
+                "Base URL of the Nominatim service that OpenStreetMap places "
+                "are fetched from. The public instance allows one request per "
+                "second."
+            ),
+        },
+        "photon_url": {
+            "title": _("Photon URL"),
+            "help_text": _(
+                "Base URL of the Photon service used to search OpenStreetMap "
+                "places. Place search is disabled when empty."
+            ),
+        },
+        "map_style_url": {
+            "title": _("Map style URL"),
+            "help_text": _(
+                "MapLibre style of the maps on place, event and check-in pages. "
+                "A map and its tiles load only when a visitor presses Show map. "
+                "Maps are disabled when empty."
+            ),
+        },
+        "constellation_url": {
+            "title": _("Constellation URL"),
+            "help_text": _(
+                "Base URL of the Constellation backlink index that counts the "
+                "answers to a public event on the Atmosphere, those of members "
+                "here included. The count is not shown when empty."
+            ),
+        },
         "steam_api_key": {
             "title": _("Steam API key"),
             "help_text": _(
@@ -1158,6 +1193,10 @@ class APIKeysSettings(SiteConfigSettingsPage):
             "bgg_api_token",
             "mal_client_id",
             "tvdb_api_key",
+            "nominatim_url",
+            "photon_url",
+            "map_style_url",
+            "constellation_url",
             "steam_api_key",
         ],
         _("Translation"): [
