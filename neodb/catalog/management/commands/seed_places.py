@@ -639,14 +639,15 @@ class Command(QueueWaitMixin, SiteCommand):
         # the QIDs this run fetched, listed, gave a cover or failed on
         self.seen: set[str] = set()
         tallies: dict[str, Tally] = {}
-        stopped = ""
-        refused = ""
+        # why the run stopped, and the refusal of the Query Service
+        stopped: str | None = None
+        refused: str | None = None
         for tier in TIERS:
             if tier not in chosen:
                 continue
             tally = tallies[tier] = Tally()
             self.stdout.write(self.style.MIGRATE_HEADING(tier))
-            if refused and tier != "curated":
+            if refused is not None and tier != "curated":
                 tally.error = "no query sent, as the Query Service refused one"
                 self.stdout.write(self.style.ERROR(f"  {tally.error}"))
                 continue
@@ -665,7 +666,7 @@ class Command(QueueWaitMixin, SiteCommand):
                 self.stdout.write(self.style.ERROR(f"  {tally.error}"))
                 break
         self._summary(tallies)
-        if refused:
+        if refused is not None:
             self.stdout.write(
                 self.style.WARNING(
                     f"The Query Service refused a query: {refused}. Wait the "
@@ -673,7 +674,7 @@ class Command(QueueWaitMixin, SiteCommand):
                     "command again; it skips what is fetched."
                 )
             )
-        if stopped:
+        if stopped is not None:
             self.stdout.write(
                 self.style.WARNING(
                     "Run the command again later; it skips what is fetched."
