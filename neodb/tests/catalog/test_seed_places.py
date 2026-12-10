@@ -241,6 +241,11 @@ class TestRunQuery:
                 False,
             ),
             (httpx.Response(502, text="Bad Gateway"), "HTTP 502", False),
+            (
+                httpx.Response(503, headers={"Retry-After": "120"}),
+                "the service is unavailable, try again in 120 seconds",
+                False,
+            ),
             (httpx.Response(200, text="<html>"), "not JSON", False),
             (httpx.Response(200, json={"boolean": True}), "no results", False),
         ],
@@ -250,7 +255,7 @@ class TestRunQuery:
         with pytest.raises(SparqlError, match=message) as e:
             run_query("SELECT 1", 5)
         assert e.value.timed_out == timed_out
-        assert e.value.refused == ("429" in str(response))
+        assert e.value.refused == any(c in str(response) for c in ("429", "503"))
 
 
 @pytest.fixture
@@ -457,6 +462,41 @@ class TestSeedCommand:
             in out
         )
         assert "cities: 0 fetched" in out
+
+    def test_no_query_after_a_refusal(self, monkeypatch, fake_queue, no_sleep, curated):
+        queries: list[str] = []
+
+        def refused(query: str, cap: int) -> list[SeedEntry]:
+            queries.append(query)
+            raise SparqlError(
+                "too many requests, try again in 1000 seconds", refused=True
+            )
+
+        monkeypatch.setattr(seed_places, "run_query", refused)
+        curated(("A", "Q1"))
+        out = _run(
+            "--tier",
+            "countries",
+            "--tier",
+            "cities",
+            "--tier",
+            "curated",
+            "--tier",
+            "venues",
+            "--dry-run",
+        )
+        assert len(queries) == 1
+        assert (
+            "countries: 0 would fetch, 0 already present, 0 failed; query failed: too many requests"
+            in out
+        )
+        for tier in ("cities", "venues"):
+            assert (
+                f"{tier}: 0 would fetch, 0 already present, 0 failed; no query sent"
+                in out
+            )
+        # the curated list needs no query
+        assert "curated: 1 would fetch" in out
 
     def test_limits(self, monkeypatch, fake_queue, no_sleep, curated):
         caps: list[int] = []

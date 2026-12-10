@@ -322,11 +322,14 @@ def run_query(query: str, cap: int) -> list[SeedEntry]:
         raise timed_out
     except httpx.HTTPError as e:
         raise SparqlError(f"the request failed: {type(e).__name__}")
-    if response.status_code == 429:
+    if response.status_code in (429, 503):
         retry = response.headers.get("Retry-After") or "60"
-        raise SparqlError(
-            f"too many requests, try again in {retry} seconds", refused=True
+        reason = (
+            "too many requests"
+            if response.status_code == 429
+            else "the service is unavailable"
         )
+        raise SparqlError(f"{reason}, try again in {retry} seconds", refused=True)
     if response.status_code != 200:
         if b"TimeoutException" in body:
             raise SparqlError("the query ran out of time on the server", True)
@@ -437,14 +440,21 @@ class Command(QueueWaitMixin, SiteCommand):
         self.last_query: float | None = None
         tallies: dict[str, Tally] = {}
         stopped = False
+        refused = False
         for tier in TIERS:
             if tier not in chosen:
                 continue
             tally = tallies[tier] = Tally()
             self.stdout.write(self.style.MIGRATE_HEADING(tier))
+            if refused and tier != "curated":
+                # it asked for a pause longer than this run should wait
+                tally.error = "no query sent, as the Query Service refused one"
+                self.stdout.write(self.style.ERROR(f"  {tally.error}"))
+                continue
             try:
                 entries = self._entries(tier, limit, options, tally)
             except SparqlError as e:
+                refused |= e.refused
                 tally.error = f"query failed: {e}"
                 self.stdout.write(self.style.ERROR(f"  {tally.error}"))
                 continue
