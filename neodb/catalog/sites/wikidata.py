@@ -116,13 +116,19 @@ class WikidataTypes:
     COUNTRY = "Q6256"  # country
     SOVEREIGN_STATE = "Q3624078"  # sovereign state
     CITY = "Q515"  # city
+    BIG_CITY = "Q1549591"  # big city
+    METROPOLIS = "Q200250"  # metropolis
     MUSEUM = "Q33506"  # museum
     ART_MUSEUM = "Q207694"  # art museum
+    NATIONAL_MUSEUM = "Q17431399"  # national museum
     MOVIE_THEATER = "Q41253"  # movie theater
     THEATRE_BUILDING = "Q24354"  # theatre building
+    OPERA_HOUSE = "Q153562"  # opera house
     CONCERT_HALL = "Q1060829"  # concert hall
     LIBRARY = "Q7075"  # library
+    NATIONAL_LIBRARY = "Q22806"  # national library
     BOOK_SHOP = "Q1365056"  # book shop
+    CONVENTION_CENTER = "Q1378975"  # convention center
     # Exhibition types; film festival, book fair and fan convention are left
     # out, as their instances are mostly the yearly series, not one edition
     EXHIBITION = "Q464980"  # exhibition
@@ -351,13 +357,22 @@ class WikiData(AbstractSite):
         WikidataTypes.COUNTRY: (PlaceKind.COUNTRY, None),
         WikidataTypes.SOVEREIGN_STATE: (PlaceKind.COUNTRY, None),
         WikidataTypes.CITY: (PlaceKind.CITY, None),
+        WikidataTypes.BIG_CITY: (PlaceKind.CITY, None),
+        WikidataTypes.METROPOLIS: (PlaceKind.CITY, None),
         WikidataTypes.MUSEUM: (PlaceKind.VENUE, PlaceType.MUSEUM),
         WikidataTypes.ART_MUSEUM: (PlaceKind.VENUE, PlaceType.MUSEUM),
+        WikidataTypes.NATIONAL_MUSEUM: (PlaceKind.VENUE, PlaceType.MUSEUM),
         WikidataTypes.MOVIE_THEATER: (PlaceKind.VENUE, PlaceType.CINEMA),
         WikidataTypes.THEATRE_BUILDING: (PlaceKind.VENUE, PlaceType.THEATER),
+        WikidataTypes.OPERA_HOUSE: (PlaceKind.VENUE, PlaceType.THEATER),
         WikidataTypes.CONCERT_HALL: (PlaceKind.VENUE, PlaceType.MUSIC_VENUE),
         WikidataTypes.LIBRARY: (PlaceKind.VENUE, PlaceType.LIBRARY),
+        WikidataTypes.NATIONAL_LIBRARY: (PlaceKind.VENUE, PlaceType.LIBRARY),
         WikidataTypes.BOOK_SHOP: (PlaceKind.VENUE, PlaceType.BOOKSTORE),
+        WikidataTypes.CONVENTION_CENTER: (
+            PlaceKind.VENUE,
+            PlaceType.CONVENTION_CENTER,
+        ),
     }
 
     # Classes that make an entity an Exhibition, with its kind; matched the

@@ -335,13 +335,48 @@ def test_subclass_of_a_place_class_is_not_a_place():
     with patch.object(site, "_fetch_entity_by_id", side_effect=graph.get):
         with pytest.raises(ParseError):
             site._determine_entity_type(gutenberg)
-    # nor through a metropolis, as Paris is typed
-    site = site_for("Q90")
-    graph = {"Q200250": v1_payload("Q200250", subclass_of=[WikidataTypes.CITY])}
-    paris = entity("Q90", instance_of=["Q200250"])
+    # nor through a global city, a subclass of city
+    site = site_for("Q999986")
+    graph = {"Q208511": v1_payload("Q208511", subclass_of=[WikidataTypes.CITY])}
+    city = entity("Q999986", instance_of=["Q208511"])
     with patch.object(site, "_fetch_entity_by_id", side_effect=graph.get):
         with pytest.raises(ParseError):
-            site._determine_entity_type(paris)
+            site._determine_entity_type(city)
+
+
+def test_added_place_classes():
+    """Direct classes that well known places carry in place of the generic
+    ones, each with its QID as on Wikidata."""
+    site = site_for("Q999987")
+    for class_id, label, expected in (
+        # Tokyo and Shanghai are typed big city, not city
+        ("Q1549591", "big city", (PlaceKind.CITY, None)),
+        # Paris and Berlin are typed metropolis
+        ("Q200250", "metropolis", (PlaceKind.CITY, None)),
+        # the Rijksmuseum, the Tokyo National Museum
+        ("Q17431399", "national museum", (PlaceKind.VENUE, PlaceType.MUSEUM)),
+        # La Scala, the Palais Garnier
+        ("Q153562", "opera house", (PlaceKind.VENUE, PlaceType.THEATER)),
+        # the Library of Congress, the British Library
+        ("Q22806", "national library", (PlaceKind.VENUE, PlaceType.LIBRARY)),
+        # the Jacob K. Javits Convention Center
+        (
+            "Q1378975",
+            "convention center",
+            (PlaceKind.VENUE, PlaceType.CONVENTION_CENTER),
+        ),
+    ):
+        assert WikiData.PLACE_CLASSES[class_id] == expected, label
+        assert_entity_type_mapping("Q999987", class_id, Place)
+        assert site._place_class([class_id]) == expected, label
+    # a city class still wins over a venue class, and a country over a city
+    assert site._place_class(["Q153562", "Q200250"]) == (PlaceKind.CITY, None)
+    assert site._place_class(["Q1549591", WikidataTypes.SOVEREIGN_STATE]) == (
+        PlaceKind.COUNTRY,
+        None,
+    )
+    # the Bibliothèque nationale de France is also a publisher, so stays People
+    assert_entity_type_mapping("Q193563", ["Q22806", WikidataTypes.PUBLISHER], People)
 
 
 def test_place_class_order_is_fixed():

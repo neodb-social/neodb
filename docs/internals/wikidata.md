@@ -159,18 +159,28 @@ direct P31 value:
 | Q6256 | country | country | |
 | Q3624078 | sovereign state | country | |
 | Q515 | city | city | |
+| Q1549591 | big city | city | |
+| Q200250 | metropolis | city | |
 | Q33506 | museum | venue | museum |
 | Q207694 | art museum | venue | museum |
+| Q17431399 | national museum | venue | museum |
 | Q41253 | movie theater | venue | cinema |
 | Q24354 | theatre building | venue | theater |
+| Q153562 | opera house | venue | theater |
 | Q1060829 | concert hall | venue | music venue |
 | Q7075 | library | venue | library |
+| Q22806 | national library | venue | library |
 | Q1365056 | book shop | venue | bookstore |
+| Q1378975 | convention center | venue | convention center |
 
 Q200764 (book vendor) is left out: Wikidata describes it as a company that
-sells books, so it does not tell a shop from a bookselling business. A city
-typed only through a subclass of city, such as metropolis, is not imported as
-a Place; Paris carries no direct city statement at its best rank.
+sells books, so it does not tell a shop from a bookselling business; most
+famous bookshops carry only that class. Big city, metropolis, national museum,
+opera house, national library and convention center are listed because well
+known places carry them in place of the generic class: Tokyo is a big city and
+Paris a metropolis, with no direct city statement at their best rank. A city
+typed only through another subclass of city, such as global city, is still not
+imported as a Place.
 
 Coordinates come from P625, only when the globe is Earth (Q2). The
 OpenStreetMap id comes from P402 (relation), P10689 (way) or P11693 (node), in
