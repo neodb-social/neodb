@@ -404,9 +404,13 @@ class WikiData(AbstractSite):
         """Convert a Wikidata ID to URL"""
         return f"https://www.wikidata.org/wiki/{id_value}"
 
+    # headers of the entity requests, the downloader's when None; a bulk job
+    # of the site sets them to name the site in its User-Agent
+    request_headers: dict[str, str] | None = None
+
     def _fetch_entity_by_id(self, entity_id) -> dict:
         api_url = f"https://www.wikidata.org/w/rest.php/wikibase/v1/entities/items/{entity_id}"
-        return BasicDownloader(api_url).download().json()
+        return BasicDownloader(api_url, headers=self.request_headers).download().json()
 
     @staticmethod
     def _normalize_entity(entity_data: dict) -> dict:
