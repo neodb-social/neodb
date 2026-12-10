@@ -12553,9 +12553,9 @@ msgstr "已检查 {processed}/{total} 个标记、评论、收藏单和笔记。
 msgid "Checked {processed} of {total} posts. Posts made private: {posts}."
 msgstr "已检查 {processed}/{total} 条帖文。已设为私密的帖文：{posts}。"
 
-#: journal/templates/action_make_private_post.html:4
-msgid "Made private"
-msgstr "已设为私密"
+#: journal/templates/action_make_private_post.html:3
+msgid "Making it private now"
+msgstr "正在设为私密"
 
 #: journal/templates/action_make_private_post.html:9
 msgid "This post is still being sent to other servers. Try again in a minute."
