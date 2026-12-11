@@ -237,7 +237,19 @@ class Mark:
 
     @cached_property
     def comment(self) -> Comment | None:
-        return Comment.objects.filter(owner=self.owner, item=self.item).first()
+        """The mark's comment; ``other_comments`` has the standalone ones."""
+        return Comment.objects.filter(
+            owner=self.owner, item=self.item, standalone=False
+        ).first()
+
+    @cached_property
+    def other_comments(self) -> list[Comment]:
+        """Standalone comments on the item by the owner, newest first."""
+        return list(
+            Comment.objects.filter(
+                owner=self.owner, item=self.item, standalone=True
+            ).order_by("-created_time", "-pk")
+        )
 
     @property
     def comment_text(self) -> str | None:
@@ -248,8 +260,18 @@ class Mark:
         return self.comment.html if self.comment else None
 
     @cached_property
+    def reviews(self) -> list[Review]:
+        """All reviews of the item by the owner, newest first."""
+        return list(
+            Review.objects.filter(owner=self.owner, item=self.item).order_by(
+                "-created_time", "-pk"
+            )
+        )
+
+    @cached_property
     def review(self) -> Review | None:
-        return Review.objects.filter(owner=self.owner, item=self.item).first()
+        """The newest review; ``reviews`` has them all."""
+        return self.reviews[0] if self.reviews else None
 
     @classmethod
     def get_marks_by_items(
@@ -261,7 +283,7 @@ class Mark:
             m.rating = None
             m.shelfmember = None
             m.comment = None
-            m.review = None
+            m.reviews = []
             m.tags = []
             m.notes = []
             marks[i.pk] = m
@@ -273,12 +295,16 @@ class Mark:
             .select_related("parent", "current_progress")
         ):
             marks[m.item_id].shelfmember = m
-        for c in Comment.objects.filter(item__in=items).filter(q):
+        for c in Comment.objects.filter(item__in=items, standalone=False).filter(q):
             marks[c.item_id].comment = c
         for g in Rating.objects.filter(item__in=items).filter(q):
             marks[g.item_id].rating = g
-        for r in Review.objects.filter(item__in=items).filter(q):
-            marks[r.item_id].review = r
+        for r in (
+            Review.objects.filter(item__in=items)
+            .filter(q)
+            .order_by("-created_time", "-pk")
+        ):
+            marks[r.item_id].reviews.append(r)
         for n in Note.objects.filter(item__in=items).filter(q):
             marks[n.item_id].notes.append(n)
         for t in (
@@ -295,8 +321,7 @@ class Mark:
                 pieces_to_prefetch.append(m.shelfmember)
             if m.comment:
                 pieces_to_prefetch.append(m.comment)
-            if m.review:
-                pieces_to_prefetch.append(m.review)
+            pieces_to_prefetch.extend(m.reviews)
         prefetch_latest_posts(pieces_to_prefetch)
         return marks
 
@@ -512,10 +537,18 @@ class Mark:
         visibility: int,
         last_visibility: int | None,
         shelfmember_changed: bool,
+        new_entry: bool = False,
     ):
         shelfmember = self.shelfmember
         assert shelfmember is not None
         if comment_text is not None:
+            if new_entry and self.comment and comment_text != self.comment_text:
+                # the comment stays with the entry it was written for; the
+                # new entry starts with its own, or with none
+                self.comment.detach_from_mark()
+                self.__dict__.pop("comment", None)
+                self.__dict__.pop("other_comments", None)
+                shelfmember.__dict__.pop("sibling_comment", None)
             if comment_text != self.comment_text or visibility != last_visibility:
                 self.comment = Comment.comment_item(
                     self.item,
@@ -762,7 +795,11 @@ class Mark:
         )
 
         self._update_comment(
-            comment_text, normalized_visibility, last_visibility, shelfmember_changed
+            comment_text,
+            normalized_visibility,
+            last_visibility,
+            shelfmember_changed,
+            new_entry=update_mode == 2,
         )
         self._update_rating(rating_grade, normalized_visibility, last_visibility)
         self._update_log_entry(log_entry)

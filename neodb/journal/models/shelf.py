@@ -25,7 +25,7 @@ from .atproto import (
     build_subject,
     format_datetime,
 )
-from .common import Piece, q_item_in_category
+from .common import Piece, VisibilityType, q_item_in_category
 from .itemlist import List, ListMember
 from .renderers import render_post_with_macro, render_rating, render_spoiler_text
 
@@ -342,7 +342,9 @@ class ShelfMemberManager(PolymorphicManager):
             owner_id=models.OuterRef("owner_id"), item_id=models.OuterRef("item_id")
         ).values("grade")[:1]
         comment_subquery = Comment.objects.filter(
-            owner_id=models.OuterRef("owner_id"), item_id=models.OuterRef("item_id")
+            owner_id=models.OuterRef("owner_id"),
+            item_id=models.OuterRef("item_id"),
+            standalone=False,
         ).values("text")[:1]
         return (
             super()
@@ -567,7 +569,9 @@ class ShelfMember(ListMember):
     def sibling_comment(self) -> "Comment | None":
         from .comment import Comment
 
-        return Comment.objects.filter(owner=self.owner, item=self.item).first()
+        return Comment.objects.filter(
+            owner=self.owner, item=self.item, standalone=False
+        ).first()
 
     @cached_property
     def sibling_rating(self) -> "Rating | None":
@@ -577,6 +581,49 @@ class ShelfMember(ListMember):
 
     def private_siblings(self) -> list[Piece]:
         return [p for p in (self.sibling_comment, self.sibling_rating) if p]
+
+    def make_private(
+        self, withdraw_crossposts: bool = False, batch: bool = False
+    ) -> tuple[bool, list[int]]:
+        from .comment import Comment
+
+        changed, narrowed = super().make_private(withdraw_crossposts, batch)
+        if not changed:
+            return changed, narrowed
+        # the comment of an earlier entry has that entry's post as its own,
+        # which was narrowed with the mark's. One whose post is left shared
+        # stays public, like any piece.
+        entry_post_ids = set(
+            ShelfLogEntryPost.objects.filter(
+                log_entry__owner_id=self.owner_id, log_entry__item_id=self.item_id
+            ).values_list("post_id", flat=True)
+        )
+        comments = [
+            c
+            for c in Comment.objects.filter(
+                owner_id=self.owner_id, item_id=self.item_id, standalone=True
+            ).exclude(visibility=VisibilityType.Private)
+            if c.latest_post_id in entry_post_ids
+        ]
+        if not comments:
+            return changed, narrowed
+        shared = Takahe.shared_posts(
+            {c.latest_post_id for c in comments if c.latest_post_id}
+        )
+        for c in comments:
+            if c.latest_post_id in shared:
+                continue
+            c.visibility = VisibilityType.Private  # pyrefly: ignore[read-only]
+            c.previous_visibility = VisibilityType.Private
+            c.save(
+                update_fields=["visibility"],
+                post_when_save=False,
+                index_when_save=False,
+            )
+            # not a root of the bulk task, so nothing else would do these
+            c.update_index()
+            c.sync_to_webhooks("update")
+        return changed, narrowed
 
     def private_post_ids(self) -> set[int]:
         # earlier statuses of the mark keep their posts in the log
@@ -1002,6 +1049,8 @@ class ShelfLogEntry(models.Model):
 
 
 class ShelfLogEntryPost(models.Model):
+    if TYPE_CHECKING:
+        post_id: int
     log_entry = models.ForeignKey(ShelfLogEntry, on_delete=models.CASCADE)
     post = models.ForeignKey(
         "takahe.Post", db_constraint=False, db_index=True, on_delete=models.DO_NOTHING

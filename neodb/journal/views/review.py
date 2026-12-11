@@ -105,8 +105,17 @@ def review_edit(request: AuthedHttpRequest, item_uuid, review_uuid=None):
     if review:
         if not review.is_editable_by(request.user):
             raise PermissionDenied(_("Insufficient permission"))
-        # the save looks the review up by item, so use its own
         item = review.item
+    # a new review never replaces an earlier one; the page says so
+    other_reviews = (
+        []
+        if review
+        else list(
+            Review.objects.filter(owner=request.user.identity, item=item).order_by(
+                "-created_time", "-pk"
+            )
+        )
+    )
     if request.method == "GET":
         language = post_language_initial(request.user, review)
         form = (
@@ -127,6 +136,7 @@ def review_edit(request: AuthedHttpRequest, item_uuid, review_uuid=None):
                 "form": form,
                 "item": item,
                 "review": review,
+                "other_reviews": other_reviews,
             },
         )
     else:
@@ -147,6 +157,9 @@ def review_edit(request: AuthedHttpRequest, item_uuid, review_uuid=None):
             if form.cleaned_data.get("leading_space"):
                 body = convert_leading_space_in_md(body)
             body = sanitize_md_images(body)
+            if review:
+                # the posted item must not move the review, nor its post
+                review.item = item
             review = Review.update_item_review(
                 item,
                 request.user.identity,
@@ -156,6 +169,8 @@ def review_edit(request: AuthedHttpRequest, item_uuid, review_uuid=None):
                 mark_date,
                 form.cleaned_data["share_to_mastodon"],
                 language=form.cleaned_data["language"],
+                review=review,
+                create=review is None,
             )
             if not review:
                 raise BadRequest(_("Invalid parameter"))
@@ -165,7 +180,12 @@ def review_edit(request: AuthedHttpRequest, item_uuid, review_uuid=None):
             return render(
                 request,
                 "review_edit.html",
-                {"form": form, "item": item, "review": review},
+                {
+                    "form": form,
+                    "item": item,
+                    "review": review,
+                    "other_reviews": other_reviews,
+                },
                 status=400,
             )
 

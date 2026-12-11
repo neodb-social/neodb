@@ -175,7 +175,17 @@ class LetterboxdImporter(Task):
                 comment = text
             else:
                 title = _("a review of {item_title}").format(item_title=item.title)
-                Review.update_item_review(item, owner, title, text, visibility, dt)
+                existing_review = Review.find_imported(item, owner, title, text)
+                Review.update_item_review(
+                    item,
+                    owner,
+                    title,
+                    text,
+                    visibility,
+                    dt,
+                    review=existing_review,
+                    create=existing_review is None,
+                )
         tag_titles = [s.strip() for s in tags.split(",")] if tags else None
         mark.update(
             shelf_type,

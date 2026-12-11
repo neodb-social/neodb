@@ -100,8 +100,12 @@ def test_older_posts_go_private_and_newer_pieces_keep_theirs(user, book, fake_qu
     assert Collection.objects.get(pk=collection.pk).visibility == 2
     member.refresh_from_db()
     assert member.visibility == 0
+    # the comment of the earlier entry goes private with its old post
+    by_text = {c.text: c for c in Comment.objects.filter(owner=identity, item=book)}
+    assert by_text["want it"].visibility == 2
+    assert by_text["read it"].visibility == 0
     assert task.metadata["posts"] == 3
-    assert task.metadata["pieces"] == 2
+    assert task.metadata["pieces"] == 3
     assert "3" in task.message
 
 

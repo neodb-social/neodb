@@ -53,13 +53,15 @@ from journal.models import (
     Note,
     Rating,
     Review,
+    ShelfLogEntry,
     ShelfManager,
     ShelfMember,
     TagManager,
     q_piece_in_home_feed_of_user,
     q_piece_visible_to_user,
 )
-from journal.models.common import prefetch_pieces_for_posts
+from journal.models.common import prefetch_latest_posts, prefetch_pieces_for_posts
+from journal.models.shelf import ShelfLogEntryPost
 from social.views import in_progress_context
 from takahe.utils import Takahe
 from users.models import APIdentity
@@ -213,7 +215,7 @@ def retrieve(request, item_path, item_uuid):
             Item, uid=get_uuid_or_404(request.GET.get("focus"))
         )
     mark = None
-    review = None
+    reviews = []
     my_collections = []
     collection_list = []
     child_item_comments = []
@@ -234,7 +236,12 @@ def retrieve(request, item_path, item_uuid):
         child_item_comments = Comment.objects.filter(
             owner=request.user.identity, item__in=item.child_items.all()
         )
-        review = mark.review
+        reviews = mark.reviews
+        prefetch_latest_posts(reviews)
+        Takahe.prefetch_interaction_flags(
+            [r.latest_post for r in reviews if r.latest_post],
+            request.user.identity.pk,
+        )
         my_collections = item.collections.all().filter(owner=request.user.identity)
         collection_list = (
             item.collections.all()
@@ -258,7 +265,7 @@ def retrieve(request, item_path, item_uuid):
             "item_editable": item.is_editable_by(request.user),
             "focus_item": focus_item,
             "mark": mark,
-            "review": review,
+            "reviews": reviews,
             "child_item_comments": child_item_comments,
             "following_mark_count": following_mark_count,
             "my_collections": my_collections,
@@ -444,7 +451,7 @@ def _prefetch_mark_list(members: list["ShelfMember"], user) -> None:
     owner_map = {m.owner_id: m.owner for m in members}
     item_map = {m.item_id: m.item for m in members}
     if q:
-        for c in Comment.objects.filter(q):
+        for c in Comment.objects.filter(q, standalone=False):
             c.owner = owner_map[c.owner_id]
             c.item = item_map[c.item_id]
             comments_by_key[(c.owner_id, c.item_id)] = c
@@ -523,6 +530,20 @@ def _prefetch_comments(comments_list: list["Comment"]):
         {p.pk: p for p in Takahe.get_posts(all_post_ids)} if all_post_ids else {}
     )
 
+    # the mark entry a standalone comment was written with, by its post
+    entries: dict[tuple[int, int, int], ShelfLogEntry] = {}
+    standalone_post_ids = [
+        piece_to_latest[c.pk]
+        for c in comments_list
+        if c.standalone and c.pk in piece_to_latest
+    ]
+    if standalone_post_ids:
+        for link in ShelfLogEntryPost.objects.filter(
+            post_id__in=standalone_post_ids, log_entry__shelf_type__isnull=False
+        ).select_related("log_entry"):
+            e = link.log_entry
+            entries[(link.post_id, e.owner_id, e.item_id)] = e
+
     # Pre-set mark, rating_grade, and latest_post on each comment
     for c in comments_list:
         key = (c.owner_id, c.item_id)
@@ -530,10 +551,15 @@ def _prefetch_comments(comments_list: list["Comment"]):
         m.comment = c
         m.shelfmember = shelfmembers.get(key)
         c.__dict__["mark"] = m
-        c.__dict__["rating_grade"] = ratings.get(key)
         post_id = piece_to_latest.get(c.pk)
         c.__dict__["latest_post_id"] = post_id
         c.__dict__["latest_post"] = posts_by_id.get(post_id) if post_id else None
+        if c.standalone:
+            c.__dict__["mark_entry"] = (
+                entries.get((post_id, c.owner_id, c.item_id)) if post_id else None
+            )
+        else:
+            c.__dict__["rating_grade"] = ratings.get(key)
 
 
 def _prefetch_reviews(reviews_list: list["Review"]):

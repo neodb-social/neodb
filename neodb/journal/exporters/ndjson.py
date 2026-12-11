@@ -248,6 +248,8 @@ class NdjsonExporter(Task):
                         "visibility": p.visibility,
                         "metadata": p.metadata,
                     }
+                    if isinstance(p, Comment) and p.standalone:
+                        o["standalone"] = True
                     if isinstance(p, Review):
                         images = self._bundle_body_images(p.body)
                         if images:

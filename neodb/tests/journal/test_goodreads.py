@@ -1,3 +1,4 @@
+import csv
 import os
 
 import pytest
@@ -70,6 +71,48 @@ class TestGoodreadsImporter:
 
         bad = io.BytesIO(b"not,a,goodreads,export\n1,2,3,4\n")
         assert not GoodreadsImporter.validate_file(bad)
+
+    @use_local_response
+    def test_reimport_leaves_a_review_written_here_alone(self):
+        GoodreadsImporter.create(self.user, visibility=0, file=self.CSV_PATH).run()
+        imported = Review.objects.get(owner=self.identity, item=self.book_1001)
+        own = Review.update_item_review(
+            self.book_1001, self.identity, "My second take", "written here", create=True
+        )
+        assert own is not None
+        GoodreadsImporter.create(self.user, visibility=0, file=self.CSV_PATH).run()
+        reviews = Review.objects.filter(owner=self.identity, item=self.book_1001)
+        assert {r.pk for r in reviews} == {imported.pk, own.pk}
+        own.refresh_from_db()
+        assert (own.title, own.body) == ("My second take", "written here")
+
+    def test_reimport_applies_a_changed_rating_when_the_row_has_no_review(
+        self, tmp_path
+    ):
+        mark = Mark(self.identity, self.book_1001)
+        mark.update(ShelfType.COMPLETE, None, 4, [], 0)
+        Review.update_item_review(
+            self.book_1001, self.identity, "Written here", "body", create=True
+        )
+        row = {
+            "Book Id": "1001",
+            "Title": "Book 1001",
+            "ISBN": "",
+            "ISBN13": "",
+            "My Rating": "5",
+            "Exclusive Shelf": "read",
+            "Bookshelves": "",
+            "My Review": "",
+            "Date Read": "",
+            "Date Added": "2024/01/01",
+        }
+        path = str(tmp_path / "rating.csv")
+        with open(path, "w", newline="") as f:
+            writer = csv.DictWriter(f, fieldnames=list(row))
+            writer.writeheader()
+            writer.writerow(row)
+        GoodreadsImporter.create(self.user, visibility=0, file=path).run()
+        assert Mark(self.identity, self.book_1001).rating_grade == 10
 
     @use_local_response
     def test_import_csv(self):
