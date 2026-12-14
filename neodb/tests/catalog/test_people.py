@@ -1113,6 +1113,23 @@ class TestSyncCreditsFromMetadata:
         assert len(pubs) == 1
         assert pubs[0].name == "Penguin"
 
+    def test_sync_edition_editor_and_reviewer(self):
+        book = Edition.objects.create(
+            metadata={
+                "localized_title": [{"lang": "en", "text": "Anthology"}],
+                "author": ["Author A"],
+                "editor": ["Editor B", "Editor C"],
+                "reviewer": ["Reviewer D"],
+            }
+        )
+        book.sync_credits_from_metadata()
+        editors = list(book.credits.filter(role=CreditRole.Editor).order_by("order"))
+        assert [e.name for e in editors] == ["Editor B", "Editor C"]
+        assert book.credit_names_by_role("editor") == ["Editor B", "Editor C"]
+        assert book.credit_names_by_role("reviewer") == ["Reviewer D"]
+        roles = {r for r, _ in Edition.credit_role_choices()}
+        assert {CreditRole.Editor, CreditRole.Reviewer} <= roles
+
     def test_sync_skips_empty_names(self):
         movie = Movie.objects.create(
             metadata={

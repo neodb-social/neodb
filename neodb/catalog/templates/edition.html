@@ -20,6 +20,8 @@
   </div>
   <div>{% include "_credits.html" with credits=item.role_credits.author role_label="author" max=5 %}</div>
   <div>{% include "_credits.html" with credits=item.role_credits.translator role_label="translator" max=5 %}</div>
+  <div>{% include "_credits.html" with credits=item.role_credits.editor role_label="editor" max=5 %}</div>
+  <div>{% include "_credits.html" with credits=item.role_credits.reviewer role_label="reviewer" max=5 %}</div>
   <div>
     {% if item.format %}
       {% trans "book format" %}: {{ item.get_format_display }}

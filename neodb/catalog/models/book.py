@@ -149,6 +149,8 @@ class EditionInSchema(ItemInSchema):
     orig_title: str | None = None
     author: list[str]
     translator: list[str]
+    editor: list[str]
+    reviewer: list[str]
     language: list[str]
     publisher: list[str]
     pub_house: str | None = Field(
@@ -175,6 +177,14 @@ class EditionInSchema(ItemInSchema):
     @staticmethod
     def resolve_translator(obj: "Edition") -> list[str]:
         return obj.credit_names_by_role("translator")
+
+    @staticmethod
+    def resolve_editor(obj: "Edition") -> list[str]:
+        return obj.credit_names_by_role("editor")
+
+    @staticmethod
+    def resolve_reviewer(obj: "Edition") -> list[str]:
+        return obj.credit_names_by_role("reviewer")
 
     @staticmethod
     def resolve_publisher(obj: "Edition") -> list[str]:
@@ -291,6 +301,8 @@ class Edition(Item):
     CREDIT_FIELD_MAPPING = {
         "author": "author",
         "translator": "translator",
+        "editor": "editor",
+        "reviewer": "reviewer",
         "publisher": "publisher",
     }
 
@@ -313,6 +325,8 @@ class Edition(Item):
         "orig_title",
         "other_title",
         "translator",
+        "editor",
+        "reviewer",
         "series",
         "imprint",
         "binding",
@@ -353,6 +367,20 @@ class Edition(Item):
     )
     translator = jsondata.ArrayField(
         verbose_name=_("translator"),
+        base_field=models.CharField(max_length=500),
+        null=True,
+        blank=True,
+        default=list,
+    )
+    editor = jsondata.ArrayField(
+        verbose_name=_("editor"),
+        base_field=models.CharField(max_length=500),
+        null=True,
+        blank=True,
+        default=list,
+    )
+    reviewer = jsondata.ArrayField(
+        verbose_name=_("reviewer"),
         base_field=models.CharField(max_length=500),
         null=True,
         blank=True,
