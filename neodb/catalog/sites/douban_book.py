@@ -75,8 +75,11 @@ class DoubanBook(AbstractSite):
             )
             pub_house = pub_house_elem[0].strip() if pub_house_elem else None
 
+        # Douban renamed the label from 出版年 to 出版时间; older pages keep the former
         pub_date_elem = self.query_list(
-            content, "//div[@id='info']//span[text()='出版年:']/following::text()"
+            content,
+            "//div[@id='info']//span[text()='出版时间:' or text()='出版年:']"
+            "/following::text()",
         )
         pub_date = pub_date_elem[0].strip() if pub_date_elem else ""
         year_month_day = RE_NUMBERS.findall(pub_date)
