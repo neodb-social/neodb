@@ -28,6 +28,7 @@ from journal.models import (
     Rating,
     Review,
     ShelfLogEntry,
+    ShelfManager,
     ShelfMember,
     ShelfMemberProgress,
     ShelfType,
@@ -353,6 +354,9 @@ class NdjsonImporter(BaseImporter):
             if shelf_type not in ShelfType.values:
                 logger.warning(f"Unknown shelf status {shelf_type!r} for {item_url}")
                 return "failed"
+            if not ShelfManager.accepts_shelf(shelf_type, item.category):
+                logger.warning(f"Skipped {shelf_type} mark of {item_url}")
+                return "skipped"
             mark = Mark(owner, item)
             if self._is_current(mark.shelfmember, updated_dt, published_dt):
                 return "skipped"

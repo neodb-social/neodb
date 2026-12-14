@@ -9,6 +9,7 @@ from .common import (
     ItemCategory,
     SiteName,
 )
+from .exhibition import Exhibition, ExhibitionKind, ExhibitionSchema
 from .creator import (
     VerifiedCreator,
     creator_identity_candidates,
@@ -46,6 +47,15 @@ from .performance import (
     PerformanceProductionSchema,
     PerformanceSchema,
 )
+from .place import (
+    Place,
+    PlaceKind,
+    PlaceRefSchema,
+    PlaceSchema,
+    PlaceType,
+    VenueRefSchema,
+)
+from .place_events import PlaceEvents
 from .podcast import (
     Podcast,
     PodcastEpisode,
@@ -64,12 +74,6 @@ from .tv import (
     TVShowInSchema,
     TVShowSchema,
 )
-
-# class Exhibition(Item):
-
-#     class Meta:
-#         proxy = True
-
 
 # class Fanfic(Item):
 
@@ -130,6 +134,9 @@ __all__ = [
     "item_categories",
     "item_content_types",
     "Edition",
+    "Exhibition",
+    "ExhibitionKind",
+    "ExhibitionSchema",
     "EditionInSchema",
     "EditionSchema",
     "Series",
@@ -147,6 +154,13 @@ __all__ = [
     "PerformanceProduction",
     "PerformanceProductionSchema",
     "PerformanceSchema",
+    "Place",
+    "PlaceKind",
+    "PlaceRefSchema",
+    "PlaceSchema",
+    "PlaceType",
+    "PlaceEvents",
+    "VenueRefSchema",
     "Podcast",
     "PodcastEpisode",
     "PodcastEpisodeSchema",

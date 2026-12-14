@@ -1,0 +1,7 @@
+{% load i18n %}
+{% if venue %}
+  <div>
+    {% trans "venue" %}: <a href="{{ venue.url }}">{{ venue.display_title }}</a>
+    {% if venue.display_address %}<small>{{ venue.display_address }}</small>{% endif %}
+  </div>
+{% endif %}

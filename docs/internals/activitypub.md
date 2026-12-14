@@ -85,7 +85,8 @@ reviews):
 - `tag` carries the catalog items referenced by the activity. Each item's `type`
   is one of `Edition`, `Movie`, `TVShow`, `TVSeason`, `TVEpisode`, `Album`,
   `Game`, `Podcast`, `PodcastEpisode`, `Performance`, `PerformanceProduction`,
-  and `href` links to the item.
+  `Exhibition`, or the ActivityStreams core type `Place` for a place, and `href`
+  links to the item.
 
 NeoDB terms expand under `https://neodb.net/ns#`, which
 [the vocabulary page](../ns.md) documents. For example,

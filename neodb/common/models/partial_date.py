@@ -6,12 +6,18 @@ padded). It is the canonical representation for catalog release dates,
 where sources may only know the year or the month of a release.
 """
 
+import calendar
 import re
 from collections.abc import Iterable
 from datetime import date, datetime
 
 _RE_PARTIAL_DATE = re.compile(
     r"^(\d{4})(?:[-/.](\d{1,2})(?:[-/.](\d{1,2})(?:[T ].*)?)?)?$"
+)
+# an ISO date at the start of free text, e.g. "2024-05-01 (preview)"; a
+# date in another form, such as "2024年5月3日", must not read as a whole year
+_RE_DATE_PREFIX = re.compile(
+    r"^\s*(\d{4})(?:-(\d{1,2})(?:-(\d{1,2}))?)?(?=$|[\s(),;~])"
 )
 
 
@@ -137,3 +143,52 @@ def earliest_partial_date(
     """Return the earliest of the given dates in canonical partial form."""
     parsed = [d for d in (parse_partial_date(v) for v in values) if d]
     return min(parsed, key=_sort_key) if parsed else None
+
+
+def partial_date_span(value: str | date | None) -> tuple[date, date] | None:
+    """First and last day that a date of free text can mean, or None.
+
+    Only an ISO date at the start counts: YYYY, YYYY-MM or YYYY-MM-DD, so
+    "2024" spans the whole year. Anything else is unknown.
+    """
+    if isinstance(value, datetime):
+        value = value.date()
+    if isinstance(value, date):
+        return value, value
+    if not isinstance(value, str):
+        return None
+    m = _RE_DATE_PREFIX.match(value)
+    if not m:
+        return None
+    year = int(m.group(1))
+    month = int(m.group(2)) if m.group(2) else None
+    day = int(m.group(3)) if m.group(3) else None
+    try:
+        if month is None:
+            return date(year, 1, 1), date(year, 12, 31)
+        if day is None:
+            last = calendar.monthrange(year, month)[1]
+            return date(year, month, 1), date(year, month, last)
+        d = date(year, month, day)
+    except ValueError:
+        return None
+    return d, d
+
+
+def date_range(
+    opening: str | date | None, closing: str | date | None
+) -> tuple[date | None, date | None]:
+    """The first day an opening date can mean, and the last day of a closing one."""
+    start = partial_date_span(opening)
+    end = partial_date_span(closing)
+    return (start[0] if start else None), (end[1] if end else None)
+
+
+def full_date(value: str | date | None) -> date | None:
+    """A date only if the value names one exact day."""
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    d = parse_partial_date(value)
+    return date.fromisoformat(d) if d and len(d) == 10 else None

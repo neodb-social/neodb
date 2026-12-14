@@ -42,6 +42,13 @@
           <option value="performance"
                   {% if category == 'performance' %}selected{% endif %}>{% trans "Performance" %}</option>
         {% endif %}
+        {% if "exhibition" in cats %}
+          <option value="exhibition"
+                  {% if category == 'exhibition' %}selected{% endif %}>{% trans "Exhibition" %}</option>
+        {% endif %}
+        {% if "place" in cats %}
+          <option value="place" {% if category == 'place' %}selected{% endif %}>{% trans "Place" %}</option>
+        {% endif %}
       </select>
     </fieldset>
   </form>

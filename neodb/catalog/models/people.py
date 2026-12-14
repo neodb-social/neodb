@@ -50,6 +50,7 @@ class PeopleRole(models.TextChoices):
     CHOREOGRAPHER = "choreographer", _("Choreographer")
     ORIGINAL_CREATOR = "original_creator", _("Original Creator")
     PRODUCER = "producer", _("Producer")
+    CURATOR = "curator", _("Curator")
 
     # Organization roles
     PUBLISHER = "publisher", _("Publisher")

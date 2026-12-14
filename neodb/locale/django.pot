@@ -12557,3 +12557,357 @@ msgstr ""
 #: users/templates/users/data.html:98
 msgid "Posts are deleted from other servers and removed from the timelines of your followers; you can still see them. Marks, reviews, collections and notes become private too, unless they have a newer post. Copies posted to your linked accounts are not deleted. You cannot undo this: if you make something public again, it is published as a new post."
 msgstr ""
+
+#: journal/models/collection.py:716 journal/templatetags/collection.py:91
+#, python-format
+msgid "%(count)d place"
+msgid_plural "%(count)d places"
+msgstr[0] ""
+msgstr[1] ""
+
+#: catalog/templates/place.html:73
+#, python-format
+msgid "%(shown)s of %(counter)s place shown."
+msgid_plural "%(shown)s of %(counter)s places shown."
+msgstr[0] ""
+msgstr[1] ""
+
+#: catalog/models/place.py:260
+msgid "A place cannot be inside itself or its own sub-places."
+msgstr ""
+
+#: catalog/templates/_sidebar_search.html:59
+msgid "Add places"
+msgstr ""
+
+#: common/views_manage.py:1112
+msgid "Base URL of the Nominatim service that OpenStreetMap places are fetched from. The public instance allows one request per second."
+msgstr ""
+
+#: common/views_manage.py:1120
+msgid "Base URL of the Photon service used to search OpenStreetMap places. Place search is disabled when empty."
+msgstr ""
+
+#: catalog/forms.py:209
+msgid "Enter the URL of a place on this site."
+msgstr ""
+
+#: catalog/models/place.py:66
+msgid "ISO 3166-1 alpha-2 code, e.g. FR"
+msgstr ""
+
+#: catalog/models/place.py:264
+msgid "Latitude and longitude must be given together, or both left empty."
+msgstr ""
+
+#: common/views_manage.py:1110
+msgid "Nominatim URL"
+msgstr ""
+
+#: catalog/templates/place.html:45
+msgid "Open in maps"
+msgstr ""
+
+#: catalog/models/place.py:208
+msgid "OpenStreetMap opening_hours syntax, e.g. Mo-Fr 10:00-18:00"
+msgstr ""
+
+#: catalog/models/common.py:66 catalog/models/common.py:155
+msgid "OpenStreetMap"
+msgstr ""
+
+#: common/views_manage.py:1118
+msgid "Photon URL"
+msgstr ""
+
+#: common/templates/common/about.html:200
+msgid "Place data from <a href=\"https://www.openstreetmap.org/copyright\" target=\"_blank\">OpenStreetMap</a>, © OpenStreetMap contributors, available under the Open Database License."
+msgstr ""
+
+#: catalog/models/common.py:190 catalog/models/common.py:207
+#: catalog/models/common.py:220 common/templates/_header.html:61
+#: journal/templates/_sidebar_user_mark_list.html:55
+#: journal/templates/_sidebar_user_tag_filter.html:46
+msgid "Place"
+msgstr ""
+
+#: journal/models/shelf.py:337
+msgid "Places been to"
+msgstr ""
+
+#: catalog/templates/place.html:62
+msgid "Places here"
+msgstr ""
+
+#: journal/models/shelf.py:346
+msgid "Places reviewed"
+msgstr ""
+
+#: journal/models/shelf.py:327
+msgid "Places to go"
+msgstr ""
+
+#: catalog/templates/search_header.html:81
+#: catalog/templates/search_header.html:83
+msgid "Places"
+msgstr ""
+
+#: catalog/forms.py:220
+msgid "URL of the place this one is in, e.g. its city"
+msgstr ""
+
+#: catalog/forms.py:238
+msgid "Unknown country code."
+msgstr ""
+
+#: catalog/models/place.py:194 catalog/templates/place.html:29
+msgid "address"
+msgstr ""
+
+#: catalog/models/place.py:48
+msgid "bar"
+msgstr ""
+
+#: journal/models/shelf.py:338 journal/models/shelf.py:340
+msgid "been there"
+msgstr ""
+
+#: catalog/models/place.py:43
+msgid "bookstore"
+msgstr ""
+
+#: catalog/models/place.py:46
+msgid "cafe"
+msgstr ""
+
+#: catalog/models/place.py:38
+msgid "cinema"
+msgstr ""
+
+#: catalog/models/place.py:32
+msgid "city"
+msgstr ""
+
+#: catalog/models/place.py:45
+msgid "convention center"
+msgstr ""
+
+#: catalog/models/place.py:30 catalog/models/place.py:65
+msgid "country"
+msgstr ""
+
+#: catalog/models/place.py:33
+msgid "district"
+msgstr ""
+
+#: catalog/models/place.py:41
+msgid "gallery"
+msgstr ""
+
+#: journal/models/shelf.py:339
+#, python-brace-format
+msgid "has been to {item}"
+msgstr ""
+
+#: catalog/models/place.py:181
+msgid "kind"
+msgstr ""
+
+#: catalog/models/place.py:50
+msgid "landmark"
+msgstr ""
+
+#: catalog/models/place.py:161
+msgid "latitude"
+msgstr ""
+
+#: catalog/models/place.py:42
+msgid "library"
+msgstr ""
+
+#: catalog/models/place.py:60
+msgid "locality"
+msgstr ""
+
+#: catalog/models/place.py:167
+msgid "longitude"
+msgstr ""
+
+#: catalog/models/place.py:40
+msgid "museum"
+msgstr ""
+
+#: catalog/models/place.py:44
+msgid "music venue"
+msgstr ""
+
+#: catalog/models/place.py:204 catalog/templates/place.html:34
+msgid "opening hours"
+msgstr ""
+
+#: catalog/models/place.py:49
+msgid "park"
+msgstr ""
+
+#: catalog/models/place.py:187
+msgid "place type"
+msgstr ""
+
+#: catalog/models/place.py:62
+msgid "postal code"
+msgstr ""
+
+#: catalog/models/place.py:47
+msgid "restaurant"
+msgstr ""
+
+#: catalog/models/place.py:59
+msgid "street"
+msgstr ""
+
+#: journal/models/shelf.py:330
+msgid "to go"
+msgstr ""
+
+#: catalog/models/place.py:34
+msgid "venue"
+msgstr ""
+
+#: journal/models/shelf.py:328
+msgid "want to go"
+msgstr ""
+
+#: journal/models/shelf.py:329
+#, python-brace-format
+msgid "wants to go to {item}"
+msgstr ""
+
+#: catalog/forms.py:219 catalog/models/place.py:174
+#: catalog/templates/place.html:19
+msgid "within"
+msgstr ""
+
+#: journal/models/collection.py:716 journal/templatetags/collection.py:91
+#, python-format
+msgid "%(count)d exhibition"
+msgid_plural "%(count)d exhibitions"
+msgstr[0] ""
+msgstr[1] ""
+
+#: catalog/templates/place.html:76
+#, python-format
+msgid "%(shown)s of %(counter)s item shown."
+msgid_plural "%(shown)s of %(counter)s items shown."
+msgstr[0] ""
+msgstr[1] ""
+
+#: catalog/templates/_sidebar_search.html:59
+msgid "Add exhibitions or conventions"
+msgstr ""
+
+#: catalog/templates/place.html:72
+msgid "Also here"
+msgstr ""
+
+#: catalog/models/people.py:53
+msgid "Curator"
+msgstr ""
+
+#: journal/models/shelf.py:373
+msgid "Exhibitions reviewed"
+msgstr ""
+
+#: journal/models/shelf.py:364
+msgid "Exhibitions seen"
+msgstr ""
+
+#: journal/models/shelf.py:354
+msgid "Exhibitions to see"
+msgstr ""
+
+#: catalog/templates/search_header.html:80
+#: catalog/templates/search_header.html:82
+msgid "Exhibitions"
+msgstr ""
+
+#: catalog/templates/place.html:55
+msgid "On now"
+msgstr ""
+
+#: catalog/templates/place.html:67
+#, python-format
+msgid "Only the most recent %(counter)s is shown."
+msgid_plural "Only the most recent %(counter)s are shown."
+msgstr[0] ""
+msgstr[1] ""
+
+#: catalog/templates/place.html:63
+msgid "Past"
+msgstr ""
+
+#: catalog/models/exhibition.py:190
+msgid "The closing date cannot be before the opening date."
+msgstr ""
+
+#: catalog/forms.py:268
+msgid "URL of the place on this site where it is held"
+msgstr ""
+
+#: catalog/templates/place.html:59
+msgid "Upcoming"
+msgstr ""
+
+#: catalog/models/exhibition.py:111
+msgid "Where it is held, if that is not a place on this site yet"
+msgstr ""
+
+#: catalog/models/exhibition.py:29
+msgid "convention"
+msgstr ""
+
+#: catalog/models/exhibition.py:128 catalog/models/item.py:248
+msgid "curator"
+msgstr ""
+
+#: catalog/models/exhibition.py:28
+msgid "exhibition"
+msgstr ""
+
+#: catalog/models/exhibition.py:31
+msgid "fair"
+msgstr ""
+
+#: catalog/models/exhibition.py:30
+msgid "festival"
+msgstr ""
+
+#: catalog/models/exhibition.py:107 catalog/templates/exhibition.html:21
+msgid "location"
+msgstr ""
+
+#: catalog/models/exhibition.py:114
+msgid "organizer"
+msgstr ""
+
+#: journal/models/shelf.py:366
+#, python-brace-format
+msgid "saw {item}"
+msgstr ""
+
+#: catalog/models/exhibition.py:95 catalog/templates/exhibition.html:11
+msgctxt "exhibition"
+msgid "opening date"
+msgstr ""
+
+#: catalog/models/exhibition.py:98 catalog/templates/exhibition.html:15
+msgctxt "exhibition"
+msgid "closing date"
+msgstr ""
+
+#: catalog/templates/_exhibition_dates.html:3
+msgid "dates"
+msgstr ""
+
+#: catalog/models/place_events.py:61
+msgid "performance"
+msgstr ""

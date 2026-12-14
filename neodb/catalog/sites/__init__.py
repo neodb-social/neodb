@@ -29,6 +29,7 @@ from .mobygames import MobyGames
 from .musicbrainz import MusicBrainzRelease, MusicBrainzReleaseGroup
 from .myanimelist import MyAnimeListAnime, MyAnimeListManga
 from .openlibrary import OpenLibrary, OpenLibrary_Work
+from .osm import OpenStreetMap
 from .qidian import Qidian
 from .rateyourmusic import RateYourMusic
 from .readmoo import Readmoo
@@ -72,6 +73,7 @@ __all__ = [
     "IGDB",
     "OpenLibrary",
     "OpenLibrary_Work",
+    "OpenStreetMap",
     "IMDB",
     "Itch",
     "JJWXC",

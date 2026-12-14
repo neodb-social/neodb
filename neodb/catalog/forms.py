@@ -1,7 +1,13 @@
+from typing import Any
+
 from django import forms
+from django.core.exceptions import ValidationError
+from django.db import models
+from django.utils.text import capfirst
 from django.utils.translation import gettext_lazy as _
 
 from catalog.models import *
+from catalog.models.place import normalize_address, normalize_country_code
 from common.forms import PreviewImageInput
 from common.models import (
     SITE_DEFAULT_LANGUAGE,
@@ -16,7 +22,7 @@ from common.models import (
 from common.models.genre import normalize_genres
 from common.models.lang import normalize_languages
 
-CatalogForms = {}
+CatalogForms: dict[str, type[forms.ModelForm]] = {}
 
 
 def _EditForm(item_model):
@@ -183,9 +189,107 @@ def _EditForm(item_model):
     return EditForm
 
 
+class PlaceRefField(forms.Field):
+    """A place on this site, entered as its URL."""
+
+    def prepare_value(self, value: Any) -> Any:
+        if isinstance(value, Place):
+            return value.absolute_url
+        if isinstance(value, int):
+            place = Place.objects.filter(pk=value).first()
+            return place.absolute_url if place else ""
+        return value
+
+    def to_python(self, value: Any) -> Place | None:
+        if isinstance(value, Place):
+            return value
+        value = str(value).strip() if value else ""
+        if not value:
+            return None
+        place = Place.get_by_url(value, resolve_merge=True)
+        if not place or place.is_deleted:
+            raise ValidationError(_("Enter the URL of a place on this site."))
+        return place
+
+
+def _PlaceEditForm() -> type[forms.ModelForm]:
+    base = _EditForm(Place)
+
+    class PlaceEditForm(base):
+        within = PlaceRefField(
+            required=False,
+            label=capfirst(_("within")),
+            help_text=_("URL of the place this one is in, e.g. its city"),
+        )
+
+        class Meta(base.Meta):
+            fields = base.Meta.fields + ["within"]
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            # a deleted or merged parent is not offered back, so saving
+            # clears or repoints a stale link instead of failing on it
+            within = self.instance.live_within if self.instance.pk else None
+            self.initial["within"] = within.absolute_url if within else None
+
+        def clean(self) -> dict[str, Any]:
+            data = super().clean()
+            address = data.get("address")
+            if isinstance(address, dict):
+                if address.get("country") and not normalize_country_code(
+                    address["country"]
+                ):
+                    self.add_error("address", _("Unknown country code."))
+                else:
+                    data["address"] = normalize_address(address)
+            return data
+
+    return PlaceEditForm
+
+
+def _VenueEditForm(item_model: type[Item]) -> type[forms.ModelForm]:
+    base = _EditForm(item_model)
+    # a real date column gets a date picker; free-text dates stay text
+    date_fields = [
+        f.name
+        for f in item_model._meta.get_fields()
+        if isinstance(f, models.DateField) and f.name in base.Meta.fields
+    ]
+
+    venue_fields = list(base.Meta.fields)
+    # the venue goes just before the free-text location it can replace
+    at = venue_fields.index("location") if "location" in venue_fields else None
+    venue_fields.insert(len(venue_fields) if at is None else at, "venue")
+
+    class VenueEditForm(base):
+        venue = PlaceRefField(
+            required=False,
+            label=capfirst(_("venue")),
+            help_text=_("URL of the place on this site where it is held"),
+        )
+
+        class Meta(base.Meta):
+            fields = venue_fields
+
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            for name in date_fields:
+                self.fields[name].widget = forms.DateInput(
+                    attrs={"type": "date"}, format="%Y-%m-%d"
+                )
+            # a deleted or merged venue is not offered back, as for within
+            venue = self.instance.live_venue if self.instance.pk else None
+            self.initial["venue"] = venue.absolute_url if venue else None
+
+    return VenueEditForm
+
+
 def init_forms():
     for cls in Item.__subclasses__():
         CatalogForms[cls.__name__] = _EditForm(cls)
+    CatalogForms[Place.__name__] = _PlaceEditForm()
+    for cls in (Exhibition, Performance, PerformanceProduction):
+        CatalogForms[cls.__name__] = _VenueEditForm(cls)
 
 
 init_forms()

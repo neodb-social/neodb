@@ -28,6 +28,20 @@ classDiagram
         +String Apple_ID
     }
     Item <|-- Performance
+    Item <|-- Exhibition
+    Exhibition --> Place : venue
+    Performance --> Place : venue
+    class Exhibition {
+        +Date opening_date
+        +Date closing_date
+    }
+    Item <|-- Place
+    Place *-- Place : within
+    class Place {
+        +String OpenStreetMap_ID
+        +Float latitude
+        +Float longitude
+    }
     Item <|-- Work
     class Work {
         +String Douban_Work_ID

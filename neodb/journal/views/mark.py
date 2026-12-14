@@ -176,6 +176,8 @@ def follow(request: AuthedHttpRequest, item_uuid):
     mark = Mark(request.user.identity, item)
     if mark.shelf_type == ShelfType.PROGRESS:
         mark.delete()
+    elif not ShelfManager.accepts_shelf(ShelfType.PROGRESS, item.category):
+        raise BadRequest(_("Invalid input"))
     else:
         mark.update(
             ShelfType.PROGRESS, application_id=getattr(request, "application_id", None)
@@ -289,6 +291,8 @@ def mark(request: AuthedHttpRequest, item_uuid):
             form = MarkForm(request.POST)
             if form.is_valid():
                 data = form.cleaned_data
+                if not ShelfManager.accepts_shelf(data["status"], item.category):
+                    raise BadRequest(_("Invalid input"))
                 when, again, taken = _mark_event(mark, data)
                 if taken:
                     msg = _("This date is already in your mark history.")
