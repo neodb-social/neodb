@@ -728,6 +728,47 @@ class TestDoubanBook:
         assert res.metadata.get("publisher") == ["花城出版社"]
 
     @use_local_response
+    def test_publication_time_label(self):
+        t_url = "https://book.douban.com/subject/25908396/"
+        site = SiteManager.get_site_by_url(t_url)
+        assert site is not None
+        res = site.get_resource_ready()
+        assert res is not None
+        assert res.metadata.get("release_date") == "2014-07-01"
+        assert isinstance(res.item, Edition)
+        assert res.item.release_date == "2014-07-01"
+
+    @use_local_response
+    def test_old_publication_year_label(self):
+        t_url = "https://book.douban.com/subject/1089243/"
+        site = SiteManager.get_site_by_url(t_url)
+        assert site is not None
+        res = site.get_resource_ready()
+        assert res is not None
+        assert res.metadata.get("release_date") == "1999-03"
+
+    @use_local_response
+    def test_subtitle_heading(self):
+        t_url = "https://book.douban.com/subject/25985021/"
+        site = SiteManager.get_site_by_url(t_url)
+        assert site is not None
+        res = site.get_resource_ready()
+        assert res is not None
+        assert res.metadata.get("subtitle") == "从动物到上帝"
+        assert res.metadata.get("imprint") == "见识城邦"
+        assert isinstance(res.item, Edition)
+        assert [s["text"] for s in res.item.localized_subtitle] == ["从动物到上帝"]
+
+    @use_local_response
+    def test_old_subtitle_label(self):
+        t_url = "https://book.douban.com/subject/1089243/"
+        site = SiteManager.get_site_by_url(t_url)
+        assert site is not None
+        res = site.get_resource_ready()
+        assert res is not None
+        assert res.metadata.get("subtitle") == "时代三部曲"
+
+    @use_local_response
     def test_work(self):
         url1 = "https://book.douban.com/subject/1089243/"
         url2 = "https://book.douban.com/subject/2037260/"
