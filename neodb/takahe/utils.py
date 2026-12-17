@@ -1233,6 +1233,24 @@ class Takahe:
         )
 
     @staticmethod
+    def refetch_preview_cards(path: str) -> None:
+        """Queue the link cards of a local page for another fetch.
+
+        A card is fetched once and shared by every post that links to the
+        page, so it keeps the cover and title the page had at that time.
+        """
+        site_url = settings.SITE_INFO["site_url"]
+        PreviewCard.objects.filter(
+            url__in=[f"{site_url}/~neodb~{path}", f"{site_url}{path}"],
+            state__in=["fetched", "fetch_failed"],
+        ).update(
+            state="needs_fetch",
+            state_changed=timezone.now(),
+            state_next_attempt=None,
+            state_locked_until=None,
+        )
+
+    @staticmethod
     def get_neodb_peers(active_only=True):
         cache_key = "neodb_peers"
         if active_only:

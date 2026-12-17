@@ -1,6 +1,7 @@
 import json
 
 import pytest
+from django.conf import settings
 from django.test import Client
 from django.urls import reverse
 from django.utils import timezone
@@ -17,6 +18,7 @@ from catalog.models import (
     Work,
 )
 from journal.models import Review
+from takahe.models import PreviewCard
 from users.models import User
 
 
@@ -137,6 +139,22 @@ class TestEditPreview:
 
         assert response.status_code == 302
         assert Podcast.objects.get(pk=item.pk).display_title == "Renamed"
+
+    def test_only_a_confirmed_post_requeues_the_link_card(self):
+        item = _podcast()
+        card = PreviewCard.objects.create(
+            url=f"{settings.SITE_INFO['site_url']}/~neodb~{item.url}", state="fetched"
+        )
+        client = Client()
+        _login(client)
+
+        client.post(f"{item.url}/edit", _podcast_form_data("Renamed"))
+        card.refresh_from_db()
+        assert card.state == "fetched"
+
+        client.post(f"{item.url}/edit", {**_podcast_form_data("Renamed"), "sure": "1"})
+        card.refresh_from_db()
+        assert card.state == "needs_fetch"
 
     def test_confirmed_invalid_post_is_rejected(self):
         item = _podcast()
