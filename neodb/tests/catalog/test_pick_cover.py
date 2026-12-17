@@ -1,8 +1,10 @@
 import pytest
+from django.conf import settings
 from django.test import Client
 from django.utils import timezone
 
 from catalog.models import Edition, ExternalResource, IdType
+from takahe.models import PreviewCard
 from users.models import User
 
 
@@ -44,6 +46,29 @@ class TestPickCover:
         assert response.headers["Location"] == edition.url
         edition.refresh_from_db()
         assert edition.cover.name == resource.cover.name
+
+    def test_pick_cover_requeues_link_cards(self):
+        edition = _make_edition_with_resource()
+        resource = edition.external_resources.get()
+        site_url = settings.SITE_INFO["site_url"]
+        linked = [
+            PreviewCard.objects.create(
+                url=f"{site_url}/~neodb~{edition.url}", state="fetched"
+            ),
+            PreviewCard.objects.create(url=edition.absolute_url, state="fetch_failed"),
+        ]
+        other = PreviewCard.objects.create(url=f"{site_url}/book/x", state="fetched")
+        client = Client()
+        _login(client)
+
+        client.post(f"{edition.url}/pick_cover", {"resource_id": resource.pk})
+
+        for card in linked:
+            card.refresh_from_db()
+            assert card.state == "needs_fetch"
+            assert card.state_next_attempt is None
+        other.refresh_from_db()
+        assert other.state == "fetched"
 
     def test_pick_current_cover_keeps_existing(self):
         edition = _make_edition_with_resource()
