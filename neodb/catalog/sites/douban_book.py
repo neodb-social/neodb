@@ -49,9 +49,12 @@ class DoubanBook(AbstractSite):
             title_elem[0].strip() if title_elem else f"Unknown Title {self.id_value}"
         )
 
-        subtitle_elem = self.query_list(
-            content, "//div[@id='info']//span[text()='副标题:']/following::text()"
-        )
+        # Douban moved the subtitle from 副标题 in #info to a heading below the title
+        subtitle_elem = self.query_list(content, "//h2[@class='subtitle']/span/text()")
+        if not subtitle_elem:
+            subtitle_elem = self.query_list(
+                content, "//div[@id='info']//span[text()='副标题:']/following::text()"
+            )
         subtitle = subtitle_elem[0].strip()[:500] if subtitle_elem else None
 
         orig_title_elem = self.query_list(
