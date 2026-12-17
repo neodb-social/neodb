@@ -22,6 +22,7 @@ from common.models.misc import is_missing_cover
 from common.sentry import record_catalog_edit
 from common.utils import discord_send, get_uuid_or_404
 from journal.models import update_journal_for_merged_item_task
+from takahe.utils import Takahe
 from users.models import User
 
 from ..common import ParseError
@@ -253,6 +254,7 @@ def edit(request, item_path, item_uuid):
             form.instance.edited_time = timezone.now()
             form.instance.save()
             form.instance.sync_credits_from_metadata()
+            Takahe.refetch_preview_cards(form.instance.url)
             record_catalog_edit("update", form.instance.class_name, "edit")
             return redirect(form.instance.url)
         else:
@@ -297,6 +299,7 @@ def pick_cover(request, item_path, item_uuid):
     item.cover = resource.cover
     item.edited_time = timezone.now()
     item.save()
+    Takahe.refetch_preview_cards(item.url)
     record_catalog_edit("update", item.class_name, "pick_cover")
     return redirect(item.url)
 
