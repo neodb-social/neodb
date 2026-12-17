@@ -158,8 +158,10 @@ def request_with_checked_redirects(method: str, url: str, **kwargs: Any) -> Resp
 def use_local_response(func):
     def _func(args):
         set_mock_mode(True)
-        func(args)
-        set_mock_mode(False)
+        try:
+            func(args)
+        finally:
+            set_mock_mode(False)
 
     return _func
 
