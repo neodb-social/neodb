@@ -62,6 +62,16 @@
       "language": [
         "de"
       ]
+    },
+    {
+      "name": "Fantastika",
+      "host": "fantastika.social",
+      "admin": [
+        "@vorbis@fantastika.social"
+      ],
+      "language": [
+        "es"
+      ]
     }
   ]
 }
