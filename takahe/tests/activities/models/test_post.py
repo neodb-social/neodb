@@ -462,12 +462,15 @@ def test_by_ap_skips_mentions_without_usable_href(remote_identity):
                 {"type": "Mention", "name": "@missing"},
                 {"type": "Mention", "href": None},
                 {"type": "Mention", "href": {"id": "https://remote.test/x/"}},
+                {"type": "Mention", "href": "https:///u/admin"},
+                {"type": "Mention", "href": "https://[bad/u/admin"},
                 {"type": "Mention", "href": "https://remote.test/test-actor/"},
             ],
         },
         create=True,
     )
     assert list(post.mentions.all()) == [remote_identity]
+    assert not Identity.objects.filter(actor_uri__endswith="/u/admin").exists()
 
 
 @pytest.mark.django_db

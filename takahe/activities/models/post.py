@@ -2249,6 +2249,8 @@ class Post(StatorModel):
                         not isinstance(href, str)
                         or not href
                         or len(href) > Identity._meta.get_field("actor_uri").max_length
+                        # no host means no actor to fetch, only a dead row
+                        or not _url_host(href)
                     ):
                         continue
                     mention_identity = Identity.by_actor_uri(href, create=True)

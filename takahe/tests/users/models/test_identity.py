@@ -821,6 +821,23 @@ def test_fetch_actor_invalid_idna_host(config_system, monkeypatch, settings):
 
 
 @pytest.mark.django_db
+def test_outdated_actor_uri_without_host(config_system, settings):
+    """
+    A stored actor URI with no host ("https:///u/admin") made the outdated
+    handler raise TypeError on every hourly attempt. It is unfetchable, so
+    the fetch reports failure and the handler stays quiet.
+    """
+    original = settings.SETUP.NO_FEDERATION
+    settings.SETUP.NO_FEDERATION = False
+    try:
+        identity = Identity.objects.create(actor_uri="https:///u/admin", local=False)
+        assert identity.fetch_actor() is False
+        assert IdentityStates.handle_outdated(identity) is None
+    finally:
+        settings.SETUP.NO_FEDERATION = original
+
+
+@pytest.mark.django_db
 @pytest.mark.httpx_mock(assert_all_requests_were_expected=False)
 def test_fetch_actor_handle_already_taken(httpx_mock, config_system, monkeypatch):
     """
