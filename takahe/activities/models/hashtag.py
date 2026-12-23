@@ -276,7 +276,9 @@ class Hashtag(StatorModel):
             )
         )
         existing = cls.objects.in_bulk(names)
-        missing = [n for n in names if n not in existing]
+        # Sorted, so two posts that share new tags insert them in one order;
+        # opposite orders deadlock on the primary key
+        missing = sorted(n for n in names if n not in existing)
         if missing:
             cls.objects.bulk_create(
                 [cls(hashtag=n) for n in missing], ignore_conflicts=True
