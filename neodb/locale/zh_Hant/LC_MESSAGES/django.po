@@ -12439,10 +12439,6 @@ msgid "You finished %(counter)s title in %(year)s."
 msgid_plural "You finished %(counter)s titles in %(year)s."
 msgstr[0] "你在 %(year)s 年標記了 %(counter)s 部作品。"
 
-#: catalog/models/book.py:376 catalog/models/item.py:236
+#: catalog/models/book.py:369 catalog/models/item.py:236
 msgid "editor"
 msgstr "編者"
-
-#: catalog/models/book.py:383 catalog/models/item.py:237
-msgid "reviewer"
-msgstr "審閱"

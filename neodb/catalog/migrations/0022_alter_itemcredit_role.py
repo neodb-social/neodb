@@ -14,6 +14,7 @@ class Migration(migrations.Migration):
                 choices=[
                     ("author", "author"),
                     ("translator", "translator"),
+                    ("editor", "editor"),
                     ("director", "director"),
                     ("playwright", "playwright"),
                     ("actor", "actor"),

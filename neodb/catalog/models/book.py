@@ -150,7 +150,6 @@ class EditionInSchema(ItemInSchema):
     author: list[str]
     translator: list[str]
     editor: list[str]
-    reviewer: list[str]
     language: list[str]
     publisher: list[str]
     pub_house: str | None = Field(
@@ -181,10 +180,6 @@ class EditionInSchema(ItemInSchema):
     @staticmethod
     def resolve_editor(obj: "Edition") -> list[str]:
         return obj.credit_names_by_role("editor")
-
-    @staticmethod
-    def resolve_reviewer(obj: "Edition") -> list[str]:
-        return obj.credit_names_by_role("reviewer")
 
     @staticmethod
     def resolve_publisher(obj: "Edition") -> list[str]:
@@ -302,7 +297,6 @@ class Edition(Item):
         "author": "author",
         "translator": "translator",
         "editor": "editor",
-        "reviewer": "reviewer",
         "publisher": "publisher",
     }
 
@@ -326,7 +320,6 @@ class Edition(Item):
         "other_title",
         "translator",
         "editor",
-        "reviewer",
         "series",
         "imprint",
         "binding",
@@ -374,13 +367,6 @@ class Edition(Item):
     )
     editor = jsondata.ArrayField(
         verbose_name=_("editor"),
-        base_field=models.CharField(max_length=500),
-        null=True,
-        blank=True,
-        default=list,
-    )
-    reviewer = jsondata.ArrayField(
-        verbose_name=_("reviewer"),
         base_field=models.CharField(max_length=500),
         null=True,
         blank=True,
@@ -612,9 +598,10 @@ class Edition(Item):
         if self.orig_title and self.orig_title != self.display_title:
             data["alternateName"] = self.orig_title
 
-        authors = self.credit_names_by_role("author")
-        if authors:
-            data["author"] = [{"@type": "Person", "name": person} for person in authors]
+        for role in ("author", "translator", "editor"):
+            names = self.credit_names_by_role(role)
+            if names:
+                data[role] = [{"@type": "Person", "name": name} for name in names]
 
         if self.isbn:
             data["isbn"] = str(self.isbn)

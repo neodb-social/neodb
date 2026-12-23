@@ -72,7 +72,6 @@ Each type below includes the common fields unless stated otherwise.
 | `author` | string[] |
 | `translator` | string[] |
 | `editor` | string[] |
-| `reviewer` | string[] |
 | `language` | string[] |
 | `publisher` | string[] |
 | ~~`pub_house`~~ **deprecated** | ~~string?~~ **deprecated** |
