@@ -3,11 +3,11 @@ Development
 
 Overview
 --------
-NeoDB is a Django project (code in the `neodb` folder of this repo), and it runs side by side with a [modified version](https://github.com/neodb-social/neodb-takahe) of [Takahē](https://github.com/jointakahe/takahe) (a separate Django project, code in the `takahe` folder of this repo). They communicate with each other mainly through the database and task queue; [the diagram](troubleshooting.md#containers) demonstrates a typical architecture. Currently the two are loosely coupled, so you may take either one offline without immediate impact on the other, which makes it very easy to conduct maintenance and troubleshooting separately. In the future, they may get combined but it's not decided and will not be decided very soon.
+NeoDB is a Django project (code in the `neodb` folder of this repo), and it runs side by side with a [modified version](https://github.com/neodb-social/neodb-takahe) of [Takahē](https://github.com/jointakahe/takahe) (a separate Django project, code in the `takahe` folder of this repo). They communicate with each other mainly through the database and task queue; [the diagram](troubleshooting.md#containers) demonstrates a typical architecture. The two are loosely coupled, so you can take either one offline without immediately affecting the other, making maintenance and troubleshooting easier. They may be merged in the future, though there are no immediate plans to do so.
 
 
-Prerequisite
-------------
+Prerequisites
+-------------
 - Python 3.13.x
 - Docker Compose v2 or newer
 
@@ -20,7 +20,7 @@ git clone https://github.com/neodb-social/neodb.git
 cd neodb
 ```
 
-Install [uv](https://docs.astral.sh/uv/) package manager, packages and pre-commit hooks:
+Install the [uv](https://docs.astral.sh/uv/) package manager, dependencies, and pre-commit hooks:
 ```
 curl -LsSf https://astral.sh/uv/install.sh | sh
 uv sync
@@ -30,9 +30,9 @@ prek install
 
 [prek](https://prek.j178.dev/) runs the hooks in `.pre-commit-config.yaml`. To run all of them by hand: `prek run -a`.
 
-To develop Takahē, install requirements(-dev) and pre-commit hooks for `takahe` project as well, preferably using a different virtual environment.
+To develop Takahē, install requirements(-dev) and pre-commit hooks for the `takahe` project as well, preferably using a different virtual environment.
 
-Note: the virtual environments and packages installed in this step are mostly for type checking; the actual virtual environments and packages for development runtime are from the NeoDB docker image, and they can be configured differently, more on this later in this document.
+Note: the virtual environments and packages installed in this step are mostly for type checking. The actual virtual environments and packages for the development runtime come from the NeoDB Docker image, and they can be configured differently (more on this below).
 
 
 Start local instance for development
@@ -67,14 +67,14 @@ Watch the logs:
 docker compose --profile dev logs -f
 ```
 
-Now the local development instance is ready to serve at `http://localhost:8000`, but to develop or test anything related to ActivityPub, reverse proxying it from externally reachable https://`NEODB_SITE_DOMAIN`/ is required; https is optional theoretically but in reality required for various compatibility reasons.
+Now the local development instance is ready to serve at `http://localhost:8000`. To develop or test anything related to ActivityPub, however, you need to reverse proxy it from an externally reachable `https://<NEODB_SITE_DOMAIN>/`; HTTPS is optional in theory, but required in practice for compatibility.
 
-Note: `dev` profile is for development only, and quite different from `production`, so always use `--profile dev` instead of `--profile production`, more on those differences later in this document.
+Note: the `dev` profile is for development only and differs significantly from `production`, so always use `--profile dev` instead of `--profile production` (more on those differences below).
 
 
 Common development tasks
 ------------------------
-Shutdown the cluster:
+Shut down the cluster:
 ```
 docker compose --profile dev down
 ```
@@ -102,7 +102,7 @@ Always use `neodb-init`, not `python3 manage.py migrate`, to update db schema af
 neodb-shell neodb-init
 ```
 
-Run unit test:
+Run unit tests:
 ```
 neodb-shell /neodb-venv/bin/pytest
 ```
@@ -158,13 +158,13 @@ The `dev` profile is different from `production`:
 
 Note:
 
-- A single Python virtual environment inside the docker image, `/neodb-venv`, is shared by both the neodb and takahe apps and used by default (its dependencies come from the unified `pyproject.toml`/`uv.lock` at the repo root). It can be changed to a different location with `NEODB_VENV` and `TAKAHE_VENV` if needed, usually in a case of development code using a package not in docker venv.
-- Some packages inside python virtual environments are platform dependent, so mounting a venv built on a macOS host into the Linux container will likely not work.
-- Python servers are launched as `app` user, who has no write access to anywhere except /tmp and media path, that's by design.
-- Database/redis/typesense used in the container cluster are not accessible from host directly, which is by design. Querying them can be done by one of the following:
+- A single Python virtual environment inside the Docker image, `/neodb-venv`, is shared by both the neodb and takahe apps and used by default (its dependencies come from the unified `pyproject.toml`/`uv.lock` at the repo root). It can be pointed to a different location with `NEODB_VENV` and `TAKAHE_VENV` if needed, typically when your development code needs a package not included in the Docker virtual environment.
+- Some packages inside Python virtual environments are platform-dependent, so mounting a venv built on a macOS host into the Linux container will likely not work.
+- Python servers run as the `app` user, which only has write access to `/tmp` and the media directory by design.
+- PostgreSQL, Redis, and Typesense in the container cluster are not directly accessible from the host by design. To query them, use one of the following:
     - `neodb-manage dbshell`
     - `neodb-shell redis-cli -h redis`
-    - or create `compose.override.yml` to uncomment `ports` section.
+    - or create `compose.override.yml` to uncomment the `ports` section.
 - To expose the neodb and takahe web server directly, in the folder for configuration, create `compose.override.yml` with the following content:
 
 ```
@@ -181,7 +181,7 @@ services:
 
 Development with GitHub Codespaces
 ----------------------------------
-At the time of writing, docker compose will work in GitHub Codespaces by adding this in `.env`:
+Docker Compose works in GitHub Codespaces if you add this to `.env`:
 
 ```
 NEODB_SITE_DOMAIN=${CODESPACE_NAME}-8000.${GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN}
@@ -192,17 +192,17 @@ Applications
 ------------
 Main Django apps for NeoDB:
 
- - `users` manages users in typical Django fashion
- - `mastodon` this leverages [Mastodon API](https://docs.joinmastodon.org/client/intro/), [Threads API](https://developers.facebook.com/docs/threads/) and [ATProto](https://atproto.com) for user login and data sync. See [ATProto](internals/atproto.md) for details of ATProto implementation
- - `catalog` manages different types of items user may collect, and scrapers to fetch from external resources, see [catalog.md](internals/catalog.md) for more details
- - `journal` manages user-created content (reviews/ratings) and lists (collection/shelf/tag/note), see [journal.md](internals/journal.md) for more details
- - `social` presents timeline and notifications for local users
- - `takahe` communicates with Takahē (a separate Django server, running side by side with this server, code in the `takahe` folder of this repo), see [internals/activitypub.md](internals/activitypub.md) for customization of ActivityPub protocol
- - `legacy` this is only used by instances upgraded from 0.4.x and earlier, to provide a link mapping from old URLs to new ones. If your journey starts with 0.5 and later, feel free to ignore it.
+ - `users`: manages users in typical Django fashion
+ - `mastodon`: uses the [Mastodon API](https://docs.joinmastodon.org/client/intro/), [Threads API](https://developers.facebook.com/docs/threads/), and [ATProto](https://atproto.com) for user login and data sync. See [ATProto](internals/atproto.md) for details of the ATProto implementation.
+ - `catalog`: manages different types of items users can collect, along with scrapers to fetch from external sources. See [catalog.md](internals/catalog.md) for more details.
+ - `journal`: manages user-created content (reviews/ratings) and lists (collection/shelf/tag/note). See [journal.md](internals/journal.md) for more details.
+ - `social`: presents timelines and notifications for local users
+ - `takahe`: communicates with Takahē (a separate Django server running side by side with this server, in the `takahe` folder of this repo). See [internals/activitypub.md](internals/activitypub.md) for our ActivityPub extensions.
+ - `legacy`: only used by instances upgraded from 0.4.x and earlier, to provide link mapping from old URLs to new ones. If you started with 0.5 or later, feel free to ignore it.
 
 
 Miscellaneous notes
 -------------------
-If models in `neodb/takahe/models.py` are changed, instead of adding incremental migrations, just regenerate `neodb/takahe/migrations/0001_initial.py` instead, because these migrations will never be applied except for constructing a test database.
+If models in `neodb/takahe/models.py` are changed, regenerate `neodb/takahe/migrations/0001_initial.py` instead of adding incremental migrations, because these migrations are never applied except to construct a test database.
 
 A `libsass` wheel is stored in the repo to speed up the docker image building process in GitHub Actions.

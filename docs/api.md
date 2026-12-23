@@ -2,9 +2,9 @@
 
 ## Endpoints
 
-NeoDB has a set of API endpoints mapping to its functions, like marking a book or listing collections. They can be found in the Swagger-based API documentation at `/developer/` of your running instance; [a version of it](https://neodb.social/developer/) is available on our flagship instance.
+NeoDB provides API endpoints for its core features, such as marking a book or listing collections. They can be found in the Swagger-based API documentation at `/developer/` on your running instance; [a live version](https://neodb.social/developer/) is available on our flagship instance.
 
-NeoDB also supports a subset of Mastodon API, details can be found in [Mastodon API documentation](https://docs.joinmastodon.org/api/).
+NeoDB also supports a subset of the Mastodon API; details can be found in the [Mastodon API documentation](https://docs.joinmastodon.org/api/).
 
 In that subset, `/api/v2/search` finds statuses only by their URL, not by text. To search the signed-in user's own library, articles or posts by text, use `GET /api/me/search`; with `scope=post` it returns posts as Mastodon statuses.
 
@@ -37,19 +37,25 @@ and save the `client_id` and `client_secret` returned in the response:
 ```
 
 
-### Guide your user to open this URL
+### Authorize the user
+
+Direct the user to open this URL:
 
 ```
 https://neodb.social/oauth/authorize?response_type=code&client_id=CLIENT_ID&redirect_uri=https://example.org/callback&scope=read+write
 ```
 
-### Once authorized by the user, it will redirect to `https://example.org/callback` with a `code` parameter:
+### Handle the redirect
+
+Once authorized by the user, NeoDB redirects to `https://example.org/callback` with a `code` parameter:
 
 ```
 https://example.org/callback?code=AUTH_CODE
 ```
 
-### Obtain access token with the following POST request:
+### Exchange the code for an access token
+
+Send the following POST request to obtain an access token:
 
 ```
 curl https://neodb.social/oauth/token \
@@ -60,7 +66,7 @@ curl https://neodb.social/oauth/token \
 	-d "grant_type=authorization_code"
 ```
 
-and an access token will be returned in the response:
+The response returns an access token:
 
 ```
 {
@@ -70,13 +76,15 @@ and an access token will be returned in the response:
 }
 ```
 
-### Use the access token to access protected endpoints like `/api/me`
+### Call protected endpoints
+
+Use the access token to access protected endpoints such as `/api/me`:
 
 ```
 curl -H "Authorization: Bearer ACCESS_TOKEN" -X GET https://neodb.social/api/me
 ```
 
-and the response will be returned accordingly:
+which returns a response like:
 
 ```
 {
@@ -95,8 +103,7 @@ and the response will be returned accordingly:
 
 ## Webhooks
 
-An application can register one webhook URL per user it is authorized by,
-to learn about changes without polling. With the user's access token:
+An application can register one webhook URL per authorized user to receive updates without polling. With the user's access token:
 
 ```
 curl -H "Authorization: Bearer ACCESS_TOKEN" -X PUT -H "Content-Type: application/json" \
@@ -107,7 +114,7 @@ curl -H "Authorization: Bearer ACCESS_TOKEN" -X PUT -H "Content-Type: applicatio
 `DELETE /api/me/webhook` removes it. Setting it needs a token with both
 `write` and `push` scopes. Only https URLs resolving to public addresses are
 accepted, and a user can have at most 5 webhooks across applications.
-Once the application holds no token with `push` scope for the user any more
+Once the application no longer holds a token with the `push` scope for that user
 (revoked from the account page, via `/oauth/revoke`, or by logging out
 everywhere), its webhook is removed, at the latest when the next change
 would have been delivered.

@@ -6,7 +6,7 @@ Toggling an account is an on/off function. So use the same command to make someo
 ---
 
 ## **List accounts**
-List all accounts which have been created on your instance.
+List all accounts on your instance.
 ```
 docker compose --profile production run --rm shell neodb-manage user --list
 ```
@@ -24,7 +24,7 @@ docker compose --profile production run --rm shell neodb-manage invite --create
 ---
 
 ## **Create admin account**
-A step-by-step admin account creation. If you already have an account and want to make it admin, skip to the next point.
+Create an admin account step by step. If you already have an account and want to make it an admin, skip to the next section.
 ```
 docker compose --profile production run --rm shell neodb-manage createsuperuser
 ```
@@ -39,25 +39,25 @@ Supported types: `mastodon`, `email`, `bluesky`, `threads`. The format is `type:
 
 ---
 
-## **Toggle an existing account to admin**
+## **Toggle admin status for an existing account**
 ```
 docker compose --profile production run --rm shell neodb-manage user --super [USERNAME]
 ```
-> **NOTE:** Be careful with this. An admin is able to change a lot and - possibly - mess up your instance.
+> **NOTE:** Be careful with this. An admin can change most settings and potentially break your instance.
 
 ---
 
-## **Toggle an existing account to staff**
-A staff account is able to manually merge entries that have already been marked by users. There is also an option in each entry to restrict further editing of this entry to staff members only.
+## **Toggle staff status for an existing account**
+A staff account can manually merge entries that have already been marked by users. There is also an option on each entry to restrict further editing to staff members only.
 ```
 docker compose --profile production run --rm shell neodb-manage user --staff [USERNAME]
 ```
-> **NOTE:** A user account is able to be an admin and a staff member simultaneously. An admin is not able to merge marked entries. To do so, make the admin account a staff member too.
+> **NOTE:** A user account can be both an admin and a staff member at the same time. Admins cannot merge marked entries on their own; to do so, make the admin account a staff member too.
 
 ---
 
 ## **Deactivate / activate account**
-When a user misbehaves, you could deactivate the account. When deactivating an account, the e-mail is kept as "already being used", so the user is not able to create a second account with the same e-mail address. It's basically a ban.
+If a user misbehaves, you can deactivate their account. When you deactivate an account, its email address remains reserved, preventing the user from creating a new account with the same address (effectively a ban).
 ```
 docker compose --profile production run --rm shell neodb-manage user --active [USERNAME]
 ```
@@ -75,6 +75,6 @@ By remote identity:
 ```
 docker compose --profile production run --rm shell neodb-manage user --delete [USERNAME]@remote.instance
 ```
-> **NOTE:** You can't undo this, unless you recover a backup of your instance, which also reverts any changes that have been made since the backup.
+> **NOTE:** You can't undo this unless you restore a backup of your instance, which also reverts any changes made since the backup.
 
 <br>

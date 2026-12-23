@@ -1,6 +1,6 @@
 # Storage
 
-NeoDB keeps the files which users upload, for example item covers, avatars and post attachments, in the backend which `MEDIA_BACKEND` selects in `.env`. The default is `local://`, which writes to the `neodb-media` and `takahe-media` directories below `NEODB_DATA`. The other option is S3, or one of the S3-compatible servers below, which you can run together with your instance.
+NeoDB stores user-uploaded files (such as item covers, avatars, and post attachments) in the backend selected by `MEDIA_BACKEND` in `.env`. The default is `local://`, which writes to the `neodb-media` and `takahe-media` directories under `NEODB_DATA`. The other option is S3, or one of the S3-compatible servers below, which you can run alongside your instance.
 
 To test storage configuration, you can use the following command to upload a test file and check if it's accessible:
 
@@ -43,7 +43,7 @@ Also make sure `my.media.domain` maps to your Minio server (port 9000 as configu
 
 ## Garage
 
-[Garage](https://garagehq.deuxfleurs.fr/) is a lightweight S3-compatible storage engine. Version 2.3.0 and later can configure a single-node cluster and its first bucket at start, thus the commands below are much fewer than the [Garage quick start](https://garagehq.deuxfleurs.fr/documentation/quick-start/) gives for a cluster.
+[Garage](https://garagehq.deuxfleurs.fr/) is a lightweight S3-compatible storage engine. Version 2.3.0 and later can configure a single-node cluster and its first bucket at startup, so the setup below requires far fewer steps than the [Garage quick start](https://garagehq.deuxfleurs.fr/documentation/quick-start/) for a full cluster.
 
 Create a `garage.toml` configuration file. Make a new `rpc_secret` with `openssl rand -hex 32`:
 ```
@@ -81,7 +81,7 @@ services:
       - 3902:3902
 ```
 
-`--single-node` makes the cluster layout, and `--default-bucket` makes the key and the `media` bucket. Neither of them makes the bucket public, thus give the bucket public read access after the first start:
+`--single-node` sets up the cluster layout, and `--default-bucket` creates the key and the `media` bucket. Neither makes the bucket public, so grant public read access after the first startup:
 ```
 docker compose exec garage /garage -c /etc/garage.toml bucket website --allow media
 ```
@@ -146,9 +146,9 @@ services:
       - 7070:7070
 ```
 
-Put the `s3` directory on a filesystem that supports extended attributes. VersityGW keeps the content type, the ETag and the bucket policy in extended attributes. If your filesystem does not support them, add `--sidecar /data/meta` to `VGW_BACKEND_ARGS` and mount a second directory at `/data/meta`, where VersityGW will keep the same data as plain files. Select one of the two modes before you create the bucket, because VersityGW does not read the metadata of the other mode.
+Put the `s3` directory on a filesystem that supports extended attributes. VersityGW keeps the content type, the ETag, and the bucket policy in extended attributes. If your filesystem does not support them, add `--sidecar /data/meta` to `VGW_BACKEND_ARGS` and mount a second directory at `/data/meta`, where VersityGW will keep the same data as plain files. Select one of the two modes before you create the bucket, because VersityGW cannot read metadata written by the other mode.
 
-Do not move an existing media folder into the bucket directory. VersityGW gives the files no content type, thus it sends them as `text/plain` and browsers will not show the images. Copy the folder in through the S3 API instead, which sets the content type from the file extension:
+Do not move an existing media folder into the bucket directory. VersityGW assigns no content type to those files, so it serves them as `text/plain` and browsers will not display the images. Copy the folder in through the S3 API instead, which sets the content type from the file extension:
 ```
 aws --endpoint-url http://localhost:7070 s3 sync /path/to/neodb-media s3://media/
 ```
@@ -182,7 +182,7 @@ Make sure `my.media.domain` maps to your VersityGW server (port 7070 as configur
 
 ## S2
 
-[S2](https://github.com/mojatter/s2) is a small S3 server that can serve a directory of files it did not write itself. It finds the content type of each file from the file extension, so you can put an existing media folder into a bucket and use it immediately. S2 is a young project, and its authors give local development as the primary use.
+[S2](https://github.com/mojatter/s2) is a small S3 server that can serve a directory of files it did not write itself. It detects the content type of each file from its extension, so you can put an existing media folder into a bucket and use it immediately. S2 is a young project, and its authors describe local development as its primary use case.
 
 Write a configuration file, for example `${NEODB_DATA:-../data}/s2/s2.json`. The `"*"` account is the anonymous reader, which makes the media files publicly readable:
 ```
@@ -250,6 +250,6 @@ s2/data/media/
 ├── config/                   ┘
 └── .meta/                      written by S2
 ```
-The two applications use different names at this level, thus their files do not conflict. S2 keeps in `.meta` the metadata of each file it receives through the S3 API. The files you move have no entry there, and S2 finds their content type from the file extension.
+The two applications use different names at this level, so their files do not conflict. S2 stores the metadata for each file uploaded through the S3 API in `.meta`. The files you move have no entry there, and S2 determines their content type from the file extension.
 
-S2 gives the files it did not write a placeholder ETag. It also does not answer conditional requests, thus a browser gets the full file each time instead of a `304`. The example above turns the web console off; remove `S2_SERVER_CONSOLE_LISTEN` to get it on port 9001.
+S2 gives files it did not write a placeholder ETag. It also does not answer conditional requests, so browsers download the full file each time instead of getting a `304`. The example above turns the web console off; remove `S2_SERVER_CONSOLE_LISTEN` to enable it on port 9001.

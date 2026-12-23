@@ -4,14 +4,14 @@
 
 Set these in `.env` before starting the instance for the first time:
 
- - `NEODB_SECRET_KEY` - 50 characters of random string, no white space
+ - `NEODB_SECRET_KEY` - a 50-character random string with no whitespace
  - `NEODB_SITE_DOMAIN` - the domain name of your site
 
 **`NEODB_SECRET_KEY` and `NEODB_SITE_DOMAIN` MUST NOT be changed later.**
 
 If you are debugging or developing:
 
- - `NEODB_DEBUG` - True will turn on debug for both neodb and takahe, turn off relay, and reveal self as debug mode in nodeinfo (so peers won't try to run fedi search on this node)
+ - `NEODB_DEBUG` - setting this to `True` enables debug mode for both NeoDB and Takahē, turns off the relay, and advertises debug mode in NodeInfo (so peers will not run federated search against this node)
  - `NEODB_IMAGE` - the docker image to use, `neodb/neodb:edge` for the main branch
 
 ## Site Settings UI
@@ -27,7 +27,7 @@ Most configuration settings can be managed through the web-based Site Settings p
  - **Advanced** - alternative domains, Mastodon client scope, cron jobs, index aliases
  - **Environment** - read-only view of the settings that come from `.env` and cannot be changed in the UI (see below), plus any other `NEODB_*` and `TAKAHE_*` variables the process received. Passwords and keys are masked.
 
-Settings configured in the UI take effect immediately (within 30 seconds) without restarting the server. Values set in the UI override `.env` values. If a setting has not been configured in the UI, the `.env` value is used as fallback.
+Settings configured in the UI take effect immediately (within 30 seconds) without restarting the server. Values set in the UI override `.env` values. If a setting has not been configured in the UI, the `.env` value is used as a fallback.
 
 Mastodon login is enabled by default. It can be disabled in Site Settings > Access without affecting Mastodon accounts already linked to signed-in users.
 
@@ -64,18 +64,18 @@ These settings require infrastructure access or process restart and cannot be ma
 
 ## Media Storage
 
-`MEDIA_BACKEND` selects where NeoDB keeps the files which users upload. See [storage](storage.md) for S3 and for the S3-compatible servers which you can run yourself.
+`MEDIA_BACKEND` selects where NeoDB stores user-uploaded files. See [storage](storage.md) for S3 and self-hosted S3-compatible servers.
 
-### Main server and S3 media sharing same hostname
+### Main server and S3 media sharing the same hostname
 
-When S3 is enabled, it's possible to serve NeoDB and its media from the same host, for example `https://your.site.domain/` and `https://your.site.domain/m/item/x.jpg`, basically host of `MEDIA_URL` is same as `NEODB_SITE_DOMAIN`.
-In this case, NeoDB writes media links without a host, such as `/m/item/x.jpg`. A page opened on any of those domains then loads its media from that same domain, so each of them must route that path to the same storage (eg using a reverse proxy).
+When S3 is enabled, you can serve NeoDB and its media from the same host (for example, `https://your.site.domain/` and `https://your.site.domain/m/item/x.jpg`), where `MEDIA_URL` shares the same hostname as `NEODB_SITE_DOMAIN`.
+In this case, NeoDB writes media links without a host, such as `/m/item/x.jpg`. A page opened on any of those domains then loads its media from that same domain, so each domain must route that path to the same storage (e.g. using a reverse proxy).
 
-If `MEDIA_URL` has different host, such as a CDN or a dedicated media domain, absolute links will be rendered on page.
+If `MEDIA_URL` has a different host, such as a CDN or a dedicated media domain, absolute links are rendered on the page.
 
 ## Scaling Parameters
 
-For a high-traffic instance, raise these settings to higher values in `.env`, as long as the host server can handle them:
+For a high-traffic instance, increase these settings in `.env`, as long as the host server can handle them:
 
  - `NEODB_WEB_WORKER_NUM`
  - `NEODB_API_WORKER_NUM`
@@ -122,7 +122,7 @@ no NeoDB configuration or database toggle is required.
 
 ## Other Maintenance Tasks
 
-Add alias to your shell for easier access. Not necessary, just for convenience.
+You can optionally add an alias to your shell for convenience:
 
 ```
 alias neodb-manage='docker compose --profile production run --rm shell neodb-manage'
@@ -146,7 +146,7 @@ There are [more commands](usage/catalog.md) available to manage the catalog, and
 
 ## Run PostgreSQL/Redis/Typesense without Docker
 
-It's currently possible but quite cumbersome to run without Docker, hence not recommended. However, it's possible to only use docker to run neodb server but reuse existing PostgreSQL/Redis/Typesense servers with `compose.override.yml`, an example for reference:
+Running NeoDB without Docker is possible but cumbersome, and is not recommended. You can, however, run NeoDB in Docker while reusing existing PostgreSQL, Redis, and Typesense servers via `compose.override.yml`. For example:
 
 ```
 services:
@@ -221,12 +221,12 @@ services:
       - "host.docker.internal:host-gateway"
     depends_on: !reset []
 ```
-(`extra_hosts` is only needed if PostgreSQL/Redis/Typesense is on your host server)
+(`extra_hosts` is only needed if PostgreSQL, Redis, or Typesense are on your host server.)
 
 
 ## Multiple instances on one server
 
-It's possible to run multiple clusters in one host server with docker compose, as long as `NEODB_SITE_DOMAIN`, `NEODB_PORT` and `NEODB_DATA` are different.
+You can run multiple clusters on a single host with Docker Compose, as long as `NEODB_SITE_DOMAIN`, `NEODB_PORT`, and `NEODB_DATA` are different for each instance.
 
 
 ## Deprecated `.env` settings
@@ -309,7 +309,7 @@ or, without a checkout of the source:
 uv run https://raw.githubusercontent.com/neodb-social/neodb/main/misc/scraper-server.py
 ```
 
-The first start downloads Chromium. On Linux, Chromium also needs system libraries; install them once with `uv run --with playwright playwright install-deps chromium`, or run the script in a Playwright container image:
+On first startup, it downloads Chromium. On Linux, Chromium also needs system libraries; install them once with `uv run --with playwright playwright install-deps chromium`, or run the script in a Playwright container image:
 
 ```
 docker run -d --name neodb-scraper --network <neodb network> --ipc=host \
@@ -318,7 +318,7 @@ docker run -d --name neodb-scraper --network <neodb network> --ipc=host \
   sh -c "pip install -q playwright==1.58.0 && exec python3 /srv/scraper-server.py --host 0.0.0.0"
 ```
 
-Then set the template, with the host as NeoDB reaches it (`neodb-scraper` for the container above, `host.docker.internal` for a server on a Docker Desktop or OrbStack host):
+Then set the URL template using the hostname as reachable from NeoDB (`neodb-scraper` for the container above, `host.docker.internal` for a server on a Docker Desktop or OrbStack host):
 
 ```
 NEODB_DOWNLOADER_CUSTOMSCRAPER_URL=http://neodb-scraper:8970/scrape?url=__URL__&selector=__SELECTOR__
