@@ -3,7 +3,7 @@
 
 ## Tips
 
- - `docker compose ps` to see if any service is down (by the way, it's normal that `migration` is in `Exit 0` state)
+ - `docker compose ps` to see if any service is down (it is normal for `migration` to exit with status `0`)
  - `docker compose run shell` to open a shell in the cluster; or `docker compose run root` for a root shell, where `apt` is available if extra packages are needed
  - see `Debug in Docker` in [development doc](development.md) for debugging tips
 
@@ -43,11 +43,11 @@ A typical NeoDB folder after starting up should look like:
 mysite
 ├── data                # neodb data folder, location can be changed via NEODB_DATA in .env
 │   ├── neodb-db        # neodb database
-│   ├── neodb-media     # uid must be 1000 (app user in docker image), chmod if not so
+│   ├── neodb-media     # uid must be 1000 (app user in docker image), chown if needed
 │   ├── redis           # neodb/takahe cache
-│   ├── takahe-cache    # uid must be 33 (www-data user in docker image), chmod if not so
+│   ├── takahe-cache    # uid must be 33 (www-data user in docker image), chown if needed
 │   ├── takahe-db       # takahe database
-│   ├── takahe-media    # uid must be 1000 (app user in docker image), chmod if not so
+│   ├── takahe-media    # uid must be 1000 (app user in docker image), chown if needed
 │   ├── typesense       # neodb search index
 │   └── www-root        # neodb web root for robots.txt, logo.png, etc.
 └── config

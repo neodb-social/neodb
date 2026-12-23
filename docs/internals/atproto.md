@@ -64,10 +64,10 @@ referenced with a `com.atproto.repo.strongRef`. Instead every record embeds a
 
 - `uri` is the item's permalink on the originating instance.
 - `category` is the broad media category (`book`, `movie`, `tv`, `music`,
-  `game`, `podcast`, `performance`, `people`) -- declared as an open set
+  `game`, `podcast`, `performance`, `people`), declared as an open set
   (`knownValues`) so future categories do not break validation.
 - `type` is the specific NeoDB item class (same vocabulary as the NeoDB API
-  schema), so entities that share a category stay distinguishable —
+  schema), so entities that share a category stay distinguishable:
   `TVShow` / `TVSeason` / `TVEpisode`, `Podcast` / `PodcastEpisode`,
   `Performance` / `PerformanceProduction`, plus `Edition`, `Movie`, `Album`,
   `Game`.
@@ -75,8 +75,8 @@ referenced with a `com.atproto.repo.strongRef`. Instead every record embeds a
 - `sources` lists the external source records (IMDB, TMDB, Douban, Goodreads,
   ...) the work was matched from, **referenced by URL, not raw id**, for
   cross-instance matching.
-- `identifiers` additionally lists **standardized identifiers** of the work --
-  only well-known identifier types (ISBN, CUBN, ASIN, GTIN, ISRC, OCLC,
+- `identifiers` additionally lists **standardized identifiers** of the work.
+  Only well-known identifier types (ISBN, CUBN, ASIN, GTIN, ISRC, OCLC,
   MusicBrainz, RSS, IMDB, Steam, Itch, WikiData, TMDB person) qualify;
   site-specific ids stay URL-only via `sources`.
 
@@ -193,8 +193,8 @@ field pointing back to the ActivityPub post URL.
 
 Records are reconciled on the same path as Bluesky crossposting, so they
 require a linked Bluesky/ATProto account and are only written for **public**
-pieces (PDS records are world-readable). When a piece's visibility leaves
-public, or the piece is deleted, its records are removed.
+pieces (PDS records are world-readable). When a piece is no longer public
+or is deleted, its records are removed.
 
 ## Lexicon publication
 

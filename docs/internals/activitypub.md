@@ -87,8 +87,8 @@ reviews):
   `Game`, `Podcast`, `PodcastEpisode`, `Performance`, `PerformanceProduction`,
   and `href` links to the item.
 
-NeoDB terms expand under `https://neodb.net/ns#`, which
-[the vocabulary page](../ns.md) documents. For example,
+NeoDB terms expand under `https://neodb.net/ns#`, as documented on
+[the vocabulary page](../ns.md). For example,
 a rating in `relatedWith` has type `https://neodb.net/ns#Rating` and
 `withRegardTo` identifies its catalog item by IRI. The enclosing post retains
 its ActivityStreams type. The inline context travels with the post and its
@@ -303,7 +303,7 @@ see them.
 ### Interoperability notes
 
 - **Follow the origin.** Dereference a list at its original `id` on the origin
-  instance. NeoDB holds only possibly-stale mirrors of remote lists and does not
+  instance. NeoDB holds only potentially stale mirrors of remote lists and does not
   re-serve them as ActivityPub.
 - **Public lists only, for now.** Cross-instance member sync is reliable only for
   public lists; followers-only members do not yet round-trip between instances.
@@ -327,7 +327,7 @@ the reviewed book:
 - `rating`, 0.5 to 5 stars in halves, becomes a Rating of stars × 2. Its
   remote id is the review id plus `#rating`.
 - `name` is the translated `Review of "<book>" (<n> stars): <headline>`.
-  The headline becomes the Review title; when it is missing BookWyrm renders
+  The headline becomes the Review title; when it is missing, BookWyrm renders
   `None`, and NeoDB then uses the name without `: None`.
 - A review marked `sensitive` adds the Rating only, because a Review has no
   content warning. The text stays on the post.

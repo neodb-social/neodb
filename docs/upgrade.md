@@ -1,9 +1,9 @@
 Upgrade
 =======
 
-Check the [release notes](https://github.com/neodb-social/neodb/releases), update `compose.yml` and `.env` as instructed.
+Check the [release notes](https://github.com/neodb-social/neodb/releases), and update `compose.yml` and `.env` as instructed.
 
-If there is `compose.override.yml`, make sure it's compatible with the updated `compose.yml`.
+If you have a `compose.override.yml`, make sure it is compatible with the updated `compose.yml`.
 
 Pull the latest container images:
 ```bash
@@ -25,16 +25,16 @@ Upgrade PostgreSQL
 
 The cluster runs two PostgreSQL servers, `neodb-db` and `takahe-db`. They use the version in `POSTGRES_VERSION` in `.env`. If `.env` does not set it, `compose.yml` uses 14. PostgreSQL 14 reached end of life on 2026-11-12. New installs from `neodb.env.example` use 18.
 
-Before you upgrade, make sure that your `compose.yml` sets `PGDATA=/var/lib/postgresql/data` for both databases, as the current one does. From 18, the official image keeps its data in a different path by default, and without this setting it does not start with the volume that `compose.yml` mounts.
+Before you upgrade, make sure that your `compose.yml` sets `PGDATA=/var/lib/postgresql/data` for both databases, as the current one does. Starting with PostgreSQL 18, the official image keeps its data in a different path by default, so without this setting it will not start with the volume that `compose.yml` mounts.
 
-A new major version cannot read the data files of an older one. If you only change `POSTGRES_VERSION`, the databases do not start. Move the data with a dump and a restore. The site is offline during these steps.
+A new major version cannot read the data files of an older one. If you only change `POSTGRES_VERSION`, the databases will not start. Migrate the data using a dump and restore. The site is offline during these steps.
 
 Set the data path from `.env` in your shell:
 ```bash
 NEODB_DATA=/var/lib/neodb
 ```
 
-Check that `$NEODB_DATA` has no `neodb-db.pg14` or `takahe-db.pg14` folder. If one exists, an earlier attempt stopped part way and that folder may hold the only copy of your data. Do not remove it: go back to the old data as described at the end of this section, then start again.
+Check that `$NEODB_DATA` has no `neodb-db.pg14` or `takahe-db.pg14` folder. If one exists, an earlier attempt stopped partway and that folder may hold the only copy of your data. Do not remove it: go back to the old data as described at the end of this section, then start again.
 
 Stop the cluster, then start only the two databases:
 ```bash

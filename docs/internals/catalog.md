@@ -88,22 +88,22 @@ Add a new site
 
  - If an official API is available for the site, it should be the preferred way to get data.
  - add a new value to `IdType` and `SiteName` in `catalog/common/models.py`
- - add a new file in `catalog/sites/`, a new class inherits `AbstractSite`, with:
+ - add a new file in `catalog/sites/` containing a class that inherits from `AbstractSite`, with:
     * `SITE_NAME`
     * `ID_TYPE`
     * `URL_PATTERNS`
     * `WIKI_PROPERTY_ID` (not used now)
-    * `DEFAULT_MODEL` (unless specified in `scrape()` return val)
+    * `DEFAULT_MODEL` (unless specified in the return value of `scrape()`)
     * a classmethod `id_to_url()`
-    * a method `scrape()` returns a `ResourceContent` object
-        * `BasicDownloader` or `ProxiedDownloader` can be used to download website content or API data. e.g. `content = BasicDownloader(url).download().html()`
+    * a `scrape()` method that returns a `ResourceContent` object
+        * `BasicDownloader` or `ProxiedDownloader` can be used to download website content or API data, e.g. `content = BasicDownloader(url).download().html()`
     * check out existing files in `catalog/sites/` for more examples
  - add an import in `catalog/sites/__init__.py`
- - add some tests to `catalog/<folder>/tests.py` according to site type
+ - add tests to `catalog/<folder>/tests.py` according to site type
     + adding `DOWNLOADER_SAVEDIR = '/tmp'` to `settings.py` will save all responses to `/tmp`
-    + run `neodb-manage cat <url>` for debugging or saving response file to `/tmp`. Detailed code of `cat` is in `catalog/management/commands/cat.py`
-    + move the captured response file to `test_data/`, except large/image files. Or, if necessary, replace it with a minimal version (e.g., a 1x1 pixel image or 1s audio clip)
-    + add `@use_local_response` decorator to test methods that should pick up these responses (if `BasicDownloader` or `ProxiedDownloader` is used)
+    + run `neodb-manage cat <url>` for debugging or saving response files to `/tmp` (see `catalog/management/commands/cat.py` for the implementation of `cat`)
+    + move the captured response file to `test_data/`, except large or image files. Or, if necessary, replace it with a minimal version (e.g., a 1x1 pixel image or 1s audio clip)
+    + add the `@use_local_response` decorator to test methods that should pick up these responses (if `BasicDownloader` or `ProxiedDownloader` is used)
  - run all the tests and make sure they pass
       - Command: `neodb-shell /neodb-venv/bin/pytest`.
     - See [this issue](https://github.com/neodb-social/neodb/issues/5) if `lxml.etree.ParserError` occurs on macOS.

@@ -33,7 +33,7 @@ Activity data may be used for:
  2. chronological view of a user's actions on an item
  3. ActivityStreams `OrderedCollection` for ActivityPub
 
-However, 2 is currently implemented separately via `ShelfLogManager` in `journal` app, because users may want to change these records manually.
+However, item 2 is currently implemented separately via `ShelfLogManager` in the `journal` app, because users may want to change these records manually.
 
 Local Timeline
 --------------
@@ -51,7 +51,7 @@ This is a list of activities that should be shown on the site, delivered as Acti
 
  - `Add` / `Remove` an *Item* to / from a *List*:
      + add / remove *Item* to / from a user *Collection*
-     + mark *Item* as wishlist / progress / complete, which are essentially add to / remove from user's predefined *Collection*
+     + mark *Item* as wishlist / progress / complete, which essentially adds to or removes from a user's predefined *Collection*
  - `Create` / `Update` / `Delete` a user *Collection*
  - `Create` / `Update` / `Delete` a *Content* with an `Object Link` to *Item*
      + `Create` / `Update` / `Delete` a *Comment* or *Review*
@@ -63,11 +63,11 @@ This is a list of activities that should be shown on the site, delivered as Acti
      + `Accept`/`Reject`
      + `Block`/`Undo` `Block`
 
-Supporting these activities above will be essential to a reasonable ActivityPub server implementation.
+Supporting the activities above is essential to a reasonable ActivityPub server implementation.
 
-There are additional activities not made into ActivityPub MVP but technically possible to support in future:
-  - `Create` / `Update` / `Delete` a *Content* in different flavors, without link to *Item*
-      * `Note` or `Article` without link to *Item*
+The following additional activities were not included in the ActivityPub MVP, but could be supported in the future:
+  - `Create` / `Update` / `Delete` a *Content* in different flavors, without a link to an *Item*
+      * `Note` or `Article` without a link to an *Item*
       * DM (`Note`)
       * `Question`
       * `Article`
@@ -83,7 +83,7 @@ There are additional activities not made into ActivityPub MVP but technically po
 ActivityPub
 -----------
 
-TBA
+See [activitypub.md](activitypub.md) for the current ActivityPub federation specification.
 
 References:
  - https://www.w3.org/TR/activitypub/
