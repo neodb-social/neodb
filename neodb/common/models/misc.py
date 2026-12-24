@@ -38,6 +38,11 @@ def int_(x, default=0):
     )
 
 
+def int_if_whole(x: float | None) -> int | float | None:
+    """1.0 -> 1, while 1.1 stays as it is."""
+    return int(x) if isinstance(x, float) and x.is_integer() else x
+
+
 def datetime_(dt) -> datetime | None:
     if not dt:
         return None

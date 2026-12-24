@@ -1,5 +1,6 @@
 {% load humanize %}
 {% load i18n %}
+{% load l10n %}
 {% load highlight %}
 <hgroup>
   {% if not hide_category %}<p class="dc-eyebrow category">{{ item.category.label }}</p>{% endif %}
@@ -18,7 +19,7 @@
     {% if item.orig_title %}
       <span>
         {{ item.orig_title }}
-        {% if item.season_number %}Season {{ item.season_number }}{% endif %}
+        {% if item.season_number %}Season {{ item.season_number|unlocalize }}{% endif %}
       </span>
     {% endif %}
     {% if item.type.value != "edition" and item.parent_item %}

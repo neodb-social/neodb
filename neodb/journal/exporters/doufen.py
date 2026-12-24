@@ -75,8 +75,15 @@ class DoufenExporter(Task):
                 movie = mark.item
                 title = movie.display_title
                 if movie.__class__ == TVEpisode:
-                    season_number = movie.season.season_number if movie.season else 0
-                    summary = f"S{season_number:02d}E{movie.episode_number:02d}"
+                    season_number = (
+                        movie.season.season_number if movie.season else 0
+                    ) or 0
+                    season = (
+                        f"{season_number:02d}"
+                        if isinstance(season_number, int)
+                        else str(season_number)
+                    )
+                    summary = f"S{season}E{movie.episode_number:02d}"
                 else:
                     summary = (
                         str(movie.year or "")  # pyrefly: ignore[missing-attribute]

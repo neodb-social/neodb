@@ -27,8 +27,10 @@ For now, we follow Douban convention, but keep an eye on it in case it breaks it
 
 import logging
 from functools import cached_property
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
+from django import forms
+from django.core.validators import MinValueValidator
 from django.db import models
 from django.utils.translation import gettext_lazy as _
 from ninja import Field, Schema
@@ -39,7 +41,7 @@ from common.models import (
     year_of_partial_date,
 )
 from common.models.lang import RE_LOCALIZED_SEASON_NUMBERS, localize_number
-from common.models.misc import uniq
+from common.models.misc import int_if_whole, uniq
 
 from .common import (
     LIST_OF_STR_SCHEMA,
@@ -64,6 +66,41 @@ from .people import PeopleRole
 from .utils import normalize_legacy_video_metadata
 
 logger = logging.getLogger(__name__)
+
+
+class SeasonNumberFormField(forms.FloatField):
+    def to_python(self, value: Any) -> int | float | None:
+        return int_if_whole(super().to_python(value))
+
+
+class SeasonNumberField(models.FloatField):
+    """Season number, fractional for a part or a special: 1.1 is part 1 of
+    season 1, 0.3 is special 3. A whole number reads back as int."""
+
+    def from_db_value(self, value: float | None, *args: object) -> int | float | None:
+        return int_if_whole(value)
+
+    def to_python(self, value: Any) -> int | float | None:
+        return int_if_whole(super().to_python(value))
+
+    def pre_save(self, model_instance: models.Model, add: bool) -> int | float | None:
+        value = int_if_whole(super().pre_save(model_instance, add))
+        setattr(model_instance, self.attname, value)
+        return value
+
+    def formfield(self, **kwargs: Any) -> Any:
+        kwargs.setdefault("form_class", SeasonNumberFormField)
+        kwargs.setdefault("min_value", 0)
+        return super().formfield(**kwargs)
+
+
+class EpisodeSeasonNumberField(jsondata.FloatField):
+    def to_json(self, value: float | None) -> int | float | None:
+        return int_if_whole(value)
+
+    def formfield(self, **kwargs: Any) -> Any:
+        kwargs.setdefault("form_class", SeasonNumberFormField)
+        return super().formfield(**kwargs)
 
 
 class _TVCreditResolverMixin(Schema):
@@ -121,7 +158,7 @@ class TVShowSchema(TVShowInSchema, BaseSchema):
 
 
 class TVSeasonInSchema(VideoFieldsResolverMixin, _TVCreditResolverMixin, ItemInSchema):
-    season_number: int | None = None
+    season_number: int | float | None = None
     orig_title: str | None = None
     director: list[str]
     playwright: list[str]
@@ -411,12 +448,22 @@ class TVSeason(Item):
     show = models.ForeignKey(
         TVShow, null=True, on_delete=models.SET_NULL, related_name="seasons"
     )
-    season_number = models.PositiveIntegerField(
-        verbose_name=_("season number"), null=True
+    season_number = SeasonNumberField(
+        verbose_name=_("season number"), null=True, validators=[MinValueValidator(0)]
     )
     episode_count = models.PositiveIntegerField(
         verbose_name=_("number of episodes"), null=True
     )
+
+    class Meta:
+        constraints = [
+            # the range of the former PositiveIntegerField; the upper bound
+            # also refuses NaN and Infinity, which sort above every number
+            models.CheckConstraint(
+                condition=models.Q(season_number__gte=0, season_number__lte=2147483647),
+                name="catalog_tvseason_season_number_range",
+            ),
+        ]
 
     METADATA_COPY_LIST = [
         "localized_title",
@@ -513,6 +560,12 @@ class TVSeason(Item):
             IdType.Bangumi,
         ]
         return [(i.value, i.label) for i in id_types]
+
+    @property
+    def has_whole_season_number(self) -> bool:
+        """False for a part or a special such as 1.1, which IMDb does not have."""
+        n = self.season_number
+        return n is not None and float(n).is_integer()
 
     @cached_property
     def display_title(self):
@@ -677,7 +730,7 @@ class TVEpisode(Item):
     season = models.ForeignKey(
         TVSeason, null=True, on_delete=models.SET_NULL, related_name="episodes"
     )
-    season_number = jsondata.IntegerField(null=True)
+    season_number = EpisodeSeasonNumberField(null=True)
     episode_number = models.PositiveIntegerField(null=True)
     imdb = PrimaryLookupIdDescriptor(IdType.IMDB)
     METADATA_COPY_LIST = ["title", "brief", "season_number", "episode_number"]
