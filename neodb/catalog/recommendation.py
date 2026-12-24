@@ -500,7 +500,7 @@ _GROUP_CHUNK = 5000
 class RecoGroups(NamedTuple):
     keys: dict[int, GroupKey]
     # season number of each TVSeason with a key
-    seasons: dict[int, int]
+    seasons: dict[int, float]
 
 
 NO_GROUPS = RecoGroups({}, {})
@@ -523,7 +523,7 @@ def reco_groups(
         return [i for i in item_ids if cats.get(i, category) == category]
 
     keys: dict[int, GroupKey] = {}
-    seasons: dict[int, int] = {}
+    seasons: dict[int, float] = {}
     through = Work.editions.through
     ids = of(str(Edition.category))
     for start in range(0, len(ids), _GROUP_CHUNK):

@@ -207,7 +207,11 @@ class IMDB(AbstractSite):
 
     @staticmethod
     def fetch_episodes_for_season(season):
-        if not season.season_number or not season.imdb:
+        if (
+            not season.season_number
+            or not season.has_whole_season_number
+            or not season.imdb
+        ):
             _logger.warning(f"season {season} is missing season number or imdb id")
             return
         episodes = IMDB.get_episode_list(season.imdb, season.season_number)

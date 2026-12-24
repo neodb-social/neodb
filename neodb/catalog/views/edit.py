@@ -558,7 +558,11 @@ def fetch_tvepisodes(request, item_path, item_uuid):
     item = get_object_or_404(TVSeason, uid=get_uuid_or_404(item_uuid))
     if not item.is_editable_by(request.user):
         raise PermissionDenied(_("Editing this item is restricted."))
-    if item.class_name != "tvseason" or not item.imdb or item.season_number is None:
+    if (
+        item.class_name != "tvseason"
+        or not item.imdb
+        or not item.has_whole_season_number
+    ):
         raise BadRequest(_("TV season with IMDB id and season number required."))
     if not cache.add(f"_fetch_tvepisodes_lock:{item.pk}", 1, timeout=300):
         messages.add_message(

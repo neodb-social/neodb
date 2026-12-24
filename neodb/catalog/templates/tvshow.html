@@ -27,7 +27,7 @@
         {% trans "All seasons" %}:
         {% for s in seasons %}
           <span class="season-number">
-            <a href="{{ s.url }}">{{ s.season_number|default:"#" }}</a>
+            <a href="{{ s.url }}">{{ s.season_number|default:"#"|unlocalize }}</a>
           </span>
         {% endfor %}
       </div>

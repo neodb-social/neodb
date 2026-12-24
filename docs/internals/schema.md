@@ -129,7 +129,7 @@ Each type below includes the common fields unless stated otherwise.
 | Field | Type |
 | --- | --- |
 | Movie fields above | including compatibility aliases |
-| `season_number` | integer? |
+| `season_number` | number? |
 | `episode_count` | integer? |
 | `episode_uuids` | string[] |
 

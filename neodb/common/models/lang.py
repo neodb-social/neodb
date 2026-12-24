@@ -263,11 +263,11 @@ RE_LOCALIZED_SEASON_NUMBERS = re.compile(
 )
 
 
-def localize_number(i: int) -> str:
+def localize_number(i: int | float) -> str:
     lang = get_language().lower()
     if lang == "zh" or lang.startswith("zh-"):
         # TODO this works but can be much better
-        if i < 0 or i > 99:
+        if not isinstance(i, int) or i < 0 or i > 99:
             return str(i)
         s = "零一二三四五六七八九"
         r = i % 10

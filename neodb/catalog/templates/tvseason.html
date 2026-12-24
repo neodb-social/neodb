@@ -16,7 +16,7 @@
         {% trans "All seasons" %}:
         {% for s in seasons %}
           <span class="season-number">
-            <a {% if s == item %}class="current" {% else %} href="{{ s.url }}" {% endif %}>{{ s.season_number|default:"#" }}</a>
+            <a {% if s == item %}class="current" {% else %} href="{{ s.url }}" {% endif %}>{{ s.season_number|default:"#"|unlocalize }}</a>
           </span>
         {% endfor %}
       </div>
@@ -35,7 +35,7 @@
   <div>{% include "_language_list.html" with list=item.language max=5 %}</div>
   <div>
     {% if item.season_number %}
-      {% trans "season number" %}: {{ item.season_number }}
+      {% trans "season number" %}: {{ item.season_number|unlocalize }}
     {% endif %}
   </div>
   <div>

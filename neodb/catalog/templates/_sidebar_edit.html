@@ -162,7 +162,7 @@
     {% if item.class_name == "tvseason" %}
       <details>
         <summary>{% trans "Fetch all episodes" %}</summary>
-        {% if item.imdb and item.season_number is not None %}
+        {% if item.imdb and item.has_whole_season_number %}
           <form method="post"
                 action="{% url 'catalog:fetch_tvepisodes' item.url_path item.uuid %}">
             {% csrf_token %}
