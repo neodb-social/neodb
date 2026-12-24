@@ -455,6 +455,16 @@ class TVSeason(Item):
         verbose_name=_("number of episodes"), null=True
     )
 
+    class Meta:
+        constraints = [
+            # the range of the former PositiveIntegerField; the upper bound
+            # also refuses NaN and Infinity, which sort above every number
+            models.CheckConstraint(
+                condition=models.Q(season_number__gte=0, season_number__lte=2147483647),
+                name="catalog_tvseason_season_number_range",
+            ),
+        ]
+
     METADATA_COPY_LIST = [
         "localized_title",
         "season_number",

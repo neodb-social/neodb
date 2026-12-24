@@ -3,6 +3,7 @@ from unittest import mock
 
 import pytest
 from django.core.exceptions import ValidationError
+from django.db import IntegrityError, transaction
 from django.test import Client
 from django.utils import translation
 from lxml import html
@@ -66,6 +67,12 @@ class TestSeasonNumber:
         assert _season(1).has_whole_season_number
         assert _season(0).has_whole_season_number
         assert not _season(None).has_whole_season_number
+
+    @pytest.mark.parametrize("number", [-1, -0.5, float("nan"), float("inf")])
+    def test_database_refuses_a_bad_number(self, number: float) -> None:
+        # a peer payload or a backup reaches save() without form validation
+        with pytest.raises(IntegrityError), transaction.atomic():
+            _season(number)
 
     def test_seasons_sort_by_number(self) -> None:
         show = TVShow.objects.create(title="Show")
