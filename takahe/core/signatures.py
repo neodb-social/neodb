@@ -310,12 +310,22 @@ class HttpSignature:
         """
         if "://" not in uri:
             raise ValueError("URI does not contain a scheme")
+        # A URI with no usable host ("https:///u/admin", "https://[bad/") can
+        # never be reached. httpx rejects its None Host header with a
+        # TypeError, and urlparse raises ValueError, both outside the
+        # httpx.RequestError tree every caller guards on.
+        try:
+            uri_parts = urlparse(uri)
+            host = uri_parts.hostname
+        except ValueError:
+            host = None
+        if not host:
+            raise httpx.ConnectError(f"No valid host in {uri}")
         # Create the core header field set
-        uri_parts = urlparse(uri)
         date_string = http_date()
         headers = {
             "(request-target)": f"{method} {uri_parts.path}",
-            "Host": uri_parts.hostname,
+            "Host": host,
             "Date": date_string,
         }
         # If we have a body, add a digest and content type

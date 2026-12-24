@@ -423,3 +423,24 @@ def test_signed_request_invalid_idna_host(keypair, monkeypatch, _enable_federati
         )
     assert isinstance(exc_info.value, httpx.ConnectError)
     assert "Invalid IDNA host" in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    "uri",
+    ["https:///u/admin", "https://:443/u/admin", "https://[bad/u/admin"],
+)
+@pytest.mark.parametrize("method", ["get", "post"])
+def test_signed_request_uri_without_host(keypair, _enable_federation, uri, method):
+    """
+    A URI with no host must fail inside the httpx.RequestError tree too.
+    httpx raises TypeError for the None Host header and urlparse raises
+    ValueError for a bad bracket; either one reaches Stator and is retried.
+    """
+    with pytest.raises(httpx.ConnectError, match="No valid host"):
+        HttpSignature.signed_request(
+            uri=uri,
+            body=None if method == "get" else {"type": "Follow"},
+            private_key=keypair["private_key"],
+            key_id=keypair["public_key_id"],
+            method=method,
+        )
