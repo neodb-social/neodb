@@ -229,7 +229,7 @@ class TestBookWyrmReview:
         owner = Takahe.get_or_create_remote_apidentity(self.identity)
         assert link_bookwyrm_review(owner, post, obj) == "invalid"
 
-    def test_backfill_keeps_newest_review(self):
+    def test_backfill_keeps_every_review_and_newest_rating(self):
         older = _review(1, name='Review of "X" (2 stars): Old take', rating=2)
         newer = _review(2, name='Review of "X" (5 stars): New take', rating=5)
         p1 = self._post(older)
@@ -243,8 +243,9 @@ class TestBookWyrmReview:
         call_command(
             "journal", "bookwyrm-reviews", "--fix", "--delay", "0", stdout=StringIO()
         )
-        review = Review.objects.get(item=self._item())
-        assert review.title == "New take"
+        # a book may be reviewed several times; the rating is still one
+        reviews = Review.objects.filter(item=self._item())
+        assert {r.title for r in reviews} == {"Old take", "New take"}
         assert Rating.objects.get(item=self._item()).grade == 10
 
     def test_delete_removes_review_and_rating(self):

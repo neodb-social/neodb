@@ -2,6 +2,7 @@ import pytest
 
 from catalog.models import Edition
 from journal.models import Mark, Note, Review, ShelfMember, ShelfType
+from journal.models.utils import cleanup_deleted_post
 from journal.search import JournalIndex, JournalQueryParser
 from takahe.models import Domain, Post
 from takahe.models import Identity as TakaheIdentity
@@ -177,8 +178,8 @@ class TestRemotePieceIndex:
         assert posts[0].pk == post.pk
 
     def test_remote_review_replacement_post(self):
-        # remote user deleted and recreated their review post; the newer
-        # object arrives linked to a different post
+        # remote user deleted their review and wrote another one; the two
+        # are separate reviews, and the delete removes the first
         obj = {
             "id": "https://remote.example/review/1",
             "type": "Review",
@@ -191,6 +192,7 @@ class TestRemotePieceIndex:
         Review.update_by_ap_object(self.owner, self.book, obj, post1)
         post1.state = "deleted"
         post1.save()
+        cleanup_deleted_post(post1.pk)
         obj2 = {
             **obj,
             "id": "https://remote.example/review/2",
@@ -246,13 +248,12 @@ class TestRemotePieceIndex:
         post1.delete()
         obj2 = {
             **obj,
-            "id": "https://remote.example/review/2",
             "content": "updated body",
             "updated": "2026-01-02T00:00:00+00:00",
         }
-        post2 = _make_remote_post(self.owner.pk, obj2["id"], obj2)
+        post2 = _make_remote_post(self.owner.pk, obj["id"] + "/v2", obj2)
         Review.update_by_ap_object(self.owner, self.book, obj2, post2)
-        post3 = _make_remote_post(self.owner.pk, obj["id"], obj)
+        post3 = _make_remote_post(self.owner.pk, obj["id"] + "/v3", obj)
         piece = Review.update_by_ap_object(self.owner, self.book, obj, post3)
         assert piece is not None
         assert piece.latest_post_id == post2.pk

@@ -15,6 +15,14 @@
     margin-bottom: var(--pico-spacing);
   }
 
+  .comment-earlier {
+    margin-bottom: calc(var(--pico-spacing) / 2);
+
+    p {
+      margin: calc(var(--pico-spacing) / 2) 0 0;
+    }
+  }
+
   .mark-boost-choice {
     display: flex;
     flex-wrap: wrap;

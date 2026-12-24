@@ -395,16 +395,42 @@ def _post_fetched(pk, local, post_data, create: bool | None = None):
         logger.warning(f"Post {post} has no local item matched or created")
         return
     remote_marks = []
+    in_mark = not local and _carries_current_mark(owner, item, pieces)
     for p in pieces:
         cls = _supported_ap_journal_types.get(p["type"])
         if not cls:
             logger.warning(f"Unknown link type {p['type']}")
             continue
-        pc = cls.update_by_ap_object(owner, item, p, post)
+        if cls is Comment:
+            pc = Comment.update_by_ap_object(owner, item, p, post, in_mark=in_mark)
+        else:
+            pc = cls.update_by_ap_object(owner, item, p, post)
         if pc and cls in [ShelfMember] and not local:
             remote_marks.append(pc)
+    if in_mark and not any(p["type"] == "Comment" for p in pieces):
+        # a new entry with no comment: the comment of the earlier entry is
+        # no longer the mark's. An edit of the entry that holds the comment
+        # leaves it alone.
+        for c in Comment.objects.filter(owner=owner, item=item, standalone=False):
+            if post.pk not in c.all_post_ids:
+                c.detach_from_mark()
     for mark in remote_marks:
         mark.update_index()
+
+
+def _carries_current_mark(owner: Any, item: Item, pieces: list[dict[str, Any]]) -> bool:
+    """Whether a remote post holds the mark as it is now, which makes its
+    comment the mark's. A comment sent with no Status is standalone, and so
+    is the comment of an earlier entry, whose post may arrive late or be
+    fetched later: its Status is older than the stored one."""
+    status = next((p for p in pieces if p["type"] == "Status"), None)
+    if not status:
+        return False
+    current = ShelfMember.objects.filter(owner=owner, item=item).first()
+    updated = status.get("updated") or status.get("published")
+    if not current or not updated:
+        return True
+    return current.edited_time <= datetime.fromisoformat(updated)
 
 
 def post_deleted(pk, local, post_data):

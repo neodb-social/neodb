@@ -9,6 +9,8 @@ from ninja.pagination import paginate
 
 from catalog.models import AvailableItemCategory, ItemSchema
 from common.api import (
+    NOT_FOUND,
+    OK,
     OptionalOAuthAccessTokenAuth,
     PageNumberPagination,
     RedirectedResult,
@@ -99,6 +101,7 @@ def list_reviews(request, category: AvailableItemCategory | None = None):
 
 @api.get(
     "/me/review/item/{item_uuid}",
+    deprecated=True,
     response={
         200: ReviewSchema,
         302: RedirectedResult,
@@ -110,7 +113,10 @@ def list_reviews(request, category: AvailableItemCategory | None = None):
 )
 def get_review_by_item(request, item_uuid: str, response: HttpResponse):
     """
-    Get review on current user's shelf by item uuid
+    Get current user's newest review of an item
+
+    An item can have several reviews by one user; this returns the newest.
+    Use `GET /me/review/item/{item_uuid}/` to list them all.
 
     If the item was merged into another one, HTTP 302 is returned.
     """
@@ -119,7 +125,7 @@ def get_review_by_item(request, item_uuid: str, response: HttpResponse):
     )
     if not item:
         return redirect
-    review = Review.objects.filter(owner=request.user.identity, item=item).first()
+    review = Review.newest_for_item(item, request.user.identity)
     if not review:
         return Status(404, {"message": "Review not found"})
     return review
@@ -127,6 +133,7 @@ def get_review_by_item(request, item_uuid: str, response: HttpResponse):
 
 @api.post(
     "/me/review/item/{item_uuid}",
+    deprecated=True,
     response={
         200: Result,
         307: RedirectedResult,
@@ -144,7 +151,9 @@ def review_item(
 
     `title`, `content` (markdown formatted) and `visibility` are required;
     `created_time` is optional, default to now.
-    if the item is already reviewed, this will update the review.
+    if the item is already reviewed, this will update the newest review.
+    Use `POST /me/review/item/{item_uuid}/` to add one more review, and
+    `PUT /me/review/{review_uuid}` to update a specific one.
 
     `body` is accepted as a deprecated alias of `content`.
 
@@ -174,6 +183,7 @@ def review_item(
 
 @api.delete(
     "/me/review/item/{item_uuid}",
+    deprecated=True,
     response={
         200: Result,
         307: RedirectedResult,
@@ -185,7 +195,9 @@ def review_item(
 )
 def delete_review(request, item_uuid: str, response: HttpResponse):
     """
-    Remove a review about an item for current user.
+    Remove current user's newest review of an item.
+
+    Use `DELETE /me/review/{review_uuid}` to remove a specific one.
 
     If the item was merged into another one, HTTP 307 is returned; repeat the
     request against the returned url.
@@ -197,6 +209,118 @@ def delete_review(request, item_uuid: str, response: HttpResponse):
         return redirect
     Review.update_item_review(item, request.user.identity, None, None)
     return Status(200, {"message": "OK"})
+
+
+def _save_review(
+    request, r_in: ReviewInSchema, item, review: Review | None
+) -> Review | None:
+    created_time = r_in.created_time
+    if created_time and created_time >= timezone.now():
+        created_time = None
+    saved = Review.update_item_review(
+        item,
+        request.user.identity,
+        r_in.title,
+        r_in.content,
+        r_in.visibility,
+        created_time=created_time,
+        share_to_mastodon=r_in.post_to_fediverse,
+        application_id=getattr(request, "application_id", None),
+        review=review,
+        create=review is None,
+    )
+    record_activity("review", "api")
+    return saved
+
+
+@api.get(
+    "/me/review/item/{item_uuid}/",
+    response={
+        200: list[ReviewSchema],
+        302: RedirectedResult,
+        401: Result,
+        403: Result,
+        404: Result,
+    },
+    tags=["review"],
+)
+@paginate(ReviewPageNumberPagination)
+def list_reviews_for_item(request, item_uuid: str, response: HttpResponse):
+    """
+    List current user's reviews of an item, newest first
+
+    If the item was merged into another one, HTTP 302 is returned.
+    """
+    item, redirect = resolve_item_for_read(
+        item_uuid, "/api/me/review/item/{uuid}/", response
+    )
+    if not item:
+        return redirect
+    return (
+        Review.objects.filter(owner=request.user.identity, item=item)
+        .order_by("-created_time", "-pk")
+        .select_related("owner")
+        .prefetch_related("item")
+    )
+
+
+@api.post(
+    "/me/review/item/{item_uuid}/",
+    response={
+        200: ReviewSchema,
+        307: RedirectedResult,
+        401: Result,
+        403: Result,
+        404: Result,
+    },
+    tags=["review"],
+)
+def add_review_for_item(
+    request, item_uuid: str, r_in: ReviewInSchema, response: HttpResponse
+):
+    """
+    Add a review of an item, whether or not it is already reviewed
+
+    If the item was merged into another one, HTTP 307 is returned; repeat the
+    request against the returned url.
+    """
+    item, redirect = resolve_item_for_write(
+        item_uuid, "/api/me/review/item/{uuid}/", response
+    )
+    if not item:
+        return redirect
+    return _save_review(request, r_in, item, None)
+
+
+@api.put(
+    "/me/review/{review_uuid}",
+    response={200: ReviewSchema, 401: Result, 403: Result, 404: Result},
+    tags=["review"],
+)
+def update_review(request, review_uuid: str, r_in: ReviewInSchema):
+    """
+    Update a review.
+    """
+    review = Review.get_by_url_and_owner(review_uuid, request.user.identity.pk)
+    if not review:
+        return NOT_FOUND
+    return _save_review(request, r_in, review.item, review)
+
+
+@api.delete(
+    "/me/review/{review_uuid}",
+    response={200: Result, 401: Result, 403: Result, 404: Result},
+    tags=["review"],
+)
+def delete_review_by_uuid(request, review_uuid: str):
+    """
+    Delete a review.
+    """
+    review = Review.get_by_url_and_owner(review_uuid, request.user.identity.pk)
+    if not review:
+        return NOT_FOUND
+    review.delete()
+    return OK
 
 
 @api.get(

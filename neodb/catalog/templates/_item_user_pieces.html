@@ -35,15 +35,47 @@
     </span>
     <p>{{ mark.comment.html|safe }}</p>
   {% endif %}
+  {% for comment in mark.other_comments %}
+    <span class="action">
+      <span>
+        <a href="#"
+           hx-get="{% url 'journal:comment' comment.item.uuid comment.uuid %}"
+           hx-target="body"
+           hx-swap="beforeend"
+           title="{% trans 'Edit' %}"><i class="fa-regular fa-pen-to-square"></i></a>
+      </span>
+      {% if comment.latest_post %}
+        {% include "action_like_post.html" with post=comment.latest_post %}
+        {% include "action_boost_post.html" with post=comment.latest_post %}
+        {% include "action_open_post.html" with post=comment.latest_post %}
+      {% endif %}
+    </span>
+    <p>
+      <small class="timestamp">{{ comment.created_time|date }} {{ comment.action_label }}</small>
+      <br>
+      {{ comment.html|safe }}
+    </p>
+  {% endfor %}
+  {% if mark.comment or mark.other_comments %}
+    <p>
+      <small>
+        <a href="#"
+           hx-get="{% url 'journal:comment' item.uuid %}"
+           hx-target="body"
+           hx-swap="beforeend"><i class="fa-regular fa-square-plus"></i> {% trans "Add another comment" %}</a>
+      </small>
+    </p>
+  {% endif %}
   <script>window.cil=[];</script>
   {% for comment in child_item_comments %}
     <script>window.cil.push('{{ comment.item.uuid }}');</script>
     <span class="action">
       <span>
         <a href="#"
-           hx-get="{% url 'journal:comment' comment.item.uuid %}"
+           hx-get="{% url 'journal:comment' comment.item.uuid comment.uuid %}"
            hx-target="body"
-           hx-swap="beforeend"><i class="fa-regular fa-pen-to-square"></i></a>
+           hx-swap="beforeend"
+           title="{% trans 'Edit' %}"><i class="fa-regular fa-pen-to-square"></i></a>
       </span>
       {% if comment.latest_post %}
         {% include "action_like_post.html" with post=comment.latest_post %}
@@ -135,23 +167,23 @@
 </section>
 <section>
   <h5>
-    {% trans "My review" %}
-    {% if not review %}
-      <small>
-        <span class="action inline">
-          <a href="{% url 'journal:review_create' item.uuid %}"
-             class="item-mark-icon">
-            <i class="fa-regular fa-square-plus"></i>
-          </a>
-        </span>
-      </small>
-    {% endif %}
+    {% trans "My reviews" %}
+    <small>
+      <span class="action inline">
+        <a href="{% url 'journal:review_create' item.uuid %}"
+           class="item-mark-icon"
+           title="{% trans 'Write a review' %}">
+          <i class="fa-regular fa-square-plus"></i>
+        </a>
+      </span>
+    </small>
   </h5>
-  {% if review %}
+  {% for review in reviews %}
     <span class="action">
       <span>
         <a href="{% url 'journal:review_edit' item.uuid review.uuid %}"
-           class="item-mark-icon">
+           class="item-mark-icon"
+           title="{% trans 'Edit' %}">
           <i class="fa-regular fa-pen-to-square"></i>
         </a>
       </span>
@@ -163,9 +195,9 @@
     </span>
     <p>
       <a href="{% url 'journal:review_retrieve' review.uuid %}">{{ review.title }}</a>
+      {% if reviews|length > 1 %}<small class="timestamp">{{ review.created_time|date }}</small>{% endif %}
     </p>
-  {% else %}
-  {% endif %}
+  {% endfor %}
 </section>
 <section>
   <h5>

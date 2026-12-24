@@ -379,10 +379,17 @@ class HardcoverImporter(Task):
         if is_downgrade:
             self.progress(processed=1, skipped=1)
             return
+        review_title = _("a review of {item_title}").format(
+            item_title=item.display_title or (row.get("Title") or "").strip()
+        )
+        existing_review = (
+            Review.find_imported(item, owner, review_title, long_review)
+            if long_review
+            else None
+        )
         # a fresh export may only change privacy or rating, and a book made
         # private on Hardcover must not stay public here
         if mark.shelf_type == shelf_type and mark.visibility == visibility:
-            existing_review = Review.objects.filter(owner=owner, item=item).first()
             review_body = existing_review.body if existing_review else None
             if (
                 comment == mark.comment_text
@@ -401,14 +408,15 @@ class HardcoverImporter(Task):
             created_time=dt,
         )
         if long_review:
-            item_title = item.display_title or (row.get("Title") or "").strip()
             Review.update_item_review(
                 item,
                 owner,
-                _("a review of {item_title}").format(item_title=item_title),
+                review_title,
                 long_review,
                 visibility,
                 dt,
+                review=existing_review,
+                create=existing_review is None,
             )
         self.progress(processed=1, imported=1)
 

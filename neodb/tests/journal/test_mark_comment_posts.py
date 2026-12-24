@@ -12,7 +12,8 @@ def test_clearing_the_comment_keeps_the_mark_posts() -> None:
     user = User.register(email="marker@example.com", username="marker")
     book = Edition.objects.create(title="Commented Book")
     mark = Mark(user.identity, book)
-    mark.update(ShelfType.WISHLIST, "want it", None, [], 0)
+    # the same words on both entries, so one comment is on both posts
+    mark.update(ShelfType.WISHLIST, "loved it", None, [], 0)
     mark.update(ShelfType.COMPLETE, "loved it", 8, [], 0)
     mark = Mark(user.identity, book)
     comment = Comment.objects.get(owner=user.identity, item=book)

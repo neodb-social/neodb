@@ -44,6 +44,15 @@
         <div class="article-editor-layout">
           <div class="article-writing-canvas">
             {% include "_review_subject.html" %}
+            {% if other_reviews %}
+              <p class="article-editor-help">
+                {% trans "You already reviewed this item. This will be a new review. To change an earlier one, open it:" %}
+                {% for r in other_reviews %}
+                  <a href="{% url 'journal:review_edit' item.uuid r.uuid %}">{{ r.title }}</a>
+                  {% if not forloop.last %}·{% endif %}
+                {% endfor %}
+              </p>
+            {% endif %}
             <label class="article-sr-only" for="{{ form.title.id_for_label }}">{{ form.title.label }}</label>
             {{ form.title }}{{ form.title.errors }}
             <label class="article-sr-only" for="{{ form.body.id_for_label }}">{{ form.body.label }}</label>

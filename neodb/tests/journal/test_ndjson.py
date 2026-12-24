@@ -319,7 +319,8 @@ class TestNdjsonExportImport:
         export_path = exporter.local_path()
         logger.debug(f"exported to {export_path}")
         assert os.path.exists(export_path)
-        assert exporter.metadata["total"] == 61
+        # 61 pieces, and the comments of the two earlier entries of book2
+        assert exporter.metadata["total"] == 63
 
         # Validate the NDJSON export file structure
         with TemporaryDirectory() as extract_dir:
@@ -386,7 +387,7 @@ class TestNdjsonExportImport:
             user=self.user2, file=export_path, visibility=2
         )
         importer.run()
-        assert "61 items imported, 0 skipped, 0 failed." in importer.message
+        assert "63 items imported, 0 skipped, 0 failed." in importer.message
 
         # Verify imported data
         identity2 = self.user2.identity
@@ -409,6 +410,14 @@ class TestNdjsonExportImport:
         assert mark_book2_imported.rating_grade is None
         assert set(mark_book2_imported.tags) == set(["sci-fi", "desert"])
         assert mark_book2_imported.visibility == 0
+        # the comments of the earlier entries come back as their own pieces
+        assert (
+            Comment.objects.filter(
+                owner=self.user2.identity, item=self.book2, standalone=True
+            ).count()
+            == 2
+        )
+        assert len(mark_book2_imported.other_comments) == 2
 
         mark_movie1_imported = Mark(self.user2.identity, self.movie1)
         assert mark_movie1_imported.shelf_type == ShelfType.COMPLETE

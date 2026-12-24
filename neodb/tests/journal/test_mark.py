@@ -1686,9 +1686,14 @@ def test_comment_editor_preselects_existing_visibility(client):
     url = reverse("journal:comment", args=[ep.uuid])
 
     assert client.post(url, {"text": "hello", "visibility": "1"}).status_code == 302
-    response = client.get(url)
+    comment = Comment.objects.get(owner=user.identity, item=ep)
+    response = client.get(reverse("journal:comment", args=[ep.uuid, comment.uuid]))
     assert response.context["form"]["visibility"].value() == 1
     assert "hello" in response.content.decode()
+    # a new comment starts empty and public, and lists the earlier one
+    response = client.get(url)
+    assert response.context["form"]["visibility"].value() == 0
+    assert response.context["earlier_comments"] == [comment]
 
 
 @pytest.mark.django_db(databases="__all__")
@@ -1705,6 +1710,8 @@ def test_comment_post_round_trip(client):
     assert comment.text == "first take"
     assert comment.visibility == 0
 
+    # an edit names the comment; the item url alone adds another one
+    url = reverse("journal:comment", args=[ep.uuid, comment.uuid])
     assert (
         client.post(url, {"text": "second take", "visibility": "1"}).status_code == 302
     )

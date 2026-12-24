@@ -76,7 +76,10 @@ def test_mark_goes_private_with_its_siblings_and_earlier_posts(user, book):
         assert post.state == "made_private"
     member.refresh_from_db()
     assert member.visibility == 2
-    assert Comment.objects.get(owner=user.identity, item=book).visibility == 2
+    # the comment of the mark, and the one of its earlier entry
+    comments = Comment.objects.filter(owner=user.identity, item=book)
+    assert sorted(c.text for c in comments) == ["loved it", "want it"]
+    assert all(c.visibility == 2 for c in comments)
     assert Rating.objects.get(owner=user.identity, item=book).visibility == 2
     assert member.make_private() == (False, [])
 

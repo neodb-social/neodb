@@ -1403,8 +1403,12 @@ msgstr "添加笔记"
 msgid "Edit"
 msgstr "编辑"
 
-#: catalog/templates/_item_user_pieces.html:136
+#: journal/wrapped/text.py:492
 msgid "My review"
+msgstr "我的评论"
+
+#: catalog/templates/_item_user_pieces.html:136
+msgid "My reviews"
 msgstr "我的评论"
 
 #: catalog/templates/_item_user_pieces.html:170
@@ -12609,3 +12613,35 @@ msgstr "将过去的帖文设为私密"
 #: users/templates/users/data.html:98
 msgid "Posts are deleted from other servers and removed from the timelines of your followers; you can still see them. Marks, reviews, collections and notes become private too, unless they have a newer post. Copies posted to your linked accounts are not deleted. You cannot undo this: if you make something public again, it is published as a new post."
 msgstr "帖文将从其他服务器删除，并从你的关注者的时间线中移除，你自己仍可看到。标记、评论、收藏单和笔记也会设为私密，除非它们有更新的帖文。发布到关联账号的副本不会被删除。此操作不可撤销：如果再次设为公开，将作为新帖文发布。"
+
+#: journal/templates/review_edit.html:48
+msgid "You already reviewed this item. This will be a new review. To change an earlier one, open it:"
+msgstr "你已经评论过这个条目。这将是一篇新的评论。要修改之前的评论，请打开："
+
+#: journal/templates/comment.html
+msgid "Your earlier comments"
+msgstr "你之前的短评"
+
+#: journal/templates/comment.html
+msgid "A comment with no text will be deleted, sure to continue?"
+msgstr "没有内容的短评将被删除，确定继续吗？"
+
+#: journal/templates/comment.html
+msgid "This adds one more comment, with its own post. Earlier comments stay as they are."
+msgstr "这将新增一条短评，并单独发布一条帖文。之前的短评保持不变。"
+
+#: journal/templates/comment.html
+msgid "This adds a comment with its own post. The comment of your mark does not change."
+msgstr "这将新增一条短评，并单独发布一条帖文。标记中的短评不会改变。"
+
+#: journal/templates/comment.html
+msgid "Are you sure to delete this comment and its post?"
+msgstr "确定删除这条短评及其帖文吗？"
+
+#: journal/templates/mark.html
+msgid "If you change the comment, it is saved as a new comment. The current one stays with its entry."
+msgstr "如果修改短评，将保存为一条新的短评。当前的短评会保留在原来的记录中。"
+
+#: catalog/templates/_item_user_pieces.html
+msgid "Add another comment"
+msgstr "再写一条短评"

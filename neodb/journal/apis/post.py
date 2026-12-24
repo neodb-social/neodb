@@ -157,10 +157,11 @@ PostTypes = {"mark", "comment", "review", "collection", "note"}
 def _item_pieces(item: Item, types: set[str], user: User) -> QuerySet:
     """(pk, created_time) of the item's pieces of the given types visible to user.
 
-    Mirrors the journal index docs: a comment with a sibling mark shares the
-    mark's post and lives in the mark's doc, so it is reached through the
-    mark and never on its own; that keeps one row per post. A post orphaned
-    by a shelf change has no piece, so it never shows here.
+    Mirrors the journal index docs: the mark's comment shares the mark's
+    post and lives in the mark's doc, so it is reached through the mark and
+    never on its own; that keeps one row per post. A standalone comment has
+    its own post. A post orphaned by a shelf change has no piece, so it
+    never shows here.
     """
     visible = q_piece_visible_to_user(user)
     has_post = Exists(PiecePost.objects.filter(piece_id=OuterRef("pk")))
@@ -180,11 +181,20 @@ def _item_pieces(item: Item, types: set[str], user: User) -> QuerySet:
         qs.append(pieces(ShelfMember, on_item))
     elif "comment" in types:
         qs.append(
-            pieces(ShelfMember, on_item, Exists(QuerySet(Comment).filter(**sibling)))
+            pieces(
+                ShelfMember,
+                on_item,
+                Exists(QuerySet(Comment).filter(standalone=False, **sibling)),
+            )
         )
     if "comment" in types:
         qs.append(
-            pieces(Comment, on_item, ~Exists(QuerySet(ShelfMember).filter(**sibling)))
+            pieces(
+                Comment,
+                on_item,
+                Q(standalone=True)
+                | Q(~Exists(QuerySet(ShelfMember).filter(**sibling))),
+            )
         )
     if "review" in types:
         qs.append(pieces(Review, on_item))
