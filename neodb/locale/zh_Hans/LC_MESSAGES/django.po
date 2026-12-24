@@ -12609,3 +12609,7 @@ msgstr "将过去的帖文设为私密"
 #: users/templates/users/data.html:98
 msgid "Posts are deleted from other servers and removed from the timelines of your followers; you can still see them. Marks, reviews, collections and notes become private too, unless they have a newer post. Copies posted to your linked accounts are not deleted. You cannot undo this: if you make something public again, it is published as a new post."
 msgstr "帖文将从其他服务器删除，并从你的关注者的时间线中移除，你自己仍可看到。标记、评论、收藏单和笔记也会设为私密，除非它们有更新的帖文。发布到关联账号的副本不会被删除。此操作不可撤销：如果再次设为公开，将作为新帖文发布。"
+
+#: catalog/models/book.py:369 catalog/models/item.py:236
+msgid "editor"
+msgstr "编者"

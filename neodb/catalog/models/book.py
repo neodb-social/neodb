@@ -149,6 +149,7 @@ class EditionInSchema(ItemInSchema):
     orig_title: str | None = None
     author: list[str]
     translator: list[str]
+    editor: list[str]
     language: list[str]
     publisher: list[str]
     pub_house: str | None = Field(
@@ -175,6 +176,10 @@ class EditionInSchema(ItemInSchema):
     @staticmethod
     def resolve_translator(obj: "Edition") -> list[str]:
         return obj.credit_names_by_role("translator")
+
+    @staticmethod
+    def resolve_editor(obj: "Edition") -> list[str]:
+        return obj.credit_names_by_role("editor")
 
     @staticmethod
     def resolve_publisher(obj: "Edition") -> list[str]:
@@ -291,6 +296,7 @@ class Edition(Item):
     CREDIT_FIELD_MAPPING = {
         "author": "author",
         "translator": "translator",
+        "editor": "editor",
         "publisher": "publisher",
     }
 
@@ -313,6 +319,7 @@ class Edition(Item):
         "orig_title",
         "other_title",
         "translator",
+        "editor",
         "series",
         "imprint",
         "binding",
@@ -353,6 +360,13 @@ class Edition(Item):
     )
     translator = jsondata.ArrayField(
         verbose_name=_("translator"),
+        base_field=models.CharField(max_length=500),
+        null=True,
+        blank=True,
+        default=list,
+    )
+    editor = jsondata.ArrayField(
+        verbose_name=_("editor"),
         base_field=models.CharField(max_length=500),
         null=True,
         blank=True,
@@ -584,9 +598,10 @@ class Edition(Item):
         if self.orig_title and self.orig_title != self.display_title:
             data["alternateName"] = self.orig_title
 
-        authors = self.credit_names_by_role("author")
-        if authors:
-            data["author"] = [{"@type": "Person", "name": person} for person in authors]
+        for role in ("author", "translator", "editor"):
+            names = self.credit_names_by_role(role)
+            if names:
+                data[role] = [{"@type": "Person", "name": name} for name in names]
 
         if self.isbn:
             data["isbn"] = str(self.isbn)

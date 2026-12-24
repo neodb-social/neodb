@@ -3,6 +3,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Any, Self
 
 from django.db import models
+from django.utils.text import capfirst
 from django.utils.translation import gettext_lazy as _
 from ninja import Field, Schema
 
@@ -82,14 +83,15 @@ def credit_role_label(role: str) -> "StrOrPromise":
     ItemCredit uses the CreditRole vocabulary, which includes a few values
     (e.g. ``imprint``) that PeopleRole lacks. Prefer the PeopleRole label
     (capitalized, matching the historical people-page UI) and fall back to
-    CreditRole, then the raw value, so no role ever raises here.
+    the CreditRole label, capitalized the same way, then the raw value, so no
+    role ever raises here.
     """
     try:
         return PeopleRole(role).label
     except ValueError:
         pass
     try:
-        return CreditRole(role).label
+        return capfirst(CreditRole(role).label)
     except ValueError:
         return role
 

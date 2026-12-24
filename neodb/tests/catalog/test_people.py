@@ -3,6 +3,7 @@ from io import StringIO
 import pytest
 from django.core.cache import cache
 from django.core.management import call_command
+from django.utils import translation
 
 from catalog.common import SiteManager, use_local_response
 from catalog.models import (
@@ -1113,6 +1114,36 @@ class TestSyncCreditsFromMetadata:
         assert len(pubs) == 1
         assert pubs[0].name == "Penguin"
 
+    def test_sync_edition_editor(self):
+        book = Edition.objects.create(
+            metadata={
+                "localized_title": [{"lang": "en", "text": "Anthology"}],
+                "author": ["Author A"],
+                "editor": ["Editor B", "Editor C"],
+            }
+        )
+        book.sync_credits_from_metadata()
+        editors = list(book.credits.filter(role=CreditRole.Editor).order_by("order"))
+        assert [e.name for e in editors] == ["Editor B", "Editor C"]
+        assert book.credit_names_by_role("editor") == ["Editor B", "Editor C"]
+        roles = {r for r, _ in Edition.credit_role_choices()}
+        assert CreditRole.Editor in roles
+
+    def test_edition_schema_org_lists_translator_and_editor(self):
+        book = Edition.objects.create(
+            metadata={
+                "localized_title": [{"lang": "en", "text": "Anthology"}],
+                "author": ["Author A"],
+                "translator": ["Translator B"],
+                "editor": ["Editor C"],
+            }
+        )
+        book.sync_credits_from_metadata()
+        data = book.to_schema_org()
+        assert data["author"] == [{"@type": "Person", "name": "Author A"}]
+        assert data["translator"] == [{"@type": "Person", "name": "Translator B"}]
+        assert data["editor"] == [{"@type": "Person", "name": "Editor C"}]
+
     def test_sync_skips_empty_names(self):
         movie = Movie.objects.create(
             metadata={
@@ -1280,9 +1311,11 @@ class TestCreditRoleLabel:
             == PeopleRole.VOICE_ACTOR.label
         )
 
-    def test_falls_back_to_credit_role_label(self):
-        # ``imprint`` exists in CreditRole but not PeopleRole.
-        assert credit_role_label(CreditRole.Imprint.value) == CreditRole.Imprint.label
+    def test_falls_back_to_capitalized_credit_role_label(self):
+        # ``imprint`` and ``editor`` exist in CreditRole but not PeopleRole.
+        with translation.override("en"):
+            assert str(credit_role_label(CreditRole.Imprint.value)) == "Imprint"
+            assert str(credit_role_label(CreditRole.Editor.value)) == "Editor"
 
     def test_unknown_role_returns_raw_value(self):
         assert credit_role_label("nonexistent_role") == "nonexistent_role"

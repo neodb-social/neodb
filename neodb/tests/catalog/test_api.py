@@ -64,6 +64,25 @@ def test_book_api_includes_contents(live_server):
 
 
 @pytest.mark.django_db(databases="__all__", transaction=True)
+def test_book_api_includes_editor(live_server):
+    with patch("catalog.models.item.Item.update_index"):
+        edition = Edition.objects.create(
+            title="API Anthology",
+            author=["Author A"],
+            editor=["Editor B"],
+        )
+        edition.sync_credits_from_metadata()
+
+    response = requests.get(f"{live_server.url}/api/book/{edition.uuid}", timeout=5)
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["editor"] == ["Editor B"]
+    credits = {(c["role"], c["name"]) for c in payload["credits"]}
+    assert ("editor", "Editor B") in credits
+
+
+@pytest.mark.django_db(databases="__all__", transaction=True)
 def test_catalog_search_endpoint(live_server):
     with patch("catalog.models.item.Item.update_index"):
         edition = Edition.objects.create(title="Search Book")

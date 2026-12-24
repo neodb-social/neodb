@@ -233,6 +233,7 @@ class CreditRole(models.TextChoices):
     # Person roles
     Author = "author", _("author")
     Translator = "translator", _("translator")
+    Editor = "editor", _("editor")
     Director = "director", _("director")
     Playwright = "playwright", _("playwright")
     Actor = "actor", _("actor")
