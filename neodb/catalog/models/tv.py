@@ -29,6 +29,7 @@ import logging
 from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
+from django import forms
 from django.core.validators import MinValueValidator
 from django.db import models
 from django.utils.translation import gettext_lazy as _
@@ -67,6 +68,11 @@ from .utils import normalize_legacy_video_metadata
 logger = logging.getLogger(__name__)
 
 
+class SeasonNumberFormField(forms.FloatField):
+    def to_python(self, value: Any) -> int | float | None:
+        return int_if_whole(super().to_python(value))
+
+
 class SeasonNumberField(models.FloatField):
     """Season number, fractional for a part or a special: 1.1 is part 1 of
     season 1, 0.3 is special 3. A whole number reads back as int."""
@@ -74,12 +80,16 @@ class SeasonNumberField(models.FloatField):
     def from_db_value(self, value: float | None, *args: object) -> int | float | None:
         return int_if_whole(value)
 
+    def to_python(self, value: Any) -> int | float | None:
+        return int_if_whole(super().to_python(value))
+
     def pre_save(self, model_instance: models.Model, add: bool) -> int | float | None:
         value = int_if_whole(super().pre_save(model_instance, add))
         setattr(model_instance, self.attname, value)
         return value
 
     def formfield(self, **kwargs: Any) -> Any:
+        kwargs.setdefault("form_class", SeasonNumberFormField)
         kwargs.setdefault("min_value", 0)
         return super().formfield(**kwargs)
 
@@ -87,6 +97,10 @@ class SeasonNumberField(models.FloatField):
 class EpisodeSeasonNumberField(jsondata.FloatField):
     def to_json(self, value: float | None) -> int | float | None:
         return int_if_whole(value)
+
+    def formfield(self, **kwargs: Any) -> Any:
+        kwargs.setdefault("form_class", SeasonNumberFormField)
+        return super().formfield(**kwargs)
 
 
 class _TVCreditResolverMixin(Schema):

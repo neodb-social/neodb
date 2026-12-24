@@ -76,6 +76,10 @@ class TestSeasonNumber:
     def test_form_field(self) -> None:
         field = CatalogForms["TVSeason"]().fields["season_number"]
         assert field.clean("1.1") == 1.1
+        assert type(field.clean("1")) is int
+        assert (
+            type(CatalogForms["TVEpisode"]().fields["season_number"].clean("1")) is int
+        )
         with pytest.raises(ValidationError):
             field.clean("-1")
         form = CatalogForms["TVSeason"](instance=_season(1))
@@ -83,20 +87,66 @@ class TestSeasonNumber:
         form = CatalogForms["TVSeason"](instance=_season(1.1))
         assert 'value="1.1"' in str(form["season_number"])
 
+    def test_edit_preview_and_save(self, client: Client) -> None:
+        def form_data(number: str) -> dict[str, str]:
+            return {
+                "localized_title": json.dumps([{"lang": "en", "text": "Season 1"}]),
+                "localized_description": "[]",
+                "season_number": number,
+                "episode_count": "10",
+                "orig_title": "",
+                "director": "[]",
+                "playwright": "[]",
+                "actor": "[]",
+                "producer": "[]",
+                "genre": "[]",
+                "release_date": "",
+                "site": "",
+                "origin_country": "[]",
+                "language": "[]",
+                "length": "",
+                "single_episode_length": "",
+                "primary_lookup_id_type": "",
+                "primary_lookup_id_value": "",
+            }
+
+        user = User.register(email="editor@example.com", username="editor")
+        client.force_login(user, backend="mastodon.auth.OAuth2Backend")
+        season = TVSeason.objects.create(
+            localized_title=[{"lang": "en", "text": "Season 1"}],
+            season_number=1,
+            episode_count=10,
+        )
+        url = f"{season.url}/edit"
+        # a whole number must not show as a change from 1 to 1.0
+        for same in ("1", "1.0"):
+            response = client.post(url, form_data(same))
+            assert response.status_code == 200
+            assert "No changes detected" in response.content.decode()
+        response = client.post(url, form_data("1.1"))
+        assert "No changes detected" not in response.content.decode()
+        assert TVSeason.objects.get(pk=season.pk).season_number == 1
+        response = client.post(url, {**form_data("-1"), "sure": "1"})
+        assert response.status_code == 400
+        response = client.post(url, {**form_data("1.1"), "sure": "1"})
+        assert response.status_code == 302
+        assert TVSeason.objects.get(pk=season.pk).season_number == 1.1
+
     def test_display_title(self) -> None:
         show = TVShow.objects.create(title="Show")
-        whole = _season(1, show, title="Season 1")
-        part = _season(1.1, show, title="Season 1.1")
-        special = _season(0.3, show, title="Season 0.3")
+        pks = {n: _season(n, show, title=f"Season {n}").pk for n in (1, 1.1, 0.3)}
+
+        def title(number: float) -> str:
+            # display_title is cached, and the first read was with one season
+            return TVSeason.objects.get(pk=pks[number]).display_title
+
         with translation.override("en"):
-            assert whole.display_title == "Show Season 1"
-            assert part.display_title == "Show Season 1.1"
-            assert special.display_title == "Show Season 0.3"
-        for s in (whole, part):
-            del s.display_title
+            assert title(1) == "Show Season 1"
+            assert title(1.1) == "Show Season 1.1"
+            assert title(0.3) == "Show Season 0.3"
         with translation.override("zh-hans"):
-            assert "一" in whole.display_title
-            assert "1.1" in part.display_title
+            assert "一" in title(1)
+            assert "1.1" in title(1.1)
 
     def test_output_keeps_int_for_whole_number(self, client: Client) -> None:
         show = TVShow.objects.create(title="Show")
@@ -174,17 +224,17 @@ class TestSeasonNumber:
 
 @pytest.mark.django_db(databases="__all__")
 class TestFetchEpisodesNeedsWholeNumber:
-    def _imdb_season(self, number: float) -> TVSeason:
+    def _imdb_season(self, number: float, imdb: str = "tt0436992") -> TVSeason:
         return _season(
             number,
             TVShow.objects.create(title="Show"),
             primary_lookup_id_type=IdType.IMDB,
-            primary_lookup_id_value="tt0436992",
+            primary_lookup_id_value=imdb,
         )
 
     def test_fetcher(self) -> None:
         with mock.patch.object(IMDB, "get_episode_list", return_value=[]) as fetch:
-            IMDB.fetch_episodes_for_season(self._imdb_season(1.1))
+            IMDB.fetch_episodes_for_season(self._imdb_season(1.1, "tt0436993"))
             fetch.assert_not_called()
             IMDB.fetch_episodes_for_season(
                 TVSeason.objects.get(pk=self._imdb_season(2.0).pk)
@@ -196,9 +246,11 @@ class TestFetchEpisodesNeedsWholeNumber:
         user = User.register(email="editor@example.com", username="editor")
         client.force_login(user, backend="mastodon.auth.OAuth2Backend")
         whole = self._imdb_season(1)
-        part = self._imdb_season(1.1)
-        assert "/fetch_tvepisodes" in client.get(whole.url).content.decode()
-        assert "/fetch_tvepisodes" not in client.get(part.url).content.decode()
+        part = self._imdb_season(1.1, "tt0436993")
+        for season, shown in ((whole, True), (part, False)):
+            response = client.get(f"{season.url}/edit")
+            assert response.status_code == 200
+            assert ("/fetch_tvepisodes" in response.content.decode()) is shown
         with mock.patch("catalog.views.edit.django_rq.get_queue") as get_queue:
             assert client.post(f"{part.url}/fetch_tvepisodes").status_code == 400
             get_queue.assert_not_called()
