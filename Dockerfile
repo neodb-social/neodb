@@ -7,7 +7,9 @@ ENV PYTHONUNBUFFERED=1
 RUN --mount=type=cache,sharing=locked,target=/var/cache/apt apt-get update \
     && apt-get install -y --no-install-recommends build-essential libpq-dev git
 
-COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /uvx /bin/
+# uv 0.14.0 replaces the wheels-cache libsass with a source build in `uv sync`,
+# which is slow and makes the venv layer differ on each build; 0.8.8 keeps it.
+COPY --from=ghcr.io/astral-sh/uv:0.8.8 /uv /uvx /bin/
 
 # Single venv shared by both the neodb app (/neodb) and the takahe app (/takahe),
 # built from the unified pyproject.toml / uv.lock at the repository root.
