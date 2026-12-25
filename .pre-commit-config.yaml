@@ -17,29 +17,27 @@ repos:
       - id: check-added-large-files
         args: [--maxkb=1024]
       - id: detect-private-key
-      - id: end-of-file-fixer
       - id: fix-byte-order-marker
       - id: debug-statements
       - id: check-merge-conflict
       - id: end-of-file-fixer
       - id: trailing-whitespace
-      - id: requirements-txt-fixer
       - id: mixed-line-ending
 
   - repo: https://github.com/astral-sh/uv-pre-commit
-    rev: 0.13.10
+    rev: 0.14.0
     hooks:
       - id: uv-lock
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.6
+    rev: v0.17.8
     hooks:
       - id: ruff-check
         args: [ "--fix" ]
       - id: ruff-format
 
   - repo: https://github.com/Riverside-Healthcare/djLint
-    rev: v1.54.2
+    rev: v1.54.14
     hooks:
       - id: djlint-reformat-django
         exclude: ^takahe/(templates|docs)/

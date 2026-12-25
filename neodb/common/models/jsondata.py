@@ -1,7 +1,7 @@
 # pyright: reportIncompatibleMethodOverride=false
 import copy
 import json
-from base64 import b64encode
+from base64 import urlsafe_b64encode
 from datetime import date, datetime, time
 from functools import partialmethod
 from hashlib import sha256
@@ -28,7 +28,12 @@ from django_jsonform.models.fields import JSONField as DJANGO_JSONField
 
 def _get_crypter():
     configured_keys = [settings.SECRET_KEY] + settings.SECRET_KEY_FALLBACKS
-    keys = [Fernet(b64encode(sha256(force_bytes(k)).digest())) for k in configured_keys]
+    # cryptography 51 rejects a key in the standard base64 alphabet; both
+    # alphabets encode the same key bytes, so stored values stay readable.
+    keys = [
+        Fernet(urlsafe_b64encode(sha256(force_bytes(k)).digest()))
+        for k in configured_keys
+    ]
     if len(keys) == 0:
         raise ValueError("No keys defined")
     return MultiFernet(keys)
