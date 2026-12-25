@@ -1,6 +1,7 @@
 import pickle
 from datetime import date, datetime, time, timedelta
 from datetime import timezone as dt_tz
+from typing import Any
 
 import pytest
 from django.utils import timezone
@@ -13,6 +14,7 @@ from common.models.jsondata import (
     JSONField,
     JSONFieldMixin,
     TimeField,
+    _get_crypter,
     decrypt_str,
     encrypt_str,
 )
@@ -37,6 +39,19 @@ class TestEncryptDecrypt:
         encrypted = encrypt_str(original)
         decrypted = decrypt_str(encrypted)
         assert decrypted == original
+
+    def test_reads_values_encrypted_with_standard_alphabet_key(
+        self, settings: Any
+    ) -> None:
+        # Both tokens come from cryptography 50 with keys built by b64encode;
+        # the digest of each secret has "+" or "/" in standard base64.
+        settings.SECRET_KEY = "test"
+        settings.SECRET_KEY_FALLBACKS = ["old-fallback-key"]
+        crypter = _get_crypter()
+        primary = b"gAAAAABrLivpUP9NRwDrcXSUue9Md5g5l9LkmX5mAv1EIGs8s7lCrNOlFUImPOoWIo38j9vWlqdkG51oHGohipcs_FfA7BLfEZ2t3orjYD4hAhFbDgaCz5Y="
+        fallback = b"gAAAAABrLivpoP1k3aS-1w5ekDY4dAZNCoc9KuzbaFnlLw41vgSx5e_rvcd2dsmO-RcNuaKphvRUhlbjZPXmti1C9lgVjNvfUA=="
+        assert crypter.decrypt(primary).decode() == "access-token-中"
+        assert crypter.decrypt(fallback) == b"fallback"
 
 
 class TestEncryptedTextField:
