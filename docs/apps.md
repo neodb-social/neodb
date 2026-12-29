@@ -16,6 +16,8 @@ A few apps for NeoDB are being actively developed:
     - NeoDB Lite by `@KrelinnBios@neodb.social` - [Download](https://github.com/KrelinnBios/NeoDBLite/releases) / [Source Code](https://github.com/KrelinnBios/NeoDBLite)
 - PWA
     - [Bielu](https://www.bielu.app/) by `@Shinnki1994@mastodon.social` - [Source Code](https://github.com/shinkisan/NeoDB-Silica)
+- Self-hosted
+    - [Vestigo](https://charleschuckcharlie.com/vestigo), a game tracker that keeps your NeoDB game shelves and ratings up to date - [Source Code](https://github.com/cmgfender/playtracker)
 
 These apps are not affiliated with NeoDB, but they are being developed with the support of this community. If you are also developing an app for NeoDB, and wish to share that with the community, please [edit this file](https://github.com/neodb-social/neodb/edit/main/docs/apps.md) and submit a pull request.
 
