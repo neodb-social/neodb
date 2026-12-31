@@ -1141,7 +1141,9 @@
       piles.style.setProperty("--gaps", max - 1);
       piles.innerHTML = lists.map((list, m) => {
         const c = list.length, pm = max > 1 ? (c - 1) / (max - 1) : 0, k = Math.min(c, PILE_MAX);
-        const pick = k < 2 ? list.slice(0, k) : Array.from({ length: k }, (z, j) => list[Math.round(j * (c - 1) / (k - 1))]);
+        // Images are painted in order, so the last one is on top of the stack. Keep the highest-rated title there.
+        const byRating = list.slice().sort((a, b) => (a.rating ?? -1) - (b.rating ?? -1));
+        const pick = k < 2 ? byRating.slice(0, k) : Array.from({ length: k }, (z, j) => byRating[Math.round(j * (c - 1) / (k - 1))]);
         const imgs = pick.map((it, j) => `<img src="${esc(it.cover)}" alt="" loading="lazy" style="--p:${(k > 1 ? j / (k - 1) * pm : 0).toFixed(4)};--r:${((j * 37) % 7 - 3) * 0.6}deg;background:${CAT_COLOR[it.category] || "#ccc"}">`).join("");
         return `<button type="button" class="pile" data-m="${m}" style="--m:${m};--pm:${pm.toFixed(4)}" aria-expanded="false" aria-label="${esc(_("{month}, {titles}", { month: MONTHS_LONG[m], titles: _n("{n} title", "{n} titles", c) }))}"${c ? "" : " disabled"}><span class="stack">${imgs}${c ? `<span class="cnt">${c}</span>` : ""}</span><span class="mo">${esc(MONTHS[m])}</span></button>`;
       }).join("");
